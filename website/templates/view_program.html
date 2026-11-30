@@ -3,23 +3,18 @@
 {% block title %}{{ program.title if program else "Academic Programs" }} | Padre Garcia Polytechnic College (PGPC){% endblock %}
 {% block meta_description %}{{ program.title if program else "Academic Programs" }} offered at Padre Garcia Polytechnic College (PGPC) in Padre Garcia, Batangas. Learn about the curriculum, objectives, and career opportunities.{% endblock %}
 
-{% block head %}
-{{ super() }}
-<script src="https://cdn.tailwindcss.com/3.4.1"></script>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/remixicon/4.2.0/remixicon.min.css">
-{% endblock %}
-
 {% block style %}
 <style>
     :root {
         --primary: #1e40af;
         --secondary: #3b82f6;
-        --bg-light-gray: #f9fafb;
+        --bg-light-gray: #f5f7fb;
+        --ink: #0f172a;
+        --muted: #475569;
+        --line: #e6eaf2;
     }
 
     body {
-        font-family: 'Inter', sans-serif;
         background-color: var(--bg-light-gray);
     }
 
@@ -77,7 +72,7 @@
         justify-content: center;
         align-items: center;
         z-index: 1000;
-        box-shadow: var(--shadow-lg);
+        box-shadow: 0 10px 25px rgba(30, 64, 175, 0.35);
         transition: all 0.3s ease;
     }
 
@@ -92,8 +87,8 @@
 
     .reveal-on-scroll {
         opacity: 0;
-        transform: translateY(50px);
-        transition: opacity 0.8s cubic-bezier(0.5, 0, 0, 1), transform 0.8s cubic-bezier(0.5, 0, 0, 1);
+        transform: translateY(30px);
+        transition: opacity 0.7s ease-out, transform 0.7s ease-out;
         will-change: opacity, transform;
     }
 
@@ -108,6 +103,9 @@
         flex-direction: column;
         gap: 5px;
         cursor: pointer;
+        background: none;
+        border: 0;
+        padding: 0;
     }
 
     .menu-toggle span {
@@ -124,10 +122,12 @@
             position: absolute;
             top: 100%;
             right: 0;
-            width: 200px;
+            width: 220px;
             background: #162938;
             flex-direction: column;
-            padding: 10px;
+            padding: 10px 18px;
+            border-radius: 0 0 12px 12px;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, .25);
         }
 
         .navigation.active {
@@ -143,21 +143,401 @@
         }
     }
 
-    /* Animations */
-    .reveal-on-scroll {
-        opacity: 0;
-        transform: translateY(30px);
-        transition: all 0.8s ease-out;
+    /* Between the mobile menu and wide desktop the full nav used to wrap the
+       Apply Now button onto a second line, so tighten the spacing a little. */
+    @media (min-width: 993px) and (max-width: 1200px) {
+        header {
+            padding: 12px 3%;
+        }
+
+        .header-left .logo {
+            margin-left: 8px;
+            font-size: 1.05em;
+        }
+
+        .navigation a {
+            margin-left: 12px;
+            font-size: 0.92em;
+        }
+
+        .btnLogin-popup {
+            padding: 6px 12px;
+        }
     }
 
-    .reveal-on-scroll.is-visible {
-        opacity: 1;
-        transform: translateY(0);
-
-    }
     .header-left {
         display: flex;
         align-items: center;
+    }
+
+    /* ---- Program page: hero ---- */
+    .pp-hero {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        /* Grows with the title instead of clipping long program names. The
+           extra bottom padding leaves room for the pulled-up back link. */
+        min-height: 320px;
+        padding: 24px 0 96px;
+        text-align: center;
+        color: #fff;
+        background-size: cover;
+        background-position: center;
+        background-repeat: no-repeat;
+        /* iOS Safari zooms and crops fixed backgrounds; use scroll there. */
+        background-attachment: scroll;
+    }
+
+    @media (min-width: 768px) {
+        .pp-hero { min-height: 420px; padding: 24px 0 112px; }
+    }
+
+    @media (hover: hover) and (pointer: fine) and (min-width: 993px) {
+        .pp-hero { background-attachment: fixed; }
+    }
+
+    .pp-hero-overlay {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(15, 23, 42, 0.55) 0%, rgba(15, 23, 42, 0.72) 100%);
+    }
+
+    .pp-hero-inner {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 1100px;
+        padding: 0 20px;
+    }
+
+    .pp-hero h1 {
+        margin: 0;
+        font-size: clamp(1.6rem, 4vw + 0.75rem, 3.75rem);
+        line-height: 1.12;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.28);
+    }
+
+    .pp-hero-rule {
+        display: block;
+        width: 72px;
+        height: 5px;
+        margin: 22px auto 0;
+        border-radius: 999px;
+        background: var(--secondary);
+    }
+
+    /* ---- Program page: layout ---- */
+    .pp-main {
+        position: relative;
+        z-index: 10;
+        max-width: 1200px;
+        margin: -56px auto 0;
+        padding: 0 16px 56px;
+    }
+
+    .pp-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 18px;
+        padding: 9px 16px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: #fff;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+        color: var(--primary);
+        font-size: 0.8125rem;
+        font-weight: 700;
+        text-decoration: none;
+        transition: border-color 0.2s ease, transform 0.2s ease, color 0.2s ease;
+    }
+
+    .pp-back:hover {
+        color: #1e3a8a;
+        border-color: #c7d7f5;
+        transform: translateY(-1px);
+    }
+
+    .pp-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    .pp-primary,
+    .pp-aside {
+        display: grid;
+        gap: 20px;
+        min-width: 0;
+    }
+
+    /* ---- Cards ---- */
+    .pp-card {
+        padding: 20px;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        background: #fff;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.05);
+    }
+
+    .pp-head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
+    }
+
+    .pp-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 42px;
+        height: 42px;
+        flex: 0 0 auto;
+        border: 1px solid #d8e6ff;
+        border-radius: 13px;
+        background: linear-gradient(135deg, #e0ecff, #f0f7ff);
+        color: #1d4ed8;
+        font-size: 1.25rem;
+    }
+
+    .pp-kicker {
+        margin: 0 0 2px;
+        color: #64748b;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    .pp-title {
+        margin: 0;
+        color: var(--ink);
+        font-size: 1.25rem;
+        line-height: 1.25;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+    }
+
+    /* About */
+    .pp-about {
+        margin: 0;
+        max-width: 70ch;
+        color: var(--muted);
+        font-size: 0.9688rem;
+        line-height: 1.8;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+    }
+
+    /* Learning objectives */
+    .pp-objectives {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .pp-objective {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        padding: 13px 14px;
+        border: 1px solid #edf1f7;
+        border-radius: 13px;
+        background: #f8fafc;
+        transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .pp-objective:hover {
+        border-color: #c7d7f5;
+        background: #f4f8ff;
+    }
+
+    .pp-objective-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        flex: 0 0 auto;
+        margin-top: 1px;
+        border-radius: 50%;
+        background: #e0ecff;
+        color: #1d4ed8;
+        font-size: 0.6875rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+    }
+
+    .pp-objective-text {
+        color: #334155;
+        font-size: 0.9375rem;
+        line-height: 1.55;
+        font-weight: 500;
+        overflow-wrap: anywhere;
+    }
+
+    /* Career paths */
+    .pp-careers {
+        display: grid;
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .pp-career {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid #edf1f7;
+        border-radius: 11px;
+        background: #f8fafc;
+        color: #334155;
+        font-size: 0.9rem;
+        line-height: 1.45;
+        font-weight: 600;
+        transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .pp-career i {
+        flex: 0 0 auto;
+        color: #2563eb;
+        font-size: 1rem;
+    }
+
+    .pp-career:hover {
+        border-color: #bfdbfe;
+        background: #eff6ff;
+        color: #1e3a8a;
+    }
+
+    /* Empty states */
+    .pp-empty {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 14px 16px;
+        border: 1px dashed #d9e2f0;
+        border-radius: 13px;
+        background: #fbfdff;
+        color: #64748b;
+        font-size: 0.9rem;
+        line-height: 1.6;
+    }
+
+    .pp-empty i {
+        margin-top: 1px;
+        color: #93a4bd;
+        font-size: 1.1rem;
+    }
+
+    /* Apply card */
+    .pp-cta {
+        position: relative;
+        overflow: hidden;
+        padding: 24px;
+        border-radius: 20px;
+        background: linear-gradient(135deg, #1e3a8a 0%, #312e81 100%);
+        color: #fff;
+        box-shadow: 0 18px 40px rgba(30, 64, 175, 0.28);
+    }
+
+    .pp-cta-kicker {
+        margin: 0 0 4px;
+        color: #bfdbfe;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+    }
+
+    .pp-cta h3 {
+        margin: 0 0 8px;
+        font-size: 1.35rem;
+        font-weight: 800;
+    }
+
+    .pp-cta p {
+        margin: 0 0 18px;
+        color: #dbeafe;
+        font-size: 0.875rem;
+        line-height: 1.6;
+    }
+
+    .pp-cta-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 11px 16px;
+        border-radius: 11px;
+        background: #fff;
+        color: #1e40af;
+        font-size: 0.9rem;
+        font-weight: 800;
+        text-decoration: none;
+        transition: background 0.2s ease, transform 0.2s ease;
+    }
+
+    .pp-cta-btn:hover {
+        background: #eff6ff;
+        transform: translateY(-1px);
+    }
+
+    .pp-cta-list {
+        display: grid;
+        gap: 8px;
+        margin: 18px 0 0;
+        padding: 16px 0 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.2);
+        list-style: none;
+        color: #c7d9f8;
+        font-size: 0.8rem;
+    }
+
+    .pp-cta-list li {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+    }
+
+    .pp-cta-list i {
+        color: #93c5fd;
+    }
+
+    @media (min-width: 640px) {
+        .pp-main { margin-top: -64px; padding: 0 24px 72px; }
+        .pp-layout { gap: 24px; }
+        .pp-primary, .pp-aside { gap: 24px; }
+        .pp-card { padding: 26px; }
+        .pp-head { gap: 14px; margin-bottom: 22px; }
+        .pp-icon { width: 46px; height: 46px; border-radius: 14px; font-size: 1.35rem; }
+        .pp-title { font-size: 1.5rem; }
+        .pp-about { font-size: 1rem; }
+        .pp-objectives { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .pp-cta { padding: 28px; }
+    }
+
+    @media (min-width: 768px) and (max-width: 1023.98px) {
+        .pp-careers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (min-width: 1024px) {
+        .pp-main { padding: 0 32px 80px; }
+        .pp-layout { grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; }
+        .pp-card { padding: 30px; }
+        .pp-title { font-size: 1.55rem; }
     }
 </style>
 {% endblock %}
@@ -170,16 +550,16 @@
         <h2 class="logo">Padre Garcia Polytechnic College</h2>
     </div>
 
-    <div class="menu-toggle" id="mobile-menu">
+    <button class="menu-toggle" id="mobile-menu" type="button" aria-label="Toggle navigation"
+        aria-expanded="false" aria-controls="main-navigation">
         <span></span><span></span><span></span>
-    </div>
- 
+    </button>
+
     <nav class="navigation" id="main-navigation">
         <a href="{{ url_for('views.home') }}">Home</a>
         <a href="{{ url_for('views.about') }}">About</a>
-        <a href="#programs">Programs</a>
-
-        <a href="#news">News</a>
+        <a href="{{ url_for('views.home') }}#programs">Programs</a>
+        <a href="{{ url_for('views.home') }}#news">News</a>
         <a href="{{ url_for('views.contact_page') }}">Contact</a>
         {% if student_logged_in %}
         <a href="{{ url_for('views.application_status_page') }}">
@@ -190,139 +570,125 @@
         </a>
         {% else %}
         <a href="{{ url_for('auth.student_login_page') }}">
-                Student Login
-            </a>
-        
-        <!-- NEW: Check if registration is open -->
-        
+            Student Login
+        </a>
         <a href="{{ url_for('views.existing_or_not') }}" class="no-underline">
             <button class="btnLogin-popup">Apply now</button>
         </a>
-        
-        
         {% endif %}
     </nav>
 </header>
 
 <!-- Hero Section -->
-<section
-    class="relative h-[40vh] md:h-[60vh] flex items-center justify-center text-center text-white bg-cover bg-center bg-fixed"
-    style="background-image: url('{{ program.hero_image_url }}');">
-    <div class="absolute inset-0 bg-black/60 z-0"></div>
-    <div class="relative z-10 px-4">
-        <h1 class="text-3xl md:text-5xl lg:text-6xl font-black uppercase tracking-tight">
-            {{ program.title }}
-        </h1>
-        <div class="w-24 h-1.5 bg-blue-500 mx-auto mt-6 rounded-full"></div>
+<section class="pp-hero" style="background-image: url('{{ program.hero_image_url }}');">
+    <div class="pp-hero-overlay"></div>
+    <div class="pp-hero-inner">
+        <h1>{{ program.title }}</h1>
+        <span class="pp-hero-rule"></span>
     </div>
 </section>
 
 <!-- Main Content -->
-<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 -mt-16 relative z-10">
+<main class="pp-main">
+    <a href="{{ url_for('views.home') }}#programs" class="pp-back">
+        <i class="ri-arrow-left-line"></i> Back to Programs
+    </a>
 
-    <!-- Back Navigation -->
-    <div class="mb-6">
-        <a href="{{ url_for('views.home') }}#programs"
-            class="inline-flex items-center text-sm font-bold text-blue-700 bg-white px-4 py-2 rounded-full shadow-md hover:text-blue-900 transition-all">
-            <i class="ri-arrow-left-s-line mr-1"></i> Back to Programs
-        </a>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
-        <!-- Left Content (Overview & Details) -->
-        <div class="lg:col-span-2 space-y-8">
-
-            <!-- Overview Card -->
-            <div class="bg-white rounded-2xl shadow-xl p-6 md:p-10 reveal-on-scroll">
-                <div class="flex items-center gap-3 mb-6">
-                    <i class="ri-information-fill text-3xl text-blue-600"></i>
-                    <h2 class="text-2xl md:text-3xl font-bold text-gray-900">About the Program</h2>
+    <div class="pp-layout">
+        <!-- Left Content -->
+        <div class="pp-primary">
+            <!-- About the Program -->
+            <section class="pp-card reveal-on-scroll">
+                <div class="pp-head">
+                    <span class="pp-icon"><i class="ri-information-line"></i></span>
+                    <div>
+                        <p class="pp-kicker">Overview</p>
+                        <h2 class="pp-title">About the Program</h2>
+                    </div>
                 </div>
-                <p class="text-gray-600 leading-relaxed text-base md:text-lg">
-                    {{ program.description }}
-                </p>
-            </div>
-
-            <!-- Objectives Grid -->
-            <div class="bg-white rounded-2xl shadow-xl p-6 md:p-10 reveal-on-scroll">
-                <div class="flex items-center gap-3 mb-8">
-                    <i class="ri-focus-3-fill text-3xl text-blue-600"></i>
-                    <h2 class="text-2xl md:text-3xl font-bold text-gray-900">Learning Objectives</h2>
+                {% if program.description %}
+                <p class="pp-about">{{ program.description }}</p>
+                {% else %}
+                <div class="pp-empty">
+                    <i class="ri-time-line"></i>
+                    <span>The program overview is being prepared. Please check back soon.</span>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {% endif %}
+            </section>
+
+            <!-- Learning Objectives -->
+            <section class="pp-card reveal-on-scroll">
+                <div class="pp-head">
+                    <span class="pp-icon"><i class="ri-focus-3-line"></i></span>
+                    <div>
+                        <p class="pp-kicker">What you will learn</p>
+                        <h2 class="pp-title">Learning Objectives</h2>
+                    </div>
+                </div>
+                {% if program.objectives %}
+                <ol class="pp-objectives">
                     {% for objective in program.objectives %}
-                    <div class="flex items-start gap-4 p-4 bg-blue-50 rounded-xl border border-blue-100">
-                        <i class="ri-checkbox-circle-fill text-blue-600 text-xl mt-1"></i>
-                        <span class="text-gray-700 font-medium">{{ objective }}</span>
-                    </div>
+                    <li class="pp-objective">
+                        <span class="pp-objective-num">{{ '%02d'|format(loop.index) }}</span>
+                        <span class="pp-objective-text">{{ objective }}</span>
+                    </li>
                     {% endfor %}
+                </ol>
+                {% else %}
+                <div class="pp-empty">
+                    <i class="ri-time-line"></i>
+                    <span>Learning objectives for this program are being finalized and will be posted here soon.</span>
                 </div>
-            </div>
-
-            <!-- Core Courses -->
-            <div class="reveal-on-scroll">
-                <div class="flex items-center gap-3 mb-8 px-2">
-                    <i class="ri-book-open-fill text-3xl text-blue-600"></i>
-                    <h2 class="text-2xl md:text-3xl font-bold text-gray-900">Major Curriculum</h2>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {% for course in program.core_courses %}
-                    <div
-                        class="bg-white p-6 rounded-2xl border border-gray-200 hover:border-blue-400 hover:shadow-lg transition-all duration-300">
-                        <span
-                            class="text-[10px] font-bold uppercase tracking-widest text-blue-600 bg-blue-50 px-2 py-1 rounded">{{
-                            course.course_code }}</span>
-                        <h3 class="font-bold text-gray-900 mt-3 text-lg">{{ course.course_name }}</h3>
-                        <p class="text-gray-500 text-sm mt-2 line-clamp-3">{{ course.desc }}</p>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
+                {% endif %}
+            </section>
         </div>
 
-        <!-- Right Sidebar (Careers & Action) -->
-        <div class="space-y-8">
-
-            <!-- Quick Apply Card -->
-            
-
-            <!-- Career Path Card -->
-            <div class="bg-white rounded-2xl shadow-xl p-6 md:p-8 reveal-on-scroll">
-                <h3 class="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
-                    <i class="ri-briefcase-4-fill text-blue-600"></i> Career Paths
-                </h3>
-                <div class="space-y-3">
+        <!-- Right Sidebar -->
+        <aside class="pp-aside">
+            <!-- Career Paths -->
+            <section class="pp-card reveal-on-scroll">
+                <div class="pp-head">
+                    <span class="pp-icon"><i class="ri-briefcase-4-line"></i></span>
+                    <div>
+                        <p class="pp-kicker">Where it can take you</p>
+                        <h3 class="pp-title">Career Paths</h3>
+                    </div>
+                </div>
+                {% if program.career_opportunities %}
+                <ul class="pp-careers">
                     {% for career in program.career_opportunities %}
-                    <div
-                        class="flex items-center gap-3 p-3 bg-gray-50 rounded-lg group hover:bg-blue-600 transition-colors">
-                        <i class="ri-arrow-right-s-line text-blue-500 group-hover:text-white"></i>
-                        <span class="text-sm font-semibold text-gray-700 group-hover:text-white">{{ career }}</span>
-                    </div>
+                    <li class="pp-career">
+                        <i class="ri-arrow-right-line"></i>
+                        <span>{{ career }}</span>
+                    </li>
                     {% endfor %}
+                </ul>
+                {% else %}
+                <div class="pp-empty">
+                    <i class="ri-time-line"></i>
+                    <span>Career opportunities for this program will be posted here soon.</span>
                 </div>
-            </div>
+                {% endif %}
+            </section>
 
-            <div
-                class="bg-gradient-to-br from-blue-700 to-indigo-900 rounded-2xl p-8 text-white shadow-2xl reveal-on-scroll">
-                <h3 class="text-xl font-bold mb-2">Interested?</h3>
-                <p class="text-blue-100 text-sm mb-6">Enroll today and become part of our globally competitive
-                    professionals.</p>
-                <a href="{{ program.admission_link }}"
-                    class="block w-full text-center bg-white text-blue-700 py-3 rounded-xl font-bold hover:bg-blue-50 transition-colors shadow-lg">
-                    Apply Now
+            <!-- Apply -->
+            <section class="pp-cta reveal-on-scroll">
+                <p class="pp-cta-kicker">Admissions</p>
+                <h3>Interested?</h3>
+                <p>Enroll today and become part of our globally competitive professionals.</p>
+                <a href="{{ program.admission_link }}" class="pp-cta-btn">
+                    Apply Now <i class="ri-arrow-right-line"></i>
                 </a>
-                <div class="mt-6 pt-6 border-t border-white/20 text-xs text-blue-200">
-                    <p class="flex items-center gap-2"><i class="ri-check-line"></i> Accredited Curriculum</p>
-                    <p class="flex items-center gap-2 mt-2"><i class="ri-check-line"></i> Industry-Ready Training</p>
-                </div>
-            </div>
-
-        </div>
+                <ul class="pp-cta-list">
+                    <li><i class="ri-check-line"></i> Accredited Curriculum</li>
+                    <li><i class="ri-check-line"></i> Industry-Ready Training</li>
+                </ul>
+            </section>
+        </aside>
     </div>
 </main>
 
-<button class="go-top-btn" id="goTopBtn">
+<button class="go-top-btn" id="goTopBtn" type="button" aria-label="Back to top">
     <i class="ri-arrow-up-line"></i>
 </button>
 
@@ -331,14 +697,19 @@
         // Mobile Toggle
         const menuBtn = document.getElementById('mobile-menu');
         const nav = document.getElementById('main-navigation');
-        menuBtn.addEventListener('click', () => nav.classList.toggle('active'));
+        if (menuBtn && nav) {
+            menuBtn.addEventListener('click', () => {
+                const open = nav.classList.toggle('active');
+                menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+        }
 
         // Scroll Animation
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
                 if (entry.isIntersecting) entry.target.classList.add('is-visible');
             });
-        }, { threshold: 0.1 });
+        }, { threshold: 0 });
         document.querySelectorAll('.reveal-on-scroll').forEach(el => observer.observe(el));
 
         // Go Top Button
