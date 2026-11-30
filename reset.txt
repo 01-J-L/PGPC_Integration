@@ -1,0 +1,30 @@
+1. Upload the script from your PC
+scp "C:\Users\John Lester\Downloads\21 checking\PGPC_Integration\scripts\reset_keep_cms_and_users.sql" root@YOUR_VPS_IP:/var/www/pgpc/PGPC_Integration/scripts/
+2. Back up the database on the VPS
+cd /var/www/pgpc/PGPC_Integration
+set -a; source .env; set +a
+
+mysqldump -u "$DB_USER" -p --single-transaction --routines --triggers --events "$DB_NAME" \
+  > ~/pgpc_before_reset_$(date +%F_%H%M).sql
+
+ls -lh ~/pgpc_before_reset_*.sql
+tail -1 ~/pgpc_before_reset_*.sql
+3. Stop the app
+sudo systemctl stop pgpc
+4. Preview only
+mysql -u "$DB_USER" -p "$DB_NAME" < scripts/reset_keep_cms_and_users.sql
+It will list every table that will be truncated, then stop with:
+ERROR 1644 ... Reset cancelled — that is expected.
+Review the list. If you want to keep more tables (for example academic_terms, sections, subjects, curriculum_versions, fee_descriptions), edit the @keep_tables list first:
+nano scripts/reset_keep_cms_and_users.sql
+5. Enable and run the reset
+sed -i 's/^SET @confirm_reset = 0;/SET @confirm_reset = 1;/' scripts/reset_keep_cms_and_users.sql
+mysql -u "$DB_USER" -p "$DB_NAME" < scripts/reset_keep_cms_and_users.sql
+It will print exact row counts of the kept tables afterward.
+6. Start and verify
+sudo systemctl start pgpc
+sudo systemctl status pgpc --no-pager
+Then log in and check:
+- Admin → Manage Content — CMS content still there.
+- Admin → System User Management — your users still there.
+- Applicant/student lists should be empty.
