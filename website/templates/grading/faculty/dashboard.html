@@ -135,8 +135,8 @@
         const legendColor = isDark ? '#cbd5e1' : '#374151';
 
         // 1. Program Chart
-        const labels = {{ program_labels|safe }};
-        const data = {{ program_data|safe }};
+        const labels = {{ program_labels|replace('<', '\\u003c')|safe }};
+        const data = {{ program_data|replace('<', '\\u003c')|safe }};
         if (labels.length > 0) {
             const ctx = document.getElementById('programChart').getContext('2d');
             new Chart(ctx, {

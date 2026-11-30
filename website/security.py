@@ -1,0 +1,223 @@
+"""Round 4 security hardening (2026-11-30): headers, sign-in throttling, session reset,
+configuration checks.
+
+* ``init_app(app)`` - security headers on every response, cookie/session limits, the
+  optional reverse-proxy fix, and start-up warnings for unsafe production settings.
+* ``Throttle`` - failed sign-in / OTP / reset counters kept in the database
+  (table ``auth_throttle``) so the limit is shared by every gunicorn worker and survives
+  restarts. Keys are hashed, so no e-mail address or username is stored in that table.
+* ``start_authenticated_session()`` - clears the whole session before a login writes
+  its identity, so a student can never inherit a staff role left in the same browser
+  (and the other way round).
+
+Environment variables (all optional):
+  TRUST_PROXY_HOPS        number of reverse proxies in front of the app (nginx = 1).
+                          0 (default) ignores X-Forwarded-* headers, which a client could fake.
+  SESSION_MAX_AGE_HOURS   oldest accepted session cookie, counted from its last change (default 12).
+  APP_ENV=production      refuse to start with debug mode on.
+"""
+import hashlib
+import ipaddress
+import os
+
+from flask import request, session
+from sqlalchemy import text
+
+LOGIN_LIMIT, LOGIN_WINDOW, LOGIN_LOCK = 5, 15 * 60, 15 * 60        # per account
+IP_LIMIT, IP_WINDOW, IP_LOCK = 30, 15 * 60, 15 * 60                # per client address
+OTP_LIMIT, OTP_WINDOW = 5, 10 * 60                                 # wrong codes per issued OTP
+SEND_LIMIT, SEND_WINDOW, SEND_LOCK = 5, 60 * 60, 60 * 60           # OTP / reset e-mails per address
+
+LOCKED_MESSAGE = 'Too many attempts. Please wait 15 minutes and try again.'
+SEND_LOCKED_MESSAGE = 'Too many requests for this address. Please wait an hour and try again.'
+
+
+def _truthy(value):
+    return str(value or '').strip().lower() in ('1', 'true', 't', 'yes', 'on')
+
+
+# ---------------------------------------------------------------------------
+# throttle
+# ---------------------------------------------------------------------------
+
+def throttle_key(kind, identifier):
+    digest = hashlib.sha256(str(identifier or '').strip().lower().encode('utf-8')).hexdigest()[:40]
+    return f'{kind}:{digest}'
+
+
+def client_ip():
+    return request.remote_addr or ''
+
+
+def ip_limit_applies(addr=None):
+    """Per-address limits only make sense when the address is the real client: either the
+    app sees clients directly, or TRUST_PROXY_HOPS tells ProxyFix to read X-Forwarded-For.
+    Behind nginx without it, every student would share 127.0.0.1 and lock each other out."""
+    addr = addr if addr is not None else client_ip()
+    if int(os.getenv('TRUST_PROXY_HOPS', '0') or 0) > 0:
+        return bool(addr)
+    try:
+        return not ipaddress.ip_address(addr).is_loopback
+    except ValueError:
+        return False
+
+
+class Throttle:
+    """Counters in `auth_throttle`. Every call runs in its own short transaction.
+    On a database error the check fails open (logged): a broken counter must not stop
+    every student from signing in during enrollment."""
+
+    @staticmethod
+    def _engine():
+        from website import db
+        return db.engine
+
+    @classmethod
+    def is_locked(cls, key):
+        try:
+            with cls._engine().begin() as c:
+                return bool(c.execute(text("SELECT locked_until > NOW() FROM auth_throttle WHERE throttle_key = :k"),
+                                      {'k': key}).scalar())
+        except Exception as e:  # pragma: no cover - logged, fail open
+            print(f'[WARN] throttle check failed: {type(e).__name__}')
+            return False
+
+    @classmethod
+    def failures(cls, key, window):
+        try:
+            with cls._engine().begin() as c:
+                return int(c.execute(text("SELECT failures FROM auth_throttle WHERE throttle_key = :k "
+                                          "AND window_started >= NOW() - INTERVAL :w SECOND"),
+                                     {'k': key, 'w': window}).scalar() or 0)
+        except Exception as e:  # pragma: no cover
+            print(f'[WARN] throttle read failed: {type(e).__name__}')
+            return 0
+
+    @classmethod
+    def hit(cls, key, limit, window, lock):
+        """Count one event; lock the key for `lock` seconds once `limit` events fall inside
+        `window` seconds. Returns the count in the current window."""
+        try:
+            with cls._engine().begin() as c:
+                # MySQL applies the SET list left to right: `failures` is computed from the
+                # old window_started, then window_started itself is moved.
+                c.execute(text("""
+                    INSERT INTO auth_throttle (throttle_key, failures, window_started, locked_until)
+                    VALUES (:k, 1, NOW(), NULL)
+                    ON DUPLICATE KEY UPDATE
+                        failures = IF(window_started < NOW() - INTERVAL :w SECOND, 1, failures + 1),
+                        window_started = IF(window_started < NOW() - INTERVAL :w SECOND, NOW(), window_started)
+                """), {'k': key, 'w': window})
+                n = int(c.execute(text("SELECT failures FROM auth_throttle WHERE throttle_key = :k"), {'k': key}).scalar() or 0)
+                if n >= limit:
+                    c.execute(text("UPDATE auth_throttle SET locked_until = NOW() + INTERVAL :l SECOND WHERE throttle_key = :k"),
+                              {'k': key, 'l': lock})
+                return n
+        except Exception as e:  # pragma: no cover
+            print(f'[WARN] throttle update failed: {type(e).__name__}')
+            return 0
+
+    @classmethod
+    def reset(cls, key):
+        try:
+            with cls._engine().begin() as c:
+                c.execute(text("DELETE FROM auth_throttle WHERE throttle_key = :k"), {'k': key})
+        except Exception as e:  # pragma: no cover
+            print(f'[WARN] throttle reset failed: {type(e).__name__}')
+
+
+def login_blocked(kind, identifier):
+    """True when this account (or this client address) is locked after failed sign-ins."""
+    if Throttle.is_locked(throttle_key('login-' + kind, identifier)):
+        return True
+    return ip_limit_applies() and Throttle.is_locked(throttle_key('login-ip', client_ip()))
+
+
+def login_failed(kind, identifier):
+    Throttle.hit(throttle_key('login-' + kind, identifier), LOGIN_LIMIT, LOGIN_WINDOW, LOGIN_LOCK)
+    if ip_limit_applies():
+        Throttle.hit(throttle_key('login-ip', client_ip()), IP_LIMIT, IP_WINDOW, IP_LOCK)
+
+
+def login_succeeded(kind, identifier):
+    Throttle.reset(throttle_key('login-' + kind, identifier))
+
+
+def send_allowed(kind, address):
+    """Count one outgoing OTP / reset e-mail for `address`; False once the hourly limit is used."""
+    key = throttle_key('send-' + kind, address)
+    if Throttle.is_locked(key):
+        return False
+    return Throttle.hit(key, SEND_LIMIT + 1, SEND_WINDOW, SEND_LOCK) <= SEND_LIMIT
+
+
+# ---------------------------------------------------------------------------
+# session
+# ---------------------------------------------------------------------------
+
+def start_authenticated_session():
+    """Drop everything from the previous visitor (student or staff identity, flashes are
+    kept) before a login stores the new identity. Flask's session is a signed cookie, so
+    clearing it also replaces the cookie value; a fresh CSRF token is issued on demand."""
+    flashes = session.get('_flashes')
+    session.clear()
+    if flashes:
+        session['_flashes'] = flashes
+
+
+# ---------------------------------------------------------------------------
+# app wiring
+# ---------------------------------------------------------------------------
+
+CSP = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+
+
+def init_app(app):
+    from datetime import timedelta
+
+    secure = bool(app.config.get('SESSION_COOKIE_SECURE'))
+    # Flask checks the session signature's age against this on EVERY request, so it caps
+    # how long a copied cookie stays usable (default would be 31 days).
+    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=float(os.getenv('SESSION_MAX_AGE_HOURS', '12') or 12))
+    # Flask-Login "remember me" (faculty portal)
+    app.config['REMEMBER_COOKIE_SECURE'] = secure
+    app.config['REMEMBER_COOKIE_HTTPONLY'] = True
+    app.config['REMEMBER_COOKIE_SAMESITE'] = 'Lax'
+    app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=14)
+
+    hops = int(os.getenv('TRUST_PROXY_HOPS', '0') or 0)
+    if hops > 0:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
+
+    @app.after_request
+    def _security_headers(resp):
+        h = resp.headers
+        h.setdefault('X-Content-Type-Options', 'nosniff')
+        h.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        # strict-origin-when-cross-origin keeps the same-origin Referer that Flask-WTF's
+        # HTTPS CSRF check needs; "no-referrer" would break every form over https.
+        h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        h.setdefault('Permissions-Policy', PERMISSIONS_POLICY)
+        h.setdefault('Content-Security-Policy', CSP)
+        if secure or request.is_secure:
+            h.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+        return resp
+
+    _check_production_config(app)
+
+
+def _check_production_config(app):
+    production = (os.getenv('APP_ENV') or os.getenv('FLASK_ENV') or '').strip().lower() == 'production'
+    if production and app.debug:
+        raise RuntimeError('Refusing to start: FLASK_DEBUG is on while APP_ENV=production.')
+    key = app.config.get('SECRET_KEY') or ''
+    if len(key) < 32:
+        print('[WARN] FLASK_SECRET_KEY is shorter than 32 characters; generate one with: '
+              'python -c "import secrets; print(secrets.token_hex(32))"')
+    if (app.config.get('PREFERRED_URL_SCHEME') == 'https' or production) and not app.config.get('SESSION_COOKIE_SECURE'):
+        print('[WARN] The site is configured for https but SESSION_COOKIE_SECURE is off; '
+              'set SESSION_COOKIE_SECURE=True in .env once HTTPS works.')
+    if production and os.getenv('ADMIN_INITIAL_PASSWORD'):
+        print('[WARN] ADMIN_INITIAL_PASSWORD is still set. Remove it from .env once the first admin exists.')

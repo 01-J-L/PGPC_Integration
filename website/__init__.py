@@ -107,6 +107,10 @@ def create_app():
         back = ref if ref and urlparse(ref).netloc == request.host else '/'
         return redirect(back), 302
 
+    # Round 4: security headers, session/cookie limits, proxy trust, config warnings
+    from .security import init_app as _init_security
+    _init_security(app)
+
     # 2026-11 audit: institution branding (full name + logo) for every printed document
     from .branding import branding as _branding, INSTITUTION_NAME as _INSTITUTION_NAME
     app.jinja_env.globals['branding'] = _branding

@@ -300,6 +300,15 @@ def test_fresh_full_sql_matches_migrated_schema(dbx):
     import os
     fresh = 'pgpc_fresh_test'
     load_sql_file(os.path.join(ROOT, 'full.sql'), fresh)
+    # Round 4: the documented fresh install is full.sql, then `scripts/migrate.py apply`
+    # (full.sql's ledger stops at 0011; 0012+ are applied by the migration runner).
+    from conftest import _raw_conn
+    from website.schema_migrations import apply_all
+    raw = _raw_conn(fresh)
+    try:
+        apply_all(raw, log=lambda *_: None)
+    finally:
+        raw.close()
 
     def columns(schema):
         return {(r['TABLE_NAME'], r['COLUMN_NAME'], r['COLUMN_TYPE'], r['IS_NULLABLE'])

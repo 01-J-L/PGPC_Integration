@@ -178,10 +178,14 @@ def test_schedule_snapshot_and_print(client, dbx, world):
     txt = dbx.one("SELECT schedule_text FROM registration_form_subjects WHERE registration_form_id=%s AND subject_code=%s",
                   (fid, full(world, 'A 101')))['schedule_text']
     assert txt == 'MON 8:00a-11:00a R1; WED 8:00a-9:30a R1'
+    # Round 3 replaced the print with the Registrar's official REG. FORM layout, which has no
+    # schedule column; the snapshot is still shown on the registrar's form page.
+    page = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'MON 8:00a-11:00a' in page
     html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
-    assert 'CERTIFICATE OF REGISTRATION' in html and 'MON 8:00a-11:00a' in html and 'DRAFT' not in html
+    assert 'CERTIFICATE OF REGISTRATION' in html and 'DRAFT' not in html
     assert 'Enrolled by' in html and 'College Registrar' in html
-    assert re.search(r'TOTAL</td><td class="num">8</td>', html)
+    assert re.search(r'TOTAL</td><td></td><td style="text-align:center">8</td>', html)
 
 
 # ---------------------------------------------------------------------------

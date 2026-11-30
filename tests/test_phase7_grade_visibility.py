@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import login_as, login_student, make_student, _uniq
+from conftest import login_as, login_student, make_student, _uniq, shows_subject
 from test_phase3_regform import world, student_in, flashes                       # noqa: F401  (fixtures)
 from test_phase4_finance import fees, finalized, run, A, reset_policy           # noqa: F401  (fixtures)
 
@@ -197,7 +197,7 @@ def test_unpaid_balance_rule_is_off_by_default_and_admin_only(app, client, dbx, 
     s = finalized(client, dbx, world)                       # assessment of 4,200.75 for 2026-2027 1st Semester
     code = add_grade(dbx, s, world)
     release(app)
-    assert code in my_grades(client, s)                     # off: balance does not matter
+    assert shows_subject(code, my_grades(client, s))       # off: balance does not matter
     login_as(client, 'registrar')
     client.post('/admin/grade-release/settings', data={'unpaid_rule': '1'})
     assert 'Only an administrator' in flashes(client)
@@ -205,16 +205,16 @@ def test_unpaid_balance_rule_is_off_by_default_and_admin_only(app, client, dbx, 
     client.post('/admin/grade-release/settings', data={'unpaid_rule': '1'})
     assert 'withheld' in flashes(client)
     page = my_grades(client, s)
-    assert code not in page and 'account balance' in page
+    assert not shows_subject(code, page) and 'account balance' in page
     # paying everything shows the grades again
     for a in dbx.q("SELECT id, balance FROM assessments WHERE student_id=%s", (s['applicant_id'],)):
         dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, cashier_username) "
               "VALUES (%s,%s,%s,CURDATE(),'Cash','c')", (s['applicant_id'], a['id'], a['balance']))
-    assert code in my_grades(client, s)
+    assert shows_subject(code, my_grades(client, s))
     # a term without any assessment is never withheld by this rule
     other = student_in(dbx, world)
     other_code = add_grade(dbx, other, world)
-    assert other_code in my_grades(client, other)
+    assert shows_subject(other_code, my_grades(client, other))
 
 
 # ---------------------------------------------------------------------------

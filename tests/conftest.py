@@ -28,6 +28,12 @@ os.environ['MAIL_USE_TLS'] = 'False'
 os.environ['MAIL_USE_SSL'] = 'False'
 os.environ.setdefault('FLASK_SECRET_KEY', 'pgpc-test-secret')
 os.environ.setdefault('ADMIN_INITIAL_PASSWORD', 'AdminPass123')
+# Round 4: the test client talks plain http. A production .env with
+# FLASK_PREFERRED_URL_SCHEME=https would otherwise make every test request "https", which
+# turns on Flask-WTF's strict Referer check (tests/test_audit_r4_security.py covers https).
+os.environ['FLASK_PREFERRED_URL_SCHEME'] = 'http'
+os.environ.pop('SESSION_COOKIE_SECURE', None)
+os.environ.pop('TRUST_PROXY_HOPS', None)
 
 DB_NAME = os.environ.get('DB_NAME', '')
 if not DB_NAME.endswith('_test'):
@@ -220,12 +226,22 @@ def student(dbx, program):
 
 def login_as(client, role, name='Test User', user_id=1):
     with client.session_transaction() as s:
+        # Round 4: a real sign-in clears the previous identity (website/security.py)
+        s.clear()
         s['user_role'] = role
         s['user_name'] = name
         s['user_id'] = user_id
         s['can_edit_student'] = True
 
 
+def shows_subject(code, page):
+    """True when `page` shows the subject `code`. Since round 2 (2.6) a student's grade is
+    shown under the official curriculum spelling of the code ("RF26 A 101") while the legacy
+    subjects table holds "RF26A101", so compare without spaces."""
+    return re.sub(r'\s+', '', code) in re.sub(r'\s+', '', re.sub(r'<[^>]+>', ' ', page))
+
+
 def login_student(client, student_user_id):
     with client.session_transaction() as s:
+        s.clear()                       # Round 4: as a real sign-in does
         s['student_id'] = student_user_id

@@ -1531,6 +1531,38 @@ CREATE TABLE IF NOT EXISTS fee_descriptions (
 	UNIQUE (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- -----------------------------
+-- Tables added after the last ledger entry (created by db.create_all() at start-up
+-- too; listed here for servers where the app account cannot CREATE). Round 4.
+-- -----------------------------
+CREATE TABLE IF NOT EXISTS section_curricula (
+	section_id INTEGER NOT NULL,
+	curriculum_version_id INTEGER NOT NULL,
+	updated_by VARCHAR(150),
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (section_id),
+	FOREIGN KEY(section_id) REFERENCES sections (id) ON DELETE CASCADE,
+	FOREIGN KEY(curriculum_version_id) REFERENCES curriculum_versions (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS teaching_load_terms (
+	teaching_load_id INTEGER NOT NULL,
+	semester INTEGER NOT NULL,
+	curriculum_version_id INTEGER,
+	PRIMARY KEY (teaching_load_id),
+	FOREIGN KEY(teaching_load_id) REFERENCES teaching_loads (id) ON DELETE CASCADE,
+	FOREIGN KEY(curriculum_version_id) REFERENCES curriculum_versions (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Round 4: failed sign-in / OTP / e-mail counters (website/security.py). Keys are hashes.
+CREATE TABLE IF NOT EXISTS auth_throttle (
+	throttle_key VARCHAR(64) NOT NULL,
+	failures INTEGER NOT NULL DEFAULT 0,
+	window_started DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	locked_until DATETIME,
+	PRIMARY KEY (throttle_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -1677,6 +1709,6 @@ INSERT INTO grading_settings (active_school_year, active_semester)
 --
 -- Accounts are normally NOT inserted by hand: passwords must be hashed.
 -- To pre-create one, generate the hash first:
---   python -c "from werkzeug.security import generate_password_hash as g; print(g('adminpgpc@2025', method='pbkdf2:sha256'))"
+--   python -c "from werkzeug.security import generate_password_hash as g; print(g('<choose-a-strong-password>', method='pbkdf2:sha256'))"
 -- INSERT INTO users (username, email, password_hash, role, status, full_name, `system`, can_edit)
---   VALUES ('admin', 'admin@example.com', '<PASTE_HASH>', 'admin', 'active', 'System Administrator', 'admission', 1);
+--   VALUES ('admin', 'admin@example.com', '<PASTE_HASH>', 'admin', 'active', 'System Administrator', 'admission', 1);

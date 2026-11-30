@@ -158,8 +158,8 @@
             borderRadius: 4
         };
 
-        const studentLabels = {{ student_dist_labels|safe }};
-        const studentData = {{ student_dist_data|safe }};
+        const studentLabels = {{ student_dist_labels|replace('<', '\\u003c')|safe }};
+        const studentData = {{ student_dist_data|replace('<', '\\u003c')|safe }};
         if (studentLabels.length > 0) {
             new Chart(document.getElementById('studentDistChart').getContext('2d'), {
                 type: 'bar',
@@ -168,16 +168,16 @@
             });
         }
 
-        const honorLabels = {{ honor_labels|safe }};
+        const honorLabels = {{ honor_labels|replace('<', '\\u003c')|safe }};
         new Chart(document.getElementById('plChart').getContext('2d'), {
             type: 'bar',
-            data: { labels: honorLabels, datasets:[{ label: "President's Listers", data: {{ pl_data|safe }}, backgroundColor: '#8b5cf6' }] },
+            data: { labels: honorLabels, datasets:[{ label: "President's Listers", data: {{ pl_data|replace('<', '\\u003c')|safe }}, backgroundColor: '#8b5cf6' }] },
             options: chartOptions
         });
 
         new Chart(document.getElementById('dlChart').getContext('2d'), {
             type: 'bar',
-            data: { labels: honorLabels, datasets:[{ label: "Dean's Listers", data: {{ dl_data|safe }}, backgroundColor: '#6366f1' }] },
+            data: { labels: honorLabels, datasets:[{ label: "Dean's Listers", data: {{ dl_data|replace('<', '\\u003c')|safe }}, backgroundColor: '#6366f1' }] },
             options: chartOptions
         });
     });

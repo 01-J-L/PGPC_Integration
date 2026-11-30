@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 from werkzeug.security import generate_password_hash
 
-from conftest import login_as, _uniq
+from conftest import login_as, _uniq, shows_subject
 from test_phase3_regform import world, flashes                                   # noqa: F401  (fixtures)
 from test_phase4_finance import fees, reset_policy                               # noqa: F401  (fixtures)
 
@@ -193,12 +193,12 @@ def test_full_enrollment_flow(app, client, dbx, world, fees):
     code = dbx.one("SELECT subject_code FROM subjects WHERE id=%s", (subj,))['subject_code']
     student_login(client, acct)
     page = client.get('/my-grades').get_data(as_text=True)
-    assert code not in page and 'not yet released' in page
+    assert not shows_subject(code, page) and 'not yet released' in page
     login_as(client, 'registrar', name='Reg One')
     client.post('/admin/grade-release/release', data={'academic_year': '2026-2027', 'semester': '1st Semester', 'action': 'release'})
     student_login(client, acct)
     page = client.get('/my-grades').get_data(as_text=True)
-    assert code in page and '1.75' in page
+    assert shows_subject(code, page) and '1.75' in page
 
     # 10. the trail
     acts = audit_actions(dbx, acct['student_user_id'])
