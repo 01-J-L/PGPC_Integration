@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS batch_assessments_log (
 	student_count INTEGER,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	is_active TINYINT(1) NOT NULL DEFAULT 1,
+	updated_by VARCHAR(150),
+	deactivated_by VARCHAR(150),
+	deactivated_at DATETIME,
 	PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -13,9 +13,12 @@ from sqlalchemy import text
 from website import db
 from website.models import (AcademicTerm, Applicant, RegistrationForm, Section, StudentUser,
                             EnrollmentChecklistRequirement, EnrollmentChecklistItem, EnrollmentCheckin,
-                            EnrollmentAuditLog)
+                            EnrollmentAuditLog, EnrollmentOverride)
 
 CHECKIN_ROLES = ('registrar', 'admin')
+# 2026-12: only a Registrar account may enroll a student whose approvals are incomplete
+OVERRIDE_ROLES = ('registrar',)
+OVERRIDE_REASON_MIN = 10
 ADMISSION_ROLES = ('admin', 'registrar', 'accounting', 'cashier', 'guidance', 'osa', 'secretary')
 KINDS = {'manual': 'Approved by an office', 'regform': 'Registration form finalized (automatic)',
          'payment': 'Enrollment payment policy (automatic)'}
@@ -218,8 +221,10 @@ def checklist(applicant, term_id, actor_role=None):
     preflight = [] if any(h.active for h in history) else checkin_blockers(
         applicant, db.session.get(AcademicTerm, int(term_id)), form)
     blockers.extend(preflight)
+    active_ci = next((h for h in history if h.active), None)
     return {'items': items, 'ready': not blockers, 'blockers': blockers, 'preflight': preflight,
-            'checkin': next((h for h in history if h.active), None), 'history': history,
+            'checkin': active_ci, 'history': history,
+            'override': override_for(active_ci.id) if active_ci else None,
             'form': form, 'summary': fin, 'policy': policy, 'policy_ok': pol_ok, 'policy_why': pol_why,
             'control_number': _control_number(applicant.student_user_id, term_id),
             'kind': kind}
@@ -304,10 +309,58 @@ def revoke_item(actor, applicant_id, term_id, code, reason):
 
 
 # ---------------------------------------------------------------------------
+# 2026-12: registrar enrollment override
+# ---------------------------------------------------------------------------
+
+def is_overridable(item, policy_mode):
+    """Approval lines given by an office can be overridden by the Registrar. NOT overridable:
+    the registration form (it decides the subjects and the assessment), and the payment line
+    when it is computed from the payments (minimum down payment / any payment) - those are
+    financial requirements, not approvals. The Accounting CLEARANCE line is an approval."""
+    kind = item['req'].kind
+    return kind == 'manual' or (kind == 'payment' and policy_mode == 'clearance')
+
+
+def override_status(cl):
+    """Split what blocks the check-in: (overridable incomplete lines, labels that can never be
+    overridden - non-overridable lines and the preflight checks)."""
+    mode = cl['policy']['mode']
+    soft, hard = [], []
+    for i in cl['items']:
+        if i['required'] and not i['met']:
+            (soft if is_overridable(i, mode) else hard).append(i)
+    return soft, [i['req'].label for i in hard] + list(cl.get('preflight') or [])
+
+
+def can_override(role, cl):
+    """True when this role may use the override for this checklist (for showing the form)."""
+    if role not in OVERRIDE_ROLES or not cl or cl.get('ready') or cl.get('checkin'):
+        return False
+    soft, hard = override_status(cl)
+    return bool(soft) and not hard
+
+
+def _validate_override(actor, cl, override):
+    if actor.role not in OVERRIDE_ROLES:
+        raise CheckinError('Only a Registrar account can enroll a student with incomplete approvals (override).')
+    reason = (override.get('reason') or '').strip()
+    if len(reason) < OVERRIDE_REASON_MIN:
+        raise CheckinError('Give the reason for the override (at least %d characters).' % OVERRIDE_REASON_MIN)
+    if not override.get('confirmed'):
+        raise CheckinError('Confirm the override: the student will be enrolled although approvals are incomplete.')
+    soft, hard = override_status(cl)
+    if hard:
+        raise CheckinError('These requirements cannot be overridden: ' + '; '.join(hard) + '.')
+    if not soft:
+        raise CheckinError('There is no incomplete approval to override.')
+    return reason[:1000], soft
+
+
+# ---------------------------------------------------------------------------
 # check-in
 # ---------------------------------------------------------------------------
 
-def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
+def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override=None):
     """Officially enroll the student for the ACTIVE term, once every required checklist line is met.
 
     Replaces the steps of the old Approve button (section, permanent student ID,
@@ -327,7 +380,14 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
         raise CheckinError('%s %s is already checked in for this term.' % (applicant.first_name, applicant.last_name))
 
     cl = checklist(applicant, term.id, actor.role)
-    if not cl['ready']:
+    override_reason = override_items = None
+    if override is not None:
+        # 2026-12: Registrar override. Only the incomplete APPROVAL lines are bypassed; every
+        # other validation below (status, duplicates, section, control number, fees) still runs.
+        if cl['ready']:
+            raise CheckinError('Every required item is complete; use the normal check-in.')
+        override_reason, override_items = _validate_override(actor, cl, override)
+    elif not cl['ready']:
         raise CheckinError('Not ready for check-in. Still needed: ' + '; '.join(cl['blockers']) + '.')
 
     form = cl['form']
@@ -434,19 +494,45 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
                      'policy': cl['policy']['mode'], 'control_number': cn.number,
                      'before_enrollment': {'held_down_payment': cl['summary']['held_down_payments'],
                                            'enrollment_paid': cl['summary']['enrollment_paid']}})
+    incomplete = None
+    if override_items is not None:
+        incomplete = [{'code': i['req'].code, 'label': i['req'].label,
+                       'status': i['row'].status if i['row'] is not None else 'pending', 'detail': i['detail']}
+                      for i in override_items]
+        snapshot.append({'code': '_override', 'reason': override_reason, 'incomplete': incomplete,
+                         'by': actor.name, 'user_id': override.get('user_id')})
     ci = EnrollmentCheckin(student_user_id=applicant.student_user_id, applicant_id=applicant.applicant_id,
                            academic_term_id=term.id, registration_form_id=form.id if form else None, active=True,
                            checklist_snapshot=json.dumps(snapshot, default=str, ensure_ascii=False),
                            checked_in_by=actor.name, checked_in_role=actor.role, checked_in_at=datetime.now())
     db.session.add(ci)
     db.session.flush()
+    if incomplete is not None:
+        db.session.add(EnrollmentOverride(checkin_id=ci.id, student_user_id=applicant.student_user_id,
+                                          applicant_id=applicant.applicant_id, academic_term_id=term.id,
+                                          registrar_user_id=override.get('user_id'), registrar_name=actor.name,
+                                          registrar_role=actor.role, reason=override_reason,
+                                          incomplete_items=json.dumps(incomplete, default=str, ensure_ascii=False),
+                                          created_at=datetime.now()))
+        db.session.flush()
     db.session.expire_all()
     a = db.session.get(Applicant, applicant_id)
     _audit('check_in', actor, a, term.id, {'checkin_id': ci.id, 'new_student_id': new_id or None, 'control_number': cn.number,
                                            'section_id': a.section_id, 'checked_in_by': actor.name,
-                                           'level_synced_from_regform': synced or None})
+                                           'level_synced_from_regform': synced or None,
+                                           'override': incomplete is not None})
+    if incomplete is not None:
+        _audit('check_in_override', actor, a, term.id, {'checkin_id': ci.id, 'reason': override_reason,
+                                                        'incomplete': incomplete, 'registrar_user_id': override.get('user_id'),
+                                                        'at': datetime.now()})
     return {'checkin': ci, 'new_id': new_id, 'fee_note': fee_note, 'email': a.email_address, 'control_number': cn.number,
-            'name': '%s %s' % (a.first_name, a.last_name), 'applicant_id': a.applicant_id}
+            'name': '%s %s' % (a.first_name, a.last_name), 'applicant_id': a.applicant_id,
+            'override': incomplete is not None}
+
+
+def override_for(checkin_id):
+    """The override record of a check-in, or None."""
+    return EnrollmentOverride.query.filter_by(checkin_id=checkin_id).first() if checkin_id else None
 
 
 def undo_check_in(actor, applicant_id, term_id, reason):

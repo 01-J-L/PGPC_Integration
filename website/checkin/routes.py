@@ -17,6 +17,15 @@ from website.checkin import filters as cfilters
 checkin = Blueprint('checkin', __name__)
 
 
+@checkin.app_template_filter('fromjson')
+def _fromjson(value):
+    import json
+    try:
+        return json.loads(value) if value else []
+    except (TypeError, ValueError):
+        return []
+
+
 def _actor():
     return Actor(session.get('user_name'), session.get('user_role'))
 
@@ -126,6 +135,38 @@ def do_check_in(applicant_id):
     notify_enrolled(res)
     flash('%s is checked in and officially enrolled. Control No. %s.%s%s' % (
         res['name'], res['control_number'], ' New student ID: %s.' % res['new_id'] if res['new_id'] else '', res['fee_note']), 'success')
+    return _back(_review_url(applicant_id, term_id))
+
+
+@checkin.route('/<int:applicant_id>/override', methods=['POST'])
+def override_check_in(applicant_id):
+    """2026-12: a Registrar enrolls a student whose approvals are incomplete. Registrar
+    accounts only (not admin, accounting, cashier or students); reason and confirmation are
+    required; the checklist rows are not changed; the override is recorded and audited."""
+    role = session.get('user_role')
+    if role not in service.CHECKIN_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    term_id = request.form.get('term_id', type=int)
+    if role not in service.OVERRIDE_ROLES:
+        flash('Only a Registrar account can enroll a student with incomplete approvals.', 'danger')
+        return _back(_review_url(applicant_id, term_id))
+    override = {'reason': request.form.get('reason'), 'confirmed': request.form.get('confirm') == 'yes',
+                'user_id': session.get('user_id')}
+    try:
+        res = service.check_in(_actor(), applicant_id, term_id, request.form.get('manual_section_id'), override=override)
+        db.session.commit()
+    except CheckinError as e:
+        _fail(e)
+        return _back(_review_url(applicant_id, term_id))
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        flash('The check-in could not be completed and nothing was changed: %s' % _plain_error(e), 'danger')
+        return _back(_review_url(applicant_id, term_id))
+    notify_enrolled(res)
+    flash('%s is enrolled by REGISTRAR OVERRIDE (approvals incomplete; recorded with your reason). Control No. %s.%s%s' % (
+        res['name'], res['control_number'], ' New student ID: %s.' % res['new_id'] if res['new_id'] else '', res['fee_note']), 'warning')
     return _back(_review_url(applicant_id, term_id))
 
 

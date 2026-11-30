@@ -1786,6 +1786,12 @@ def _auto_assign_fees(cursor, applicant_id, student_data):
 
         for batch in batches:
             # --- MATCHING LOGIC ---
+            # 2026-12: deactivated rules and rules of another academic year are skipped
+            if batch.get('is_active') is not None and not batch.get('is_active'):
+                continue
+            ty = (batch.get('target_year') or '').strip()
+            if ty and ty != 'All' and ty != (student_data.get('academic_year') or '').strip():
+                continue
             if batch.get('semester') and batch['semester'] != 'All' and batch['semester'] != stud_sem:
                 continue
             if batch['course'] and batch['course'] != 'All' and batch['course'] != stud_course:
@@ -3558,205 +3564,98 @@ def cashier_view_history(student_id):
 
 @auth.route('/cashier/batch-assessment', methods=['GET', 'POST'])
 def create_batch_assessment():
+    """Accounting's fee rules (batch_assessments_log).
+
+    2026-12: managed by website.finance.service (validated Decimal amounts, academic year,
+    duplicate prevention, deactivation instead of deletion, audit trail). Only ACCOUNTING
+    may change fees; the cashier can view them. A new rule is added to the official
+    assessment of students already enrolled for the active term whose registration form it
+    matches (linked to that term); everyone else gets it when they are enrolled."""
+    from website import db as _db
     from website.finance import service as finance
-    # 1. Security Check: Allow Cashier and Accounting roles
-    if session.get('user_role') not in ['cashier', 'accounting']: 
+    from website.curriculum.service import Actor
+    if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
-    
     base_template = 'accounting_base.html'
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    
-    # 2. Handle POST Request (Creating a new Batch Assessment)
+
     if request.method == 'POST':
-        # the description comes from Accounting's list (dropdown), checked here too
         try:
-            desc = finance.check_fee_description(request.form.get('description'))
+            rule_id, applied = finance.create_fee_rule(Actor(session.get('user_name'), session.get('user_role')), request.form)
+            _db.session.commit()
+            flash(f"Fee rule #{rule_id} created. Added to the official assessment of {applied} enrolled student(s) of the "
+                  f"active term; other students get it when they are enrolled.", "success")
         except finance.FinanceError as e:
-            cursor.close(); conn.close()
+            _db.session.rollback()
             flash(' '.join(e.messages), "danger")
-            return redirect(url_for('auth.create_batch_assessment'))
-        amount = request.form.get('total_amount')
-        target_sem = request.form.get('semester')
-        target_scope = request.form.get('scope')
-        target_course = request.form.get('course')
-        target_yl = request.form.get('year_level')
-
-        # Logic to apply immediately to currently enrolled students matching criteria
-        # We no longer filter by academic_year
-        query = "SELECT applicant_id FROM applicants WHERE application_status = 'Enrolled'"
-        params = []
-        
-        if target_sem:
-            query += " AND enrollment_semester = %s"
-            params.append(target_sem)
-        if target_course:
-            query += " AND program_choice = %s"
-            params.append(target_course)
-        if target_yl:
-            query += " AND enrollment_year_level = %s"
-            params.append(target_yl)
-        if target_scope == 'garciano':
-            query += " AND LOWER(permanent_address_city_municipality) LIKE '%%padre garcia%%'"
-        elif target_scope == 'non_garciano':
-            query += " AND LOWER(permanent_address_city_municipality) NOT LIKE '%%padre garcia%%'"
-            
-        cursor.execute(query, tuple(params))
-        students = cursor.fetchall()
-        
-        # Save this rule to the Log FIRST so the student rows can reference it (batch_id)
-        cursor.execute("""
-            INSERT INTO batch_assessments_log (description, amount, target_year, semester, course, year_level, scope, student_count, created_at)
-            VALUES (%s, %s, 'All', %s, %s, %s, %s, 0, NOW())
-        """, (desc, amount, target_sem or 'All', target_course or 'All', target_yl or 'All', target_scope or 'All'))
-        new_batch_id = cursor.lastrowid
-
-        count = 0
-        for s in students:
-            # Check for duplicates before inserting for each student
-            cursor.execute("""
-                SELECT id FROM assessments 
-                WHERE student_id = %s AND (batch_id = %s OR (batch_id IS NULL AND description = %s))
-            """, (s['applicant_id'], new_batch_id, desc))
-            if not cursor.fetchone():
-                cursor.execute("""
-                    INSERT INTO assessments (student_id, description, total_amount, balance, status, created_at, batch_id)
-                    VALUES (%s, %s, %s, %s, 'unpaid', NOW(), %s)
-                """, (s['applicant_id'], desc, amount, amount, new_batch_id))
-                count += 1
-
-        cursor.execute("UPDATE batch_assessments_log SET student_count = %s WHERE id = %s", (count, new_batch_id))
-        
-        conn.commit()
-        flash(f"Assessment '{desc}' created. Applied to {count} currently enrolled students.", "success")
+        except Exception as e:
+            _db.session.rollback()
+            traceback.print_exc()
+            flash("The fee rule could not be saved; nothing was changed.", "danger")
         return redirect(url_for('auth.create_batch_assessment'))
-    
-    # 3. Handle GET Request (Loading the page)
-    cursor.execute("SELECT * FROM batch_assessments_log ORDER BY created_at DESC")
-    history = cursor.fetchall()
-    
+
+    from sqlalchemy import text as _text
+    rows = _db.session.execute(_text("SELECT * FROM batch_assessments_log ORDER BY COALESCE(is_active, 1) DESC, created_at DESC"))
+    history = [dict(r) for r in rows.mappings()]
     active_term = _get_active_term()
-    active_sem = active_term['semester'] if active_term else ''
-    
-    cursor.close()
-    conn.close()
-    
-    return render_template('create_batch_assessment.html', 
-                           history=history, 
+    years = [r[0] for r in _db.session.execute(_text("SELECT DISTINCT year_name FROM academic_terms ORDER BY year_name DESC"))]
+    return render_template('create_batch_assessment.html',
+                           history=history,
                            fee_descriptions=finance.fee_descriptions(),
                            all_fee_descriptions=finance.fee_descriptions(include_hidden=True),
-                           active_semester=active_sem,
+                           active_semester=active_term['semester'] if active_term else '',
+                           active_year=active_term['year_name'] if active_term else '',
+                           academic_years=years,
+                           can_manage_fees=session.get('user_role') in finance.FEE_ROLES,
                            base_template=base_template)
+
 
 @auth.route('/cashier/batch-assessment/edit/<int:batch_id>', methods=['POST'])
 def edit_batch_assessment(batch_id):
+    from website import db as _db
     from website.finance import service as finance
+    from website.curriculum.service import Actor
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
-
-    new_desc = request.form.get('description')
-    new_amount = request.form.get('amount')
-    new_sem = request.form.get('semester')
-    new_scope = request.form.get('scope')
-    new_course = request.form.get('course')
-    new_level = request.form.get('year_level')
-
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-
     try:
-        cursor.execute("SELECT description FROM batch_assessments_log WHERE id = %s", (batch_id,))
-        old_batch = cursor.fetchone()
-
-        if not old_batch:
-            flash("Batch record not found.", "danger")
-            return redirect(url_for('auth.create_batch_assessment'))
-
-        old_desc = old_batch['description']
-        try:
-            new_desc = finance.check_fee_description(new_desc, current=old_desc)
-        except finance.FinanceError as e:
-            flash(' '.join(e.messages), "danger")
-            return redirect(url_for('auth.create_batch_assessment'))
-
-        # REMOVED: updated_at = NOW() from the query below
-        cursor.execute("""
-            UPDATE batch_assessments_log 
-            SET description = %s, 
-                amount = %s, 
-                semester = %s,
-                scope = %s, 
-                course = %s, 
-                year_level = %s
-            WHERE id = %s
-        """, (new_desc, new_amount, new_sem, new_scope, new_course, new_level, batch_id))
-
-        # Cascade Update to individual Assessments (Description & Amount only)
-        # Scoped to THIS batch so a same-named batch for another term isn't touched.
-        cursor.execute("""
-            UPDATE assessments 
-            SET description = %s, 
-                total_amount = %s,
-                balance = GREATEST(0, %s - amount_paid),
-                status = CASE
-                    WHEN amount_paid >= %s THEN 'paid'
-                    WHEN amount_paid > 0 THEN 'partial'
-                    ELSE 'unpaid'
-                END
-            WHERE (batch_id = %s OR (batch_id IS NULL AND description = %s)) 
-            AND status != 'paid'
-        """, (new_desc, new_amount, new_amount, new_amount, batch_id, old_desc))
-
-        conn.commit()
-        flash(f"Batch log updated and student balances adjusted.", "success")
-
-    except Exception as e:
-        flash(f"Error: {e}", "danger")
-        if conn: conn.rollback()
-    finally:
-        cursor.close()
-        if conn: conn.close()
-
+        out = finance.update_fee_rule(Actor(session.get('user_name'), session.get('user_role')), batch_id, request.form,
+                                      request.form.get('adjustment_reason'))
+        _db.session.commit()
+        msg = f"Fee rule updated. {out['provisional_updated']} charge(s) not yet assessed were updated"
+        if out['assessed_adjusted']:
+            msg += f"; {out['assessed_adjusted']} charge(s) in official assessments were adjusted (audited)"
+        if out['assessed_unchanged']:
+            msg += (f"; {out['assessed_unchanged']} charge(s) in official assessments were NOT changed - give an "
+                    f"adjustment reason to change them")
+        flash(msg + '.', "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "danger")
+    except Exception:
+        _db.session.rollback()
+        traceback.print_exc()
+        flash("The fee rule could not be updated; nothing was changed.", "danger")
     return redirect(url_for('auth.create_batch_assessment'))
+
 
 @auth.route('/cashier/batch-assessment/delete/<int:batch_id>', methods=['POST'])
 def delete_batch_assessment(batch_id):
+    """2026-12: DEACTIVATES the fee rule (kept for history). Charges already made are never
+    deleted; correct a wrong charge with an audited adjustment instead."""
+    from website import db as _db
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
-
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-
+    active = request.form.get('action') == 'activate'
     try:
-        # 1. Get details to delete linked assessments
-        cursor.execute("SELECT description FROM batch_assessments_log WHERE id = %s", (batch_id,))
-        batch = cursor.fetchone()
-
-        if batch:
-            # 2. Delete Log
-            cursor.execute("DELETE FROM batch_assessments_log WHERE id = %s", (batch_id,))
-            
-            # 3. Delete individual assessments (Optional: Only delete if no payment made?)
-            # Here we delete ONLY if no payments have been made (amount_paid = 0) to preserve financial history.
-            # Scoped to THIS batch so a same-named batch for another term is kept.
-            cursor.execute("""
-                DELETE FROM assessments 
-                WHERE (batch_id = %s OR (batch_id IS NULL AND description = %s)) AND amount_paid = 0
-            """, (batch_id, batch['description']))
-            
-            deleted_count = cursor.rowcount
-            conn.commit()
-            flash(f"Batch deleted. {deleted_count} unpaid student assessments were removed.", "success")
-        else:
-             flash("Batch not found.", "danger")
-
-    except Exception as e:
-        print(f"Error deleting batch: {e}")
-        flash("Error deleting batch.", "danger")
-    finally:
-        cursor.close()
-        conn.close()
-
+        finance.set_fee_rule_active(Actor(session.get('user_name'), session.get('user_role')), batch_id, active,
+                                    request.form.get('reason'))
+        _db.session.commit()
+        flash("Fee rule reactivated." if active else
+              "Fee rule deactivated. It is no longer applied to new assessments; existing charges are kept.", "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "danger")
     return redirect(url_for('auth.create_batch_assessment'))
 
 @auth.route('/cashier/generate-report', methods=['GET'])
@@ -4854,6 +4753,7 @@ def admin_enrollment_review_page(applicant_id):
                                regform=regform,
                                term_summary=term_summary, policy_ok=policy_ok, policy_why=policy_why,
                                cl=checklist_state, is_active_term=is_active_term, user_role=session.get('user_role'),
+                               override=_override_view(checklist_state, is_active_term),
                                active_page='enrolling')
 
     except Exception as e:
@@ -4863,6 +4763,18 @@ def admin_enrollment_review_page(applicant_id):
     finally:
         if cursor: cursor.close()
         if conn and conn.is_connected(): conn.close()
+
+
+def _override_view(cl, is_active_term):
+    """2026-12: what the review page shows about the Registrar enrollment override."""
+    if not cl:
+        return None
+    from website.checkin import service as _cs
+    soft, hard = _cs.override_status(cl) if not cl.get('ready') else ([], [])
+    return {'allowed': bool(is_active_term) and _cs.can_override(session.get('user_role'), cl),
+            'incomplete': soft, 'not_overridable': hard, 'record': cl.get('override'),
+            'registrar_only': session.get('user_role') not in _cs.OVERRIDE_ROLES,
+            'min_reason': _cs.OVERRIDE_REASON_MIN}
 
 
 # --- NEW ROUTE FOR HANDLING APPROVAL CHECKBOXES ---

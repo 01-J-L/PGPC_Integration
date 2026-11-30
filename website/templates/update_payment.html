@@ -70,6 +70,12 @@
                             <span class="text-gray-500">Total Fee: ₱{{ "{:,.2f}".format(assessment.total_amount) }}</span>
                             <span class="font-bold text-red-600">Balance: ₱{{ "{:,.2f}".format(assessment.balance) }}</span>
                         </div>
+                        {% if user_role == 'accounting' %}
+                        <form method="POST" action="{{ url_for('finance.adjust_charge', assessment_id=assessment.id) }}" class="mt-2 text-right"
+                              onsubmit="var a = prompt('Adjusted amount for charge #{{ assessment.id }} (now ₱{{ '{:,.2f}'.format(assessment.total_amount) }}):'); if (!a) return false; var r = prompt('Reason for the adjustment:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return true;">
+                            <input type="hidden" name="amount" value=""><input type="hidden" name="reason" value="">
+                            <button class="text-xs text-indigo-700 hover:underline">Adjust charge</button></form>
+                        {% endif %}
                     </div>
                     {% else %}
                         <div class="text-center py-8 bg-gray-50 rounded border border-dashed border-gray-300">

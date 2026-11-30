@@ -738,6 +738,31 @@ CHECKIN_TABLES = ['enrollment_checklist_requirements', 'enrollment_checklist_ite
                   'enrollment_audit_log']
 
 
+class EnrollmentOverride(db.Model):
+    """2026-12: a Registrar enrolled (checked in) a student although some approval lines of the
+    checklist were still incomplete. One row per such check-in. The checklist rows themselves
+    are NOT changed (incomplete approvals stay incomplete); this row is the authorization:
+    who (account id, name, role), when, why, and which lines were incomplete."""
+    __tablename__ = 'enrollment_overrides'
+
+    id = db.Column(db.Integer, primary_key=True)
+    checkin_id = db.Column(db.Integer, db.ForeignKey('enrollment_checkins.id', ondelete='RESTRICT'), nullable=False, unique=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='RESTRICT'), nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    registrar_user_id = db.Column(db.Integer, index=True)          # users.id of the signed-in registrar
+    registrar_name = db.Column(db.String(150), nullable=False)
+    registrar_role = db.Column(db.String(30), nullable=False)
+    reason = db.Column(db.String(1000), nullable=False)
+    incomplete_items = db.Column(db.Text, nullable=False)          # JSON: code, label, status, detail of each line
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+OVERRIDE_TABLES = ['enrollment_overrides']
+
+
 # =========================================================
 # PHASE 6: PGPC-YY-NNNN ENROLLMENT CONTROL NUMBERS
 # =========================================================

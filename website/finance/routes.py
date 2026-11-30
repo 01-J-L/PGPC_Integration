@@ -176,6 +176,22 @@ def toggle_fee_description(fd_id, action):
 STATEMENT_ROLES = ('cashier', 'accounting', 'admin', 'registrar')
 
 
+@finance.route('/charges/<int:assessment_id>/adjust', methods=['POST'])
+def adjust_charge(assessment_id):
+    """2026-12: authorized, audited adjustment of one charge (Accounting only)."""
+    if session.get('user_role') != 'accounting':
+        flash('Only accounting can adjust charges.', 'danger')
+        return _back(url_for('finance.index'))
+    try:
+        before, after = service.adjust_charge(_actor(), assessment_id, request.form.get('amount'), request.form.get('reason'))
+        db.session.commit()
+        flash('Charge adjusted from %s to %s (recorded in the audit log).' % (service.peso(before), service.peso(after)), 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return _back(url_for('finance.index'))
+
+
 def _statement_filters():
     keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q')
     return {k: (request.args.get(k) or '').strip() for k in keys}

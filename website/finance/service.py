@@ -145,19 +145,24 @@ def residency_of(applicant):
 
 def matching_fee_rules(form):
     return fee_rules_for(form.term.semester, form.program.title, YEAR_LABELS.get(form.year_level),
-                         residency_of(form.applicant) == 'resident')
+                         residency_of(form.applicant) == 'resident', academic_year=form.term.year_name)
 
 
-def fee_rules_for(semester, program_title, year_label, resident):
-    """Accounting's fee rules (batch_assessments_log) that apply to a program / year /
-    semester / residency. Shared by the assessment and the down-payment ceiling."""
+def fee_rules_for(semester, program_title, year_label, resident, academic_year=None):
+    """Accounting's ACTIVE fee rules (batch_assessments_log) that apply to an academic year /
+    program / year / semester / residency. Shared by the assessment and the down-payment
+    ceiling. 2026-12: deactivated rules are skipped and a rule's academic year
+    (target_year) must match when it is set."""
     title = (program_title or '').strip()
     yl = year_label
     rules = []
-    for r in _q("SELECT id, description, amount, semester, course, year_level, scope FROM batch_assessments_log ORDER BY id").mappings():
+    for r in _q("SELECT id, description, amount, target_year, semester, course, year_level, scope FROM batch_assessments_log "
+                "WHERE COALESCE(is_active, 1) = 1 ORDER BY id").mappings():
         def ok(v, want):
             return v in (None, '', 'All') or (want is not None and str(v).strip() == str(want).strip())
         if not (ok(r['semester'], semester) and ok(r['course'], title) and ok(r['year_level'], yl)):
+            continue
+        if academic_year is not None and not ok(r['target_year'], academic_year):
             continue
         if r['scope'] == 'garciano' and not resident:
             continue
@@ -884,7 +889,7 @@ def tuition_ceiling(student_user_id, applicant_id, term):
         if app is None:
             return None, None
         rules = fee_rules_for(term.semester, app.program_choice, YEAR_LABELS.get(year_number(app.enrollment_year_level)),
-                              residency_of(app) == 'resident')
+                              residency_of(app) == 'resident', academic_year=term.year_name)
     tuition = sum((money(r['amount']) for r in rules if is_tuition(r['description'])), Decimal('0.00'))
     return (tuition, 'fee rules') if tuition > 0 else (None, None)
 
@@ -1031,3 +1036,204 @@ def last_reversible_payment(applicant_id):
                   AND p.payment_method NOT IN ('Discount', 'Voucher')
                 ORDER BY p.id DESC LIMIT 1""", s=applicant_id).fetchone()
     return row[0] if row else None
+
+
+# ---------------------------------------------------------------------------
+# 2026-12: Accounting fee management (fee rules = batch_assessments_log) and
+# authorized adjustments of charges in an official assessment
+# ---------------------------------------------------------------------------
+
+FEE_SCOPES = ('All', 'garciano', 'non_garciano')
+FEE_SEMESTERS = ('All', '1st Semester', '2nd Semester', 'Summer')
+FEE_ROLES = ('accounting',)
+
+
+def _require_accounting(actor, what='manage fees'):
+    if actor.role not in FEE_ROLES:
+        raise FinanceError('Only accounting personnel can %s.' % what)
+
+
+def _all(value):
+    value = ' '.join(str(value or '').split())
+    return value or 'All'
+
+
+def fee_rule_input(data, current_description=None):
+    """Validate a fee rule from a form (dict). Returns the normalised values. Pure except
+    for the fee-description lookup."""
+    desc = check_fee_description(data.get('description'), current=current_description)
+    amount = money(data.get('amount') if data.get('amount') not in (None, '') else data.get('total_amount'))
+    if amount <= 0:
+        raise FinanceError('The fee amount must be greater than zero.')
+    if amount > Decimal('99999999.99'):
+        raise FinanceError('The fee amount is too large.')
+    ay = _all(data.get('academic_year') or data.get('target_year'))
+    if ay != 'All' and not re.fullmatch(r'\d{4}-\d{4}', ay):
+        raise FinanceError('The academic year must look like 2026-2027 (or All).')
+    sem = _all(data.get('semester'))
+    if sem not in FEE_SEMESTERS:
+        raise FinanceError('Choose a valid semester.')
+    scope = _all(data.get('scope'))
+    if scope not in FEE_SCOPES:
+        raise FinanceError('Choose a valid scope.')
+    return {'description': desc, 'amount': amount, 'target_year': ay, 'semester': sem,
+            'course': _all(data.get('course')), 'year_level': _all(data.get('year_level')), 'scope': scope}
+
+
+def _duplicate_rule(v, exclude_id=None):
+    sql = ("SELECT id FROM batch_assessments_log WHERE COALESCE(is_active, 1) = 1 AND LOWER(TRIM(description)) = LOWER(:d) "
+           "AND COALESCE(NULLIF(target_year, ''), 'All') = :y AND COALESCE(NULLIF(semester, ''), 'All') = :s "
+           "AND COALESCE(NULLIF(course, ''), 'All') = :c AND COALESCE(NULLIF(year_level, ''), 'All') = :l "
+           "AND COALESCE(NULLIF(scope, ''), 'All') = :sc")
+    params = {'d': v['description'], 'y': v['target_year'], 's': v['semester'], 'c': v['course'],
+              'l': v['year_level'], 'sc': v['scope']}
+    if exclude_id:
+        sql += " AND id <> :x"
+        params['x'] = exclude_id
+    return _q(sql + " LIMIT 1", **params).scalar()
+
+
+def _fee_rule(rule_id, lock=True):
+    row = _q("SELECT * FROM batch_assessments_log WHERE id = :i" + (" FOR UPDATE" if lock else ""), i=rule_id).mappings().first()
+    if not row:
+        raise FinanceError('Fee rule not found.')
+    return dict(row)
+
+
+def create_fee_rule(actor, data):
+    """Add a fee rule. Students already ENROLLED for the active term whose registration form
+    it matches get the charge on their official assessment at once (linked to that term and
+    audited, via generate_for_form); everyone else gets it when they are enrolled.
+    Returns (rule_id, number of assessments it was added to)."""
+    _require_accounting(actor)
+    v = fee_rule_input(data)
+    dup = _duplicate_rule(v)
+    if dup:
+        raise FinanceError('The same fee (%s, %s, %s, %s, %s, %s) is already set up as rule #%s. Edit that rule instead.'
+                           % (v['description'], v['target_year'], v['semester'], v['course'], v['year_level'], v['scope'], dup))
+    res = _q("INSERT INTO batch_assessments_log (description, amount, target_year, semester, course, year_level, scope, "
+             "student_count, created_at, is_active, updated_by) VALUES (:d, :a, :y, :s, :c, :l, :sc, 0, NOW(), 1, :u)",
+             d=v['description'], a=v['amount'], y=v['target_year'], s=v['semester'], c=v['course'], l=v['year_level'],
+             sc=v['scope'], u=actor.name)
+    rule_id = res.lastrowid
+    _audit('fee_rule_create', actor, details=dict(v, id=rule_id))
+    applied = 0
+    term = AcademicTerm.query.filter_by(is_active=True).first()
+    if term is not None:
+        from website.checkin.service import is_checked_in
+        for ea in EnrollmentAssessment.query.filter_by(academic_term_id=term.id).all():
+            if ea.registration_form is None or not is_checked_in(ea.student_user_id, term.id):
+                continue
+            if any(r['id'] == rule_id for r in matching_fee_rules(ea.registration_form)):
+                _, rep = generate_for_form(ea.registration_form, actor)
+                applied += 1 if (rep['created'] or rep['adopted']) else 0
+    _q("UPDATE batch_assessments_log SET student_count = :n WHERE id = :i", n=applied, i=rule_id)
+    return rule_id, applied
+
+
+def _assessed_charge_ids(rule_id):
+    return {r[0] for r in _q("SELECT a.id FROM assessments a JOIN enrollment_assessment_items i ON i.assessment_id = a.id "
+                             "WHERE a.batch_id = :b", b=rule_id)}
+
+
+def update_fee_rule(actor, rule_id, data, adjustment_reason=None):
+    """Edit a fee rule. Charges NOT yet in an official assessment (provisional, unpaid or
+    partly paid) follow the new description/amount as before. Charges inside an official
+    assessment are changed ONLY when an adjustment reason is given (authorized adjustment,
+    one audit row per charge); otherwise they are left unchanged and counted.
+    Returns {'provisional_updated', 'assessed_adjusted', 'assessed_unchanged'}."""
+    _require_accounting(actor)
+    old = _fee_rule(rule_id)
+    v = fee_rule_input(data, current_description=old['description'])
+    dup = _duplicate_rule(v, exclude_id=rule_id)
+    if dup:
+        raise FinanceError('Another active rule (#%s) already has the same fee and target.' % dup)
+    _q("UPDATE batch_assessments_log SET description = :d, amount = :a, target_year = :y, semester = :s, course = :c, "
+       "year_level = :l, scope = :sc, updated_by = :u WHERE id = :i", d=v['description'], a=v['amount'], y=v['target_year'],
+       s=v['semester'], c=v['course'], l=v['year_level'], sc=v['scope'], u=actor.name, i=rule_id)
+    assessed = _assessed_charge_ids(rule_id)
+    out = {'provisional_updated': 0, 'assessed_adjusted': 0, 'assessed_unchanged': 0}
+    rows = _q("SELECT id, total_amount, description FROM assessments WHERE (batch_id = :b OR (batch_id IS NULL AND description = :od)) "
+              "FOR UPDATE", b=rule_id, od=old['description']).mappings().all()
+    reason = (adjustment_reason or '').strip()
+    for r in rows:
+        if r['id'] in assessed:
+            if reason and (money(r['total_amount']) != v['amount'] or r['description'] != v['description']):
+                adjust_charge(actor, r['id'], v['amount'], 'Fee rule #%s edited: %s' % (rule_id, reason), description=v['description'])
+                out['assessed_adjusted'] += 1
+            elif money(r['total_amount']) != v['amount'] or r['description'] != v['description']:
+                out['assessed_unchanged'] += 1
+            continue
+        paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=r['id']).scalar())
+        if paid >= money(r['total_amount']) and money(r['total_amount']) > 0:
+            continue                                   # fully paid history is not rewritten
+        if v['amount'] < paid:
+            continue                                   # would turn into a credit: leave for an adjustment
+        _q("UPDATE assessments SET description = :d, total_amount = :t WHERE id = :a", d=v['description'], t=v['amount'], a=r['id'])
+        resync_assessment(r['id'])
+        out['provisional_updated'] += 1
+    _audit('fee_rule_update', actor, details={'id': rule_id, 'before': {k: old.get(k) for k in v}, 'after': v,
+                                              'adjustment_reason': reason or None, 'result': out})
+    return out
+
+
+def set_fee_rule_active(actor, rule_id, active, reason=None):
+    """Deactivate (or reactivate) a fee rule. It is no longer applied to new assessments;
+    charges already made are kept (financial history is never deleted)."""
+    _require_accounting(actor)
+    rule = _fee_rule(rule_id)
+    reason = (reason or '').strip()
+    if not active and not reason:
+        raise FinanceError('Give the reason for deactivating the fee.')
+    if active:
+        v = {k: _all(rule.get(k)) for k in ('target_year', 'semester', 'course', 'year_level', 'scope')}
+        v['description'] = rule['description']
+        if _duplicate_rule(v, exclude_id=rule_id):
+            raise FinanceError('An active rule with the same fee and target already exists.')
+        _q("UPDATE batch_assessments_log SET is_active = 1, deactivated_by = NULL, deactivated_at = NULL, updated_by = :u "
+           "WHERE id = :i", u=actor.name, i=rule_id)
+    else:
+        _q("UPDATE batch_assessments_log SET is_active = 0, deactivated_by = :u, deactivated_at = NOW(), updated_by = :u "
+           "WHERE id = :i", u=actor.name, i=rule_id)
+    _audit('fee_rule_activate' if active else 'fee_rule_deactivate', actor,
+           details={'id': rule_id, 'description': rule['description'], 'amount': rule['amount'], 'reason': reason or None})
+
+
+def adjust_charge(actor, assessment_id, new_amount, reason, description=None):
+    """Authorized adjustment of ONE charge (e.g. inside a finalized official assessment).
+    The charge amount may not go below what was already paid/credited on it (that money
+    would otherwise vanish; reverse the payment first). The assessment item and total are
+    kept in step, and the before/after values are written to finance_audit_log."""
+    _require_accounting(actor, 'adjust charges')
+    reason = (reason or '').strip()
+    if not reason:
+        raise FinanceError('Give the reason for the adjustment.')
+    new = money(new_amount)
+    if new < 0:
+        raise FinanceError('A charge cannot be negative.')
+    row = _q("SELECT id, student_id, description, total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id).mappings().first()
+    if not row:
+        raise FinanceError('Charge not found.')
+    paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
+    if new < paid:
+        raise FinanceError('%s is already paid/credited on "%s"; the charge cannot be set below that. Reverse the payment first.'
+                           % (peso(paid), row['description']))
+    before = money(row['total_amount'])
+    desc = description or row['description']
+    if new == before and desc == row['description']:
+        raise FinanceError('The amount is unchanged.')
+    _q("UPDATE assessments SET total_amount = :t, description = :d WHERE id = :a", t=new, d=desc, a=assessment_id)
+    resync_assessment(assessment_id)
+    item = EnrollmentAssessmentItem.query.filter_by(assessment_id=assessment_id).first()
+    ea_id = None
+    if item is not None:
+        item.amount, item.description = new, desc
+        ea = db.session.get(EnrollmentAssessment, item.enrollment_assessment_id)
+        db.session.flush()
+        ea.total_assessment = sum((money(i.amount) for i in ea.items), Decimal('0.00'))
+        ea_id = ea.id
+    _audit('adjust_charge', actor, applicant_id=row['student_id'], ea_id=ea_id,
+           details={'assessment_id': assessment_id, 'description_before': row['description'], 'description_after': desc,
+                    'amount_before': before, 'amount_after': new, 'paid': paid, 'reason': reason})
+    db.session.flush()
+    return before, new

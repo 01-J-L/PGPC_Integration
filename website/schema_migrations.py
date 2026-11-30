@@ -425,6 +425,30 @@ MIGRATIONS = [
             "ALTER TABLE `announcements` DROP COLUMN `is_important`, DROP COLUMN `category`",
         ] + [f"DROP INDEX `{n}` ON `{t}`" for t, n, _ in _ROUND2_INDEXES],
     },
+    {
+        'id': '0014_registrar_enrollment_override',
+        'description': ("2026-12: enrollment_overrides - a Registrar's authorized check-in of a student whose "
+                        "approval checklist is incomplete (account id, time, reason, the incomplete lines). "
+                        "New table only; no existing row is changed."),
+        'build': _create_model_tables(['enrollment_overrides']),
+        'rollback_guard': "SELECT COUNT(*) FROM enrollment_overrides",
+        'rollback': ["DROP TABLE IF EXISTS `enrollment_overrides`"],
+    },
+    {
+        'id': '0015_fee_rule_status',
+        'description': ("2026-12: Accounting fee management - fee rules (batch_assessments_log) can be deactivated "
+                        "instead of deleted (is_active, deactivated_by/at) and record who changed them (updated_by). "
+                        "Existing rules stay active. Nullable/defaulted columns only; no row is changed or deleted."),
+        'steps': [
+            _add_column('batch_assessments_log', 'is_active', "TINYINT(1) NOT NULL DEFAULT 1"),
+            _add_column('batch_assessments_log', 'updated_by', "VARCHAR(150) NULL"),
+            _add_column('batch_assessments_log', 'deactivated_by', "VARCHAR(150) NULL"),
+            _add_column('batch_assessments_log', 'deactivated_at', "DATETIME NULL"),
+        ],
+        'rollback_guard': "SELECT COUNT(*) FROM batch_assessments_log WHERE is_active = 0",
+        'rollback': ["ALTER TABLE `batch_assessments_log` DROP COLUMN `deactivated_at`, DROP COLUMN `deactivated_by`, "
+                     "DROP COLUMN `updated_by`, DROP COLUMN `is_active`"],
+    },
 ]
 
 _LEDGER_DDL = """

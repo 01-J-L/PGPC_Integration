@@ -42,11 +42,18 @@ def test_accounting_adds_and_the_dropdown_shows_it(client, dbx, fee):
 
 
 def test_cashier_picks_but_cannot_add(client, dbx, fee):
+    # 2026-12: fee management is Accounting's; the cashier sees the rules read-only and the
+    # backend refuses a crafted POST
     login_as(client, 'cashier')
     page = client.get(PAGE).get_data(as_text=True)
-    assert '<select id="description"' in page and 'id="fee-descriptions"' not in page
+    assert 'id="fees-read-only"' in page and '<select id="description"' not in page and 'id="fee-descriptions"' not in page
     assert 'Only accounting' in add(client, fee)
     assert not dbx.one("SELECT id FROM fee_descriptions WHERE name=%s", (fee,))
+    before = dbx.one("SELECT COUNT(*) n FROM batch_assessments_log")['n']
+    client.post(PAGE, data={'description': 'Tuition Fee', 'total_amount': '100', 'semester': '1st Semester'})
+    assert dbx.one("SELECT COUNT(*) n FROM batch_assessments_log")['n'] == before
+    with client.session_transaction() as sess:
+        assert any('Only accounting' in m for _, m in sess.get('_flashes', []))
 
 
 def test_hide_and_show(client, dbx, fee):

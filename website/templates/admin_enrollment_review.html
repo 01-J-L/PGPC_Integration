@@ -265,6 +265,38 @@
                     {% else %}Not ready: {{ cl.blockers|join('; ') }}.{% endif %}
                 </p>
                 {% endif %}
+                {#- 2026-12: Registrar enrollment override (incomplete approvals) -#}
+                {% if override and override.record %}
+                <div class="p-3 rounded-md border border-amber-300 bg-amber-50 text-xs text-amber-900" id="override-record">
+                    <p class="font-semibold"><i class="ri-shield-user-line"></i> Enrolled by Registrar override</p>
+                    <p>By {{ override.record.registrar_name }}{% if override.record.registrar_user_id %} (account #{{ override.record.registrar_user_id }}){% endif %}, {{ override.record.created_at.strftime('%b %d, %Y %I:%M %p') }}</p>
+                    <p>Reason: {{ override.record.reason }}</p>
+                    <p>Incomplete at the time: {% for i in override.record.incomplete_items|fromjson %}{{ i.label }} ({{ i.status }}){% if not loop.last %}; {% endif %}{% endfor %}</p>
+                </div>
+                {% elif override and override.incomplete and not (cl and cl.checkin) and is_active_term %}
+                <details class="p-3 rounded-md border border-amber-300 bg-amber-50 text-sm" id="override-panel">
+                    <summary class="cursor-pointer font-semibold text-amber-900"><i class="ri-shield-user-line"></i> Registrar override: enroll with incomplete approvals</summary>
+                    <div class="mt-2 text-xs text-amber-900 space-y-1">
+                        <p>Incomplete approvals (they stay incomplete; nothing is marked approved):</p>
+                        <ul class="list-disc ml-5">{% for i in override.incomplete %}<li>{{ i.req.label }} &mdash; {{ i.detail or 'Waiting for approval.' }}</li>{% endfor %}</ul>
+                        {% if override.not_overridable %}<p class="text-red-700 font-medium" id="override-hard-blockers">Cannot be overridden: {{ override.not_overridable|join('; ') }}.</p>{% endif %}
+                    </div>
+                    {% if override.allowed %}
+                    <form method="POST" action="{{ url_for('checkin.override_check_in', applicant_id=application.applicant_id) }}" class="mt-3 space-y-2" id="override-form"
+                          onsubmit="if (!this.confirm.checked) { alert('Tick the confirmation first.'); return false; } var sec = document.getElementById('admin_section_override'); if (sec) { this.manual_section_id.value = sec.value; } return window.confirm('Enroll this student although approvals are incomplete? The override is recorded with your account and reason.');">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="term_id" value="{{ selected_term_id }}">
+                        <input type="hidden" name="manual_section_id" value="" id="override_section_id">
+                        <label for="override_reason" class="block text-xs font-semibold text-gray-700">Reason (required, at least {{ override.min_reason }} characters)</label>
+                        <textarea id="override_reason" name="reason" required minlength="{{ override.min_reason }}" maxlength="1000" rows="3" class="w-full text-sm border-gray-300 rounded-md"></textarea>
+                        <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm" value="yes" class="mt-0.5"> I confirm, as Registrar, that this student is enrolled with the approvals above still incomplete.</label>
+                        <button class="w-full px-4 py-2 bg-amber-600 text-white rounded-md text-sm font-medium hover:bg-amber-700"><i class="ri-shield-check-line mr-1"></i> Enroll with override</button>
+                    </form>
+                    {% elif override.registrar_only %}
+                    <p class="mt-2 text-xs text-gray-600" id="override-registrar-only">Only a Registrar account can use the override.</p>
+                    {% endif %}
+                </details>
+                {% endif %}
                 <button id="rejectBtn" {% if application.enrollment_student_type=='Existing' %}
                     title="Reject and move to 'Dropped'. Use if student is no longer continuing." {% else %}
                     title="Reject and move to 'Not Enrolled'. Use if a new student fails to complete enrollment." {%
@@ -741,4 +773,4 @@
         // --- END: Approval Checklist & Document Viewer Logic ---
     });
 </script>
-{% endblock %}
+{% endblock %}
