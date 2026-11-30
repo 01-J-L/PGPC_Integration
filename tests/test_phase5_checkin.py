@@ -23,7 +23,7 @@ def approve(app, s, world, code, who=REG, notes=None):
 
 def ready_student(app, client, dbx, world):
     """Finalized form + documents reviewed + accounting clearance."""
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     approve(app, s, world, 'documents')
     approve(app, s, world, 'payment', who=ACCT)
     return s
@@ -83,7 +83,7 @@ def test_checklist_state_and_who_may_act(app, client, dbx, world, fees):
 
 def test_item_permissions_and_revoke_history(app, client, dbx, world, fees):
     CheckinError = svc().CheckinError
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     with pytest.raises(CheckinError, match='Only registrar or admin'):
         approve(app, s, world, 'documents', who=('Cash', 'cashier'))
     with pytest.raises(CheckinError, match='Only accounting or admin'):
@@ -117,19 +117,21 @@ def test_item_permissions_and_revoke_history(app, client, dbx, world, fees):
 
 
 def test_payment_line_follows_policy_when_not_clearance(app, client, dbx, world, fees):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     run(app, lambda: __import__('website.finance.service', fromlist=['x']).save_policy(A(*ACCT), 'partial', None, False))
     with pytest.raises(svc().CheckinError, match='not "Accounting clearance"'):
         approve(app, s, world, 'payment', who=ACCT)
     assert state(app, s, world)['items']['payment'][0] is False
-    tuition = dbx.one("SELECT id FROM assessments WHERE student_id=%s ORDER BY id LIMIT 1", (s['applicant_id'],))['id']
-    dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, cashier_username) "
-          "VALUES (%s,%s,100,CURDATE(),'Cash','c')", (s['applicant_id'], tuition))
+    # 2026-12: before enrollment there is no assessment; the payment toward the term is the
+    # single enrollment down payment, which counts for the policy
+    from website.finance import service as fsvc
+    run(app, lambda: fsvc.record_down_payment(A('Cash One', 'cashier'), s['applicant_id'], world['t1'], '100',
+                                              '2026-06-01', 'Cash', token=fsvc.new_submission_token()))
     assert state(app, s, world)['items']['payment'][0] is True
 
 
 def test_item_routes(client, dbx, world, fees):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'cashier')
     client.post('/admin/enrollment-checkin/%d/items/documents/approve' % s['applicant_id'], data={'term_id': world['t1']})
     assert 'Only registrar or admin' in flashes(client)
@@ -158,7 +160,7 @@ def test_item_routes(client, dbx, world, fees):
 # ---------------------------------------------------------------------------
 
 def test_check_in_is_refused_until_the_checklist_is_complete(app, client, dbx, world, fees):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     r = check_in_json(client, s, world)
     assert r.status_code == 400 and 'Still needed: Enrollment documents reviewed; Accounting' in r.get_json()['message']
     approve(app, s, world, 'documents')
@@ -175,6 +177,7 @@ def test_check_in_is_refused_until_the_checklist_is_complete(app, client, dbx, w
 def test_check_in_happy_path(app, client, dbx, world, fees):
     s = ready_student(app, client, dbx, world)
     charges = dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n']
+    assert charges == 0                                     # 2026-12: no assessment before enrollment
     dbx.x("UPDATE applicants SET section_id=NULL WHERE applicant_id=%s", (s['applicant_id'],))
     r = check_in_json(client, s, world)
     assert r.status_code == 200 and r.get_json()['success'], r.get_data(as_text=True)
@@ -186,7 +189,8 @@ def test_check_in_happy_path(app, client, dbx, world, fees):
     rec = dbx.one("SELECT enrollment_status FROM student_enrollment_records WHERE student_user_id=%s AND academic_term_id=%s",
                   (s['student_user_id'], world['t1']))
     assert rec['enrollment_status'] == 'Enrolled'
-    assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n'] == charges   # nothing charged twice
+    assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n'] == 2         # assessed at check-in
+    assert dbx.one("SELECT COUNT(*) n FROM enrollment_assessments WHERE student_user_id=%s", (s['student_user_id'],))['n'] == 1
     ci = dbx.one("SELECT * FROM enrollment_checkins WHERE student_user_id=%s", (s['student_user_id'],))
     assert ci['active'] == 1 and ci['checked_in_by'] == 'Reg One' and ci['checked_in_role'] == 'registrar'
     snap = {x['code']: x for x in json.loads(ci['checklist_snapshot'])}
@@ -272,7 +276,7 @@ def test_undo_check_in_keeps_history_and_allows_a_new_check_in(app, client, dbx,
 
 def test_status_dropdown_and_bulk_update_go_through_check_in(app, client, dbx, world, fees):
     ready = ready_student(app, client, dbx, world)
-    not_ready = finalized(client, dbx, world)
+    not_ready = finalized(client, dbx, world, enroll=False)
     login_as(client, 'registrar')
     r = client.post('/admin/application/%d/status' % not_ready['applicant_id'], data={'status': 'Enrolled'})
     assert r.status_code == 400 and 'Still needed' in r.get_json()['message']
@@ -290,7 +294,7 @@ def test_status_dropdown_and_bulk_update_go_through_check_in(app, client, dbx, w
 
 
 def test_legacy_toggle_endpoint_goes_through_the_checklist(client, dbx, world, fees):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'registrar')
     r = client.post('/admin/enrollment/%d/toggle-approval' % s['applicant_id'], json={'role': 'accounting', 'status': True, 'term_id': world['t1']})
     assert r.status_code == 400
@@ -339,7 +343,7 @@ def test_admin_configures_checklist(app, client, dbx, world, fees):
 
 def test_queue_page(app, client, dbx, world, fees):
     ready = ready_student(app, client, dbx, world)
-    pending = finalized(client, dbx, world)
+    pending = finalized(client, dbx, world, enroll=False)
     login_as(client, 'registrar')
     def ids(page):
         import re

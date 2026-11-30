@@ -784,16 +784,20 @@ def finalize(form_id, actor):
     if form.section_id and not ctx.applicant.section_id:
         ctx.applicant.section_id = form.section_id   # first home section for the student
         home_set = True
-    # Phase 4: the term assessment is generated from the finalized form, in the
-    # same transaction (a failure rolls the finalize back as well).
+    # 2026-12: the OFFICIAL term assessment is no longer generated here. It is generated
+    # when the student is officially enrolled (checkin.service.check_in), and the single
+    # enrollment down payment is deducted from it there, exactly once. Finalizing only
+    # previews which fee rules will apply, so the registrar is warned early.
     from website.finance import service as finance
-    ea, fee_report = finance.generate_for_form(form, actor)
-    if not fee_report['rules_matched']:
+    rules = finance.matching_fee_rules(form)
+    if not rules:
         warnings.append('No fee rule of Accounting matches this student (program/year/semester/residency); '
-                        'the assessment is 0 until Accounting sets up the fees and regenerates it.')
+                        'the official assessment generated at enrollment will be 0 unless Accounting sets up the fees.')
     _log(form.id, 'finalize', actor, details={'subjects': _snapshot(form), 'total_units': form.total_units,
                                               'warnings': warnings, 'home_section_set': home_set,
-                                              'assessment_total': ea.total_assessment})
+                                              'fee_rules_preview': len(rules),
+                                              'fee_preview_total': sum((finance.money(r['amount']) for r in rules),
+                                                                       finance.money(0))})
     return form, warnings
 
 

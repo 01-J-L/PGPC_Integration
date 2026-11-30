@@ -44,14 +44,39 @@ def fees(dbx, world):
     return {'tuition': r1, 'misc': r2}
 
 
-def finalized(client, dbx, world, section='1A'):
+def finalized(client, dbx, world, section='1A', enroll=True):
+    """A student with a FINALIZED registration form.
+
+    2026-12: the official assessment is generated when the student is officially enrolled
+    (check-in), not at finalize. With enroll=True (default) the student is also marked
+    enrolled for the term and the assessment is generated exactly as check_in() does, so
+    the tests below that need an assessment keep testing payments / verification / reversal."""
     s = student_in(dbx, world, section=section)
     login_as(client, 'registrar')
     fid = create(client, s, world['t1'])
     client.post('/admin/registration/forms/%d/finalize' % fid)
     assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (fid,))['status'] == 'finalized', flashes(client)
     s['form_id'] = fid
+    if enroll:
+        enroll_and_assess(dbx, s, world['t1'])
     return s
+
+
+def enroll_and_assess(dbx, s, term_id, who=('Reg One', 'registrar')):
+    """Mark the student officially enrolled for the term and generate the official
+    assessment (what checkin.service.check_in does in step C)."""
+    from conftest import _app
+    dbx.x("INSERT INTO enrollment_checkins (student_user_id, applicant_id, academic_term_id, active, checklist_snapshot, "
+          "checked_in_by, checked_in_role) VALUES (%s,%s,%s,1,'[]',%s,%s)",
+          (s['student_user_id'], s['applicant_id'], term_id, who[0], who[1]))
+    dbx.x("UPDATE applicants SET application_status='Enrolled' WHERE applicant_id=%s", (s['applicant_id'],))
+
+    def gen():
+        from website.finance import service
+        from website.models import RegistrationForm
+        form = RegistrationForm.query.filter_by(student_user_id=s['student_user_id'], academic_term_id=term_id).first()
+        return service.generate_for_form(form, A(*who))
+    return run(_app, gen)
 
 
 def run(app, fn):
@@ -123,6 +148,9 @@ def test_existing_auto_charge_is_adopted_not_charged_twice(app, client, dbx, wor
     login_as(client, 'registrar')
     fid = create(client, s, world['t1'])
     client.post('/admin/registration/forms/%d/finalize' % fid)
+    # 2026-12: finalize does not assess; the assessment is made at enrollment
+    assert dbx.one("SELECT COUNT(*) n FROM enrollment_assessments WHERE student_user_id=%s", (s['student_user_id'],))['n'] == 0
+    enroll_and_assess(dbx, s, world['t1'])
     rows = dbx.q("SELECT description FROM assessments WHERE student_id=%s ORDER BY id", (s['applicant_id'],))
     assert [r['description'] for r in rows] == ['Tuition test', 'Misc test']
     adopted = dbx.q("SELECT i.description, i.adopted FROM enrollment_assessment_items i JOIN enrollment_assessments e "
@@ -174,6 +202,7 @@ def test_balance_formula_with_previous_balance_discount_and_payments(app, client
     login_as(client, 'registrar')
     fid = create(client, s, world['t1'])
     client.post('/admin/registration/forms/%d/finalize' % fid)
+    enroll_and_assess(dbx, s, world['t1'])
     tuition, misc = [i for i in charge_ids(dbx, s) if i != old]
     # discount = credit on the tuition (inserted like Discount Management does)
     dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, cashier_username) "
@@ -431,7 +460,12 @@ def test_policy_modes(app, client, dbx, world, fees):
           "VALUES (%s,%s,500,CURDATE(),'Discount','acct')", (s['applicant_id'], misc))
     assert chk()[0] is True                                                                  # discount counts toward it
 
-    setp('full', None, True)
+    # 2026-12: "full payment before enrollment" can no longer be chosen (the assessment is
+    # generated at enrollment). A legacy stored 'full' setting still works once it exists.
+    with pytest.raises(FinanceError, match='Full payment'):
+        setp('full', None, True)
+    dbx.x("INSERT INTO system_settings (setting_key, setting_value) VALUES ('enrollment_payment_policy','full') "
+          "ON DUPLICATE KEY UPDATE setting_value='full'")
     ok, why = chk()
     assert ok is False and '2,700.75' in why
     with pytest.raises(FinanceError):

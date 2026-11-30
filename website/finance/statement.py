@@ -4,7 +4,8 @@ Built only from the ledger the rest of Accounting uses (assessments = charges,
 payments = money received, credits and reversal contra entries), so the totals
 here always match the payment and assessment screens:
 
-    Remaining = Previous balance + Charges - Discounts - Payments + Adjustments
+    Net       = Previous balance + Charges - Discounts - Payments + Adjustments
+    Remaining = max(Net, 0); Unapplied credit = max(-Net, 0)   (2026-12: never negative)
 
 * Previous balance: every charge and payment dated BEFORE `date_from`.
 * Charges: assessments created in the period.
@@ -93,7 +94,7 @@ def summarize(entries, date_from=None, date_to=None):
     """Totals of one student's ledger lines for the period (dates inclusive)."""
     t = {'previous_balance': ZERO, 'charges': ZERO, 'discounts': ZERO, 'payments': ZERO,
          'verified_payments': ZERO, 'unverified_payments': ZERO, 'adjustments': ZERO, 'remaining': ZERO,
-         'lines': [], 'payment_count': 0}
+         'unapplied_credit': ZERO, 'lines': [], 'payment_count': 0}
     for e in entries:
         d = e['date']
         if date_from and d and d < date_from:
@@ -115,16 +116,20 @@ def summarize(entries, date_from=None, date_to=None):
                 t['adjustments'] += e['effect']
         else:                                   # reversed original / reversal entry
             t['adjustments'] += e['effect']
-    t['remaining'] = (t['previous_balance'] + t['charges'] - t['discounts'] - t['payments'] + t['adjustments'])
+    # 2026-12 fix: the remaining balance is never negative; an excess is an unapplied credit
+    t['net'] = (t['previous_balance'] + t['charges'] - t['discounts'] - t['payments'] + t['adjustments'])
+    t['remaining'] = t['net'] if t['net'] > 0 else ZERO
+    t['unapplied_credit'] = -t['net'] if t['net'] < 0 else ZERO
     t['status'] = payment_status(t)
     return t
 
 
 def payment_status(t):
     owed = t['previous_balance'] + t['charges']
+    credit = t.get('unapplied_credit', ZERO) > 0 or t['remaining'] < 0
     if owed <= 0 and t['payments'] == 0 and t['discounts'] == 0:
-        return 'Credit Balance' if t['remaining'] < 0 else 'No Charges'
-    if t['remaining'] < 0:
+        return 'Credit Balance' if credit else 'No Charges'
+    if credit:
         return 'Credit Balance'
     if t['remaining'] == 0:
         return 'Paid'
@@ -205,7 +210,7 @@ def statements(filters):
 
 def grand_totals(rows):
     keys = ('previous_balance', 'charges', 'discounts', 'payments', 'verified_payments', 'unverified_payments',
-            'adjustments', 'remaining')
+            'adjustments', 'remaining', 'unapplied_credit')
     return {k: sum((t[k] for _, t in rows), ZERO) for k in keys}
 
 
@@ -225,14 +230,14 @@ def to_csv(rows):
     w.writerow(['PADRE GARCIA POLYTECHNIC COLLEGE - Statement of Account'])
     w.writerow(['Student No.', 'Control No.', 'Name', 'Program', 'Year Level', 'Semester', 'Academic Year',
                 'Previous Balance', 'Charges', 'Discounts', 'Payments (valid)', 'Verified', 'Unverified',
-                'Adjustments', 'Remaining Balance', 'Payment Status'])
+                'Adjustments', 'Remaining Balance', 'Unapplied Credit', 'Payment Status'])
     for st, t in rows:
         w.writerow(list(display_ids(st)) + [
                     '%s, %s' % (st.get('last_name') or '', st.get('first_name') or ''), st.get('program_choice') or '',
                     st.get('enrollment_year_level') or '', st.get('enrollment_semester') or '', st.get('academic_year') or '',
                     t['previous_balance'], t['charges'], t['discounts'], t['payments'], t['verified_payments'],
-                    t['unverified_payments'], t['adjustments'], t['remaining'], t['status']])  # noqa: E501
+                    t['unverified_payments'], t['adjustments'], t['remaining'], t['unapplied_credit'], t['status']])  # noqa: E501
     g = grand_totals(rows)
     w.writerow(['', '', 'TOTAL', '', '', '', '', g['previous_balance'], g['charges'], g['discounts'], g['payments'],
-                g['verified_payments'], g['unverified_payments'], g['adjustments'], g['remaining'], ''])
+                g['verified_payments'], g['unverified_payments'], g['adjustments'], g['remaining'], g['unapplied_credit'], ''])
     return buf.getvalue()

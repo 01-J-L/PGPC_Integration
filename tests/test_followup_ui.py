@@ -76,7 +76,7 @@ def accounting_line(dbx):
 
 
 def test_accounting_approves_its_checklist_line(app, client, dbx, world, fees, accounting_line):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'registrar')
     page = client.get('/admin/enrollment-review/%d?term_id=%d' % (s['applicant_id'], world['t1'])).get_data(as_text=True)
     assert 'Promissory note on file' in page and 'Checklist Approvals' in page        # registrar sees who and where
@@ -102,7 +102,7 @@ def test_accounting_approves_its_checklist_line(app, client, dbx, world, fees, a
 
 
 def test_approvals_page_per_role(app, client, dbx, world, fees, accounting_line):
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'cashier')
     page = client.get('/admin/enrollment-checkin/approvals').get_data(as_text=True)
     assert 'No active checklist line is approved by Cashier' in page
@@ -126,7 +126,7 @@ def test_approvals_page_per_role(app, client, dbx, world, fees, accounting_line)
 
 def test_minimum_down_payment_shown_to_cashier_and_student(app, client, dbx, world, fees):
     from website.finance import service as finance
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'accounting', name='Acct One')
     client.post('/accounting/enrollment-finance/policy', data={'mode': 'minimum', 'min_down_payment': '1,500.00', 'require_verification': '1'})
     req = run(app, lambda: finance.enrollment_requirement(s['student_user_id'], world['t1']))
@@ -138,18 +138,21 @@ def test_minimum_down_payment_shown_to_cashier_and_student(app, client, dbx, wor
     login_student(client, s['student_user_id'])
     page = client.get('/application-status').get_data(as_text=True)
     assert 'Pay at least' in page and '1,500.00' in page
-    # pay 1,000: still 500 to go (payment not yet verified -> nothing counted)
-    tuition = dbx.one("SELECT id FROM assessments WHERE student_id=%s ORDER BY id LIMIT 1", (s['applicant_id'],))['id']
-    pid = dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, cashier_username) "
-                "VALUES (%s,%s,1000,CURDATE(),'Cash','Cash One')", (s['applicant_id'], tuition))
+    # pay 1,000 as THE enrollment down payment: still 1,500 counted until it is verified
+    # (2026-12: before enrollment there are no charges; only one down payment is taken)
+    pid, _ = run(app, lambda: finance.record_down_payment(A('Cash One', 'cashier'), s['applicant_id'], world['t1'], '1000',
+                                                           '2026-06-01', 'Cash', token=finance.new_submission_token()))
     req = run(app, lambda: finance.enrollment_requirement(s['student_user_id'], world['t1']))
     assert req['still_to_pay'] == Decimal('1500.00') and 'verified' in req['message']
     run(app, lambda: finance.verify_payment(A(*ACCT), pid))
     req = run(app, lambda: finance.enrollment_requirement(s['student_user_id'], world['t1']))
     assert req['still_to_pay'] == Decimal('500.00') and req['paid'] == Decimal('1000.00')
-    pid2 = dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, cashier_username) "
-                 "VALUES (%s,%s,500,CURDATE(),'Cash','Cash One')", (s['applicant_id'], tuition))
-    run(app, lambda: finance.verify_payment(A(*ACCT), pid2))
+    # a second down payment is refused; the amount is corrected by an audited revision instead
+    with pytest.raises(finance.FinanceError, match='already recorded'):
+        run(app, lambda: finance.record_down_payment(A('Cash One', 'cashier'), s['applicant_id'], world['t1'], '500',
+                                                     '2026-06-01', 'Cash', token=finance.new_submission_token()))
+    pid2 = run(app, lambda: finance.revise_payment(A(*ACCT), pid, '1500', 'student paid 1,500 at the counter'))
+    run(app, lambda: finance.verify_payment(A('Acct Two', 'accounting'), pid2))
     req = run(app, lambda: finance.enrollment_requirement(s['student_user_id'], world['t1']))
     assert req['ok'] and req['still_to_pay'] == 0
     login_student(client, s['student_user_id'])

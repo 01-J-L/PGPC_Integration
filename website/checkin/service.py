@@ -425,9 +425,15 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
 
     snapshot = [{'code': i['req'].code, 'label': i['req'].label, 'required': i['required'], 'met': i['met'],
                  'detail': i['detail'], 'by': i['by'], 'at': i['at']} for i in cl['items']]
-    snapshot.append({'code': '_finance', 'total_assessment': cl['summary']['total_assessment'],
-                     'remaining': cl['summary']['remaining'], 'policy': cl['policy']['mode'],
-                     'control_number': cn.number})
+    # 2026-12: the official assessment was generated above; record its figures, not the
+    # pre-enrollment ones (before enrollment there is no assessment).
+    db.session.flush()
+    fin_after = _finance.summary(applicant.student_user_id, term.id)
+    snapshot.append({'code': '_finance', 'total_assessment': fin_after['total_assessment'],
+                     'remaining': fin_after['remaining'], 'unapplied_credit': fin_after['unapplied_credit'],
+                     'policy': cl['policy']['mode'], 'control_number': cn.number,
+                     'before_enrollment': {'held_down_payment': cl['summary']['held_down_payments'],
+                                           'enrollment_paid': cl['summary']['enrollment_paid']}})
     ci = EnrollmentCheckin(student_user_id=applicant.student_user_id, applicant_id=applicant.applicant_id,
                            academic_term_id=term.id, registration_form_id=form.id if form else None, active=True,
                            checklist_snapshot=json.dumps(snapshot, default=str, ensure_ascii=False),

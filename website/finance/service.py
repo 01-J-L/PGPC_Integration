@@ -43,6 +43,11 @@ POLICY_MODES = {
     'partial': 'Any payment toward the term assessment',
     'minimum': 'Minimum down payment',
 }
+# 2026-12: the official assessment is generated AT enrollment, so "full payment before
+# enrollment" can no longer be met (there is nothing to pay in full yet, and only one down
+# payment is accepted before enrollment). It cannot be chosen any more; a stored 'full'
+# setting keeps working for assessments that already exist and is explained otherwise.
+SELECTABLE_POLICY_MODES = {k: v for k, v in POLICY_MODES.items() if k != 'full'}
 
 
 class FinanceError(Exception):
@@ -113,6 +118,9 @@ def get_policy():
 def save_policy(actor, mode, min_down_payment, require_verification):
     if mode not in POLICY_MODES:
         raise FinanceError('Choose a payment policy.')
+    if mode not in SELECTABLE_POLICY_MODES:
+        raise FinanceError('"Full payment" cannot be required before enrollment: the official assessment is generated '
+                           'when the student is enrolled. Use "Minimum down payment" instead.')
     minimum = None
     if mode == 'minimum':
         minimum = money(min_down_payment)
@@ -236,7 +244,54 @@ def regenerate(form_id, actor):
     form = db.session.get(RegistrationForm, form_id)
     if form is None:
         raise FinanceError('Registration form not found.')
+    # 2026-12: the official assessment exists only once the student is enrolled.
+    from website.checkin.service import is_checked_in
+    if not is_checked_in(form.student_user_id, form.academic_term_id):
+        raise FinanceError(ASSESSMENT_NOT_GENERATED + ': the official assessment is generated when the student is '
+                           'officially enrolled (checked in). Fees cannot be re-applied before that.')
     return generate_for_form(form, actor)
+
+
+def pre_enrollment_locked_ids(applicant_id):
+    """2026-12: before enrollment only ONE payment is taken for the enrolling term - the
+    enrollment down payment. Charges that belong to the term the student is enrolling in
+    (a provisional charge, or an item of an assessment generated before check-in by the old
+    flow) cannot take a separate payment until the student is enrolled. Charges of EARLIER
+    terms (previous balance) can always be paid.
+    Returns (set of locked charge ids, term or None)."""
+    app = _q("SELECT student_user_id, application_status FROM applicants WHERE applicant_id = :a",
+             a=applicant_id).mappings().first()
+    if not app or not app['student_user_id'] or app['application_status'] != 'Enrolling':
+        return set(), None
+    term = AcademicTerm.query.filter_by(is_active=True).first()
+    if term is None:
+        return set(), None
+    from website.checkin.service import is_checked_in
+    if is_checked_in(app['student_user_id'], term.id):
+        return set(), None
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=app['student_user_id'], academic_term_id=term.id).first()
+    ids = provisional_charge_ids(app['student_user_id'], term) if ea is None else {i.assessment_id for i in ea.items}
+    return ids, term
+
+
+def pre_enrollment_charge_block(applicant_id, assessment_id):
+    """The refusal message when `assessment_id` is locked before enrollment, else None."""
+    ids, term = pre_enrollment_locked_ids(applicant_id)
+    if term is not None and int(assessment_id) in ids:
+        return ('The student is not yet enrolled for %s %s. Before enrollment only the single enrollment down payment '
+                'is accepted; record further payments on this term\'s fees after the student is officially enrolled.'
+                % (term.year_name, term.semester))
+    return None
+
+
+def charge_term_labels(assessment_ids):
+    """{charge id: 'YYYY-YYYY Nth Semester'} for charges linked to a term assessment."""
+    if not assessment_ids:
+        return {}
+    return {r[0]: '%s %s' % (r[1] or '', r[2] or '') for r in _q(
+        "SELECT i.assessment_id, t.year_name, t.semester FROM enrollment_assessment_items i "
+        "JOIN enrollment_assessments e ON e.id = i.enrollment_assessment_id "
+        "JOIN academic_terms t ON t.id = e.academic_term_id WHERE i.assessment_id IN :ids", ids=list(assessment_ids))}
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +317,8 @@ def payment_rows(applicant_ids):
                dp.academic_term_id AS dp_term_id, dp.status AS dp_status, dpa.description AS dp_applied_to,
                rv_out.revised_amount AS revised_to, rv_out.new_payment_id AS revised_by_payment,
                rv_in.original_payment_id AS revision_of, rv_in.previous_amount AS revision_previous_amount,
-               rv_in.reason AS revision_reason, rv_in.revised_by AS revision_user, rv_in.revised_at AS revision_at
+               rv_in.reason AS revision_reason, rv_in.revised_by AS revision_user, rv_in.revised_at AS revision_at,
+               ch.description AS charge_description, pt.year_name AS term_year, pt.semester AS term_semester
         FROM payments p
         LEFT JOIN payment_reversals pr_in ON pr_in.reversal_payment_id = p.id
         LEFT JOIN payments orig ON orig.id = pr_in.payment_id
@@ -272,6 +328,10 @@ def payment_rows(applicant_ids):
         LEFT JOIN assessments dpa ON dpa.id = dp.applied_assessment_id
         LEFT JOIN payment_revisions rv_out ON rv_out.original_payment_id = p.id
         LEFT JOIN payment_revisions rv_in ON rv_in.new_payment_id = p.id
+        LEFT JOIN assessments ch ON ch.id = p.assessment_id
+        LEFT JOIN enrollment_assessment_items ei ON ei.assessment_id = p.assessment_id
+        LEFT JOIN enrollment_assessments ee ON ee.id = ei.enrollment_assessment_id
+        LEFT JOIN academic_terms pt ON pt.id = COALESCE(ee.academic_term_id, dp.academic_term_id)
         WHERE p.student_id IN :aids
         ORDER BY p.payment_date, p.id
     """, aids=applicant_ids).mappings()]
@@ -313,8 +373,30 @@ def provisional_charge_ids(student_user_id, term, aids=None):
     return {r[0] for r in _q(sql, **params)}
 
 
+def split_balance(gross):
+    """2026-12 fix: (remaining, unapplied_credit) from a signed balance.
+
+    The remaining balance is never negative. When more was paid/credited than is owed,
+    the excess is reported as an unapplied credit (advance payment) instead of a
+    negative remaining balance. Pure; Decimal in, Decimals out."""
+    gross = money(gross)
+    return (gross, Decimal('0.00')) if gross >= 0 else (Decimal('0.00'), -gross)
+
+
 def summary(student_user_id, term_id):
-    """Balance and statuses of one student for one term (dict of Decimals)."""
+    """Balance and statuses of one student for one term (dict of Decimals).
+
+    2026-12 fix (negative balance). Rules:
+    * Before the official assessment exists, the term's held enrollment down payment is
+      NOT deducted from anything: there is no tuition to deduct it from yet. It is reported
+      separately in `held_down_payments` (and counts toward the enrollment payment policy
+      via `enrollment_paid`). Before this fix it was subtracted from 0 and produced a
+      negative "Remaining Balance" (e.g. -P2,000.00 for a P2,000 down payment).
+    * A credit on earlier charges (overpayment, unlinked legacy payment) is never netted
+      against this term: `previous_balance` is only what is still OWED (>= 0); the credit is
+      part of `unapplied_credit`.
+    * `remaining` is never negative; any excess is `unapplied_credit`.
+    """
     term = db.session.get(AcademicTerm, term_id)
     aids = _student_applicant_ids(student_user_id)
     ea = EnrollmentAssessment.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id).first()
@@ -341,6 +423,7 @@ def summary(student_user_id, term_id):
     latest = None
     rows = payment_rows(aids)
     held = Decimal('0.00')
+    other_term_held = Decimal('0.00')
     for p in rows:
         amt = money(p['amount_paid'])
         aid = p['assessment_id']
@@ -348,14 +431,21 @@ def summary(student_user_id, term_id):
             continue
         down_payment_here = aid is None and p['dp_term_id'] is not None
         if down_payment_here and p['dp_term_id'] != term_id:
-            continue                      # a down payment of another term, not yet applied
+            # a down payment of another term that was never applied: it is NOT moved to
+            # this term. If that term is an earlier one, the money is reported as an
+            # unapplied credit so it is not silently lost from view.
+            other = db.session.get(AcademicTerm, p['dp_term_id'])
+            if term is not None and other is not None and _term_key(other) < _term_key(term) and not p['is_reversed']:
+                other_term_held += amt if not p['is_reversal'] else Decimal('0.00')
+            continue
         if down_payment_here:
             held += amt
         if aid in current or aid in provisional or down_payment_here:
             if p['category_method'] in CREDIT_METHODS:
                 discounts += amt
             else:
-                payments += amt
+                if not (down_payment_here and ea is None):
+                    payments += amt          # a held down payment is deducted only once an assessment exists
                 if amt > 0 and not p['is_reversed']:
                     if p['verification'] == 'verified':
                         verified += 1
@@ -368,8 +458,10 @@ def summary(student_user_id, term_id):
             prev_credits += amt
     # a reversed payment and its contra entry cancel out in `payments`; the verified figure
     # only ever counts payments that were not reversed
-    previous = prev_charges - prev_credits
-    remaining = total + provisional_total + previous - discounts - payments
+    previous, previous_credit = split_balance(prev_charges - prev_credits)
+    held_pending = held if ea is None else Decimal('0.00')      # shown apart, not deducted
+    remaining, excess = split_balance(total + provisional_total + previous - discounts - payments)
+    unapplied_credit = excess + previous_credit + other_term_held
     if ea is None:
         pay_status = ASSESSMENT_NOT_GENERATED
     elif remaining <= 0 and total > 0:
@@ -386,8 +478,14 @@ def summary(student_user_id, term_id):
         'payments': payments, 'remaining': remaining, 'payment_status': pay_status,
         'verification_status': ver_status, 'unverified_count': unverified, 'verified_count': verified,
         'verified_payments': verified_paid, 'latest_payment': latest, 'term': term,
-        'held_down_payments': held, 'provisional_charges': provisional_total,
+        'held_down_payments': held_pending, 'provisional_charges': provisional_total,
         'assessment_generated': ea is not None,
+        # 2026-12: never-negative balance and where the excess went
+        'unapplied_credit': unapplied_credit, 'previous_credit': previous_credit,
+        'other_term_held_down_payments': other_term_held,
+        # what counts for the enrollment payment policy: payments toward this term,
+        # including the held down payment (which is not yet deducted from anything)
+        'enrollment_paid': payments + held_pending,
     }
 
 
@@ -403,11 +501,13 @@ def check_policy(student_user_id, term_id, s=None):
         ok = bool(row and row[0])
         return ok, ('Accounting has cleared the student.' if ok else 'Waiting for accounting clearance.')
     if s['assessment'] is None and pol['mode'] == 'full':
-        return False, ASSESSMENT_NOT_GENERATED + ': the registration form must be finalized first.'
-    counted = s['verified_payments'] if pol['require_verification'] else s['payments']
+        return False, (ASSESSMENT_NOT_GENERATED + ': the official assessment is generated at enrollment, so the '
+                       '"Full payment" policy cannot be met before it. Accounting should switch the enrollment '
+                       'payment policy to "Minimum down payment".')
+    counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
     note = ' (verified payments only)' if pol['require_verification'] else ''
     if pol['mode'] == 'full':
-        left = s['total_assessment'] + s['previous_balance'] - s['discounts'] - counted
+        left = max(s['total_assessment'] + s['previous_balance'] - s['discounts'] - counted, money(0))
         return left <= 0, (f'Fully paid{note}.' if left <= 0 else f'{peso(left)} still to pay{note}.')
     if pol['mode'] == 'partial':
         return counted > 0, (f'Payment received{note}.' if counted > 0 else f'No payment yet{note}.')
@@ -427,7 +527,7 @@ def enrollment_requirement(student_user_id, term_id, s=None):
     s = s or summary(student_user_id, term_id)
     pol = get_policy()
     ok, why = check_policy(student_user_id, term_id, s)
-    counted = s['verified_payments'] if pol['require_verification'] else s['payments']
+    counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
     paid = counted + s['discounts']
     required = still = None
     if pol['mode'] == 'minimum' and pol['min_down_payment'] is not None:
@@ -515,6 +615,9 @@ def record_payment(actor, applicant_id, assessment_id, amount, payment_date, met
            a=assessment_id, s=applicant_id).mappings().first()
     if not a:
         raise FinanceError('Invalid assessment selected for this student.')
+    blocked = pre_enrollment_charge_block(applicant_id, assessment_id)
+    if blocked:
+        raise FinanceError(blocked)
     paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
     remaining = money(a['total_amount']) - paid
     if remaining <= 0:

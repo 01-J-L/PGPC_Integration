@@ -14,7 +14,7 @@ import pytest
 
 from conftest import login_as, login_student, make_student, _uniq
 from test_phase3_regform import world, student_in, create, flashes, grade, full, lines       # noqa: F401  (fixtures)
-from test_phase4_finance import fees, run, A, reset_policy, summ, finalized                  # noqa: F401  (fixtures)
+from test_phase4_finance import fees, run, A, reset_policy, summ, finalized, enroll_and_assess                  # noqa: F401  (fixtures)
 from test_down_payments import pay_down, dp_row, finalize
 
 CASH = ('Cash One', 'cashier')
@@ -48,10 +48,12 @@ def test_2_1_second_down_payment_is_refused_and_the_option_disappears(app, clien
                                                    token=token()))
     page = client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
     assert 'value="down"' not in page and 'already recorded' in page
-    # after it moved to the Tuition Fee it is still not taken again
+    # 2026-12: finalizing does not apply it (no assessment yet); enrollment does, once.
     finalize(client, dbx, s, world)
+    assert dp_row(dbx, s)['status'] == 'held'
+    enroll_and_assess(dbx, s, world['t1'])
     assert dp_row(dbx, s)['status'] == 'applied'
-    with pytest.raises(fin().FinanceError, match='already deducted'):
+    with pytest.raises(fin().FinanceError, match='already enrolled'):
         run(app, lambda: fin().record_down_payment(A(*CASH), s['applicant_id'], world['t1'], '1000', '2026-06-01', 'Cash',
                                                    token=token()))
     assert dbx.one("SELECT COUNT(*) n FROM down_payments WHERE student_user_id=%s", (s['student_user_id'],))['n'] == 1
@@ -76,7 +78,16 @@ def test_2_1_refinalize_does_not_charge_or_apply_twice(app, client, dbx, world, 
     client.post('/admin/registration/forms/%d/reopen' % fid, data={'reason': 'fix'})
     client.post('/admin/registration/forms/%d/finalize' % fid)
     client.post('/admin/registration/forms/%d/finalize' % fid)          # double click
+    assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n'] == 0
+    sm = summ(app, s, world)                                            # 2026-12: held, never negative
+    assert sm['payments'] == 0 and sm['held_down_payments'] == Decimal('1000.00') and sm['remaining'] == 0
+    enroll_and_assess(dbx, s, world['t1'])
+    login_as(client, 'accounting', name='Acct One')
+    client.post('/accounting/enrollment-finance/forms/%d/regenerate' % fid)             # re-apply fees: idempotent
+    run(app, lambda: fin().regenerate(fid, A(*ACCT)))
     assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n'] == 2
+    assert dbx.one("SELECT COUNT(*) n FROM finance_audit_log WHERE action='apply_down_payment' AND applicant_id=%s",
+                   (s['applicant_id'],))['n'] == 1
     sm = summ(app, s, world)
     assert sm['payments'] == Decimal('1000.00') and sm['remaining'] == Decimal('3200.75')
 
@@ -132,17 +143,36 @@ def test_2_2_cashier_dashboard_and_report_exclude_reversals(app, client, dbx, wo
 # ---------------------------------------------------------------------------
 
 def test_2_3_payment_on_a_charge_made_before_the_assessment_counts_for_the_term(app, client, dbx, world, fees):
+    """2026-12: a provisional charge (legacy fee step) takes no separate payment before
+    enrollment - only the single down payment - and nothing is ever shown negative.
+    At enrollment the charge is adopted (not charged twice) and the down payment applied once."""
     s = student_in(dbx, world, section='1A')
     run(app, lambda: fin().save_policy(A(*ACCT), 'minimum', '1500', False))
     aid = dbx.x("INSERT INTO assessments (student_id, description, total_amount, amount_paid, balance, status, created_at, batch_id) "
                 "VALUES (%s,'Tuition test',3000.50,0,3000.50,'unpaid',NOW(),%s)", (s['applicant_id'], fees['tuition']))
-    run(app, lambda: fin().record_payment(A(*CASH), s['applicant_id'], aid, '1500', datetime.date.today().isoformat(), 'Cash',
-                                          None, None, token()))
+    with pytest.raises(fin().FinanceError, match='only the single enrollment down payment'):
+        run(app, lambda: fin().record_payment(A(*CASH), s['applicant_id'], aid, '1500', datetime.date.today().isoformat(), 'Cash',
+                                              None, None, token()))
+    run(app, lambda: fin().record_down_payment(A(*CASH), s['applicant_id'], world['t1'], '1500', '2026-06-01', 'Cash', token=token()))
     sm = summ(app, s, world)
     assert sm['assessment'] is None and sm['payment_status'] == 'Assessment Not Yet Generated'
-    assert sm['payments'] == Decimal('1500.00') and sm['previous_balance'] == 0
+    assert sm['provisional_charges'] == Decimal('3000.50') and sm['previous_balance'] == 0
+    assert sm['payments'] == 0 and sm['held_down_payments'] == Decimal('1500.00')
+    assert sm['remaining'] == Decimal('3000.50') and sm['remaining'] >= 0
     req = run(app, lambda: fin().enrollment_requirement(s['student_user_id'], world['t1']))
-    assert req['ok'], req                                   # the down payment is not "still payable"
+    assert req['ok'], req
+    login_as(client, 'cashier')
+    page = client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
+    assert 'id="locked-pre-enrollment"' in page and 'value="%d"' % aid not in page
+    # enrollment: tuition adopted, misc added, down payment applied once
+    login_as(client, 'registrar', name='Reg One')
+    fid = create(client, s, world['t1'])
+    client.post('/admin/registration/forms/%d/finalize' % fid)
+    enroll_and_assess(dbx, s, world['t1'])
+    assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (s['applicant_id'],))['n'] == 2
+    sm = summ(app, s, world)
+    assert sm['total_assessment'] == Decimal('4200.75') and sm['payments'] == Decimal('1500.00')
+    assert sm['remaining'] == Decimal('2700.75') and sm['held_down_payments'] == 0
 
 
 def test_2_6_enrollment_form_submission_creates_no_charges(app, client, dbx, world, fees):
@@ -257,7 +287,7 @@ def test_3_4_unused_item_is_deleted_used_item_is_archived(app, client, dbx, worl
                                                                     'is_active': '1', 'sort_order': '90'})
     r1 = dbx.one("SELECT * FROM enrollment_checklist_requirements WHERE label=%s", (l1,))
     r2 = dbx.one("SELECT * FROM enrollment_checklist_requirements WHERE label=%s", (l2,))
-    s = finalized(client, dbx, world)
+    s = finalized(client, dbx, world, enroll=False)
     approve(app, s, world, r2['code'])
     login_as(client, 'admin', name='Adm')
     client.post('/admin/enrollment-checkin/requirements/%d/delete' % r1['id'])
@@ -280,7 +310,7 @@ def test_3_4_unused_item_is_deleted_used_item_is_archived(app, client, dbx, worl
 # ---------------------------------------------------------------------------
 
 def test_filters_on_checkin_and_approvals(app, client, dbx, world, fees):
-    s1 = finalized(client, dbx, world)
+    s1 = finalized(client, dbx, world, enroll=False)
     other = student_in(dbx, world, year_level='2nd Year', section='2A')
     login_as(client, 'registrar')
     create(client, other, world['t1'])

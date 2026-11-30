@@ -58,7 +58,7 @@
                     <div class="border rounded-lg p-4 bg-white border-gray-200 hover:shadow-sm transition-shadow">
                         <div class="flex justify-between items-start">
                             <div>
-                                <p class="font-semibold text-gray-800">{{ assessment.description }}</p>
+                                <p class="font-semibold text-gray-800">{{ assessment.description }}{% if assessment.term_label %} <span class="text-xs font-normal text-gray-500">&middot; {{ assessment.term_label }}</span>{% endif %}</p>
                                 <p class="text-xs text-gray-500">Date: {{ assessment.created_at.strftime('%Y-%m-%d') }}</p>
                             </div>
                             <span class="text-xs font-bold uppercase px-2 py-1 rounded-full 
@@ -123,12 +123,15 @@
                         {% if term_summary and term_summary.down_payment_allowed %}
                         <option value="down" {% if term_summary.down_payment_max is not none %}data-balance="{{ term_summary.down_payment_max }}"{% endif %}>Enrollment down payment &ndash; {{ term_summary.term_label }} (deducted from the Tuition Fee{% if term_summary.down_payment_max is not none %}; at most {{ term_summary.down_payment_max|peso }}{% else %}; no Tuition Fee set up yet{% endif %})</option>
                         {% endif %}
-                        {% for assessment in assessments if assessment.status != 'paid' %}
+                        {% for assessment in assessments if assessment.status != 'paid' and not assessment.locked_pre_enrollment %}
                             <option value="{{ assessment.id }}" data-balance="{{ assessment.balance }}">
-                                {{ assessment.description }} (Bal: ₱{{ "{:,.2f}".format(assessment.balance) }})
+                                {{ assessment.description }}{% if assessment.term_label %} &middot; {{ assessment.term_label }}{% endif %} (Bal: ₱{{ "{:,.2f}".format(assessment.balance) }})
                             </option>
                         {% endfor %}
                     </select>
+                    {% if assessments|selectattr('locked_pre_enrollment')|list %}
+                    <p class="text-xs text-amber-800 bg-amber-50 rounded p-2 mt-2" id="locked-pre-enrollment"><i class="ri-lock-line"></i> This term's fees take payments once the student is officially enrolled. Before enrollment only the single enrollment down payment is accepted.</p>
+                    {% endif %}
                 </div>
 
                 <!-- Amount -->

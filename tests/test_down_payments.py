@@ -1,5 +1,7 @@
-"""Enrollment down payments: paid before the fees exist, deducted from the Tuition Fee
-once the fees are prepared (and at the latest at check-in)."""
+"""Enrollment down payments: ONE per student and term, paid before enrollment while no
+official assessment exists, held (never deducted from nothing, never negative), and
+deducted exactly once from the Tuition Fee when the official assessment is generated at
+enrollment (check-in). 2026-12: finalizing the registration form no longer assesses."""
 
 import re
 from decimal import Decimal
@@ -8,7 +10,7 @@ import pytest
 
 from conftest import login_as, _uniq
 from test_phase3_regform import world, student_in, create, flashes                 # noqa: F401  (fixtures)
-from test_phase4_finance import fees, run, A, reset_policy, summ                   # noqa: F401  (fixtures)
+from test_phase4_finance import fees, run, A, reset_policy, summ, enroll_and_assess  # noqa: F401  (fixtures)
 from test_phase5_checkin import check_in_json
 
 CASH = ('Cash One', 'cashier')
@@ -56,9 +58,12 @@ def test_down_payment_before_fees_is_deducted_from_tuition(app, client, dbx, wor
     assert dp['status'] == 'held' and dp['pay_assessment'] is None and dp['amount'] == Decimal('1500.00')
     assert dbx.one("SELECT remark FROM payments WHERE id=%s", (dp['payment_id'],))['remark'].startswith('Enrollment down payment')
     sm = summ(app, s, world)
-    assert sm['assessment'] is None and sm['payments'] == Decimal('1500.00') and sm['held_down_payments'] == Decimal('1500.00')
+    # the root cause of the negative balance: the held down payment used to be subtracted from 0
+    assert sm['assessment'] is None and sm['payments'] == 0 and sm['held_down_payments'] == Decimal('1500.00')
+    assert sm['remaining'] == 0 and sm['enrollment_paid'] == Decimal('1500.00') and sm['unapplied_credit'] == 0
     page = client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
-    assert 'waiting for the Tuition Fee' in page and 'Includes a down payment of' in page
+    assert 'waiting for the Tuition Fee' in page and 'id="held-down-payment-row"' in page
+    assert 'Assessment Not Yet Generated' in page and '-₱' not in page and '&minus; ₱-' not in page
 
     # Accounting finds it and verifies it even though the student has no assessment yet
     login_as(client, 'accounting', name='Acct One')
@@ -67,8 +72,11 @@ def test_down_payment_before_fees_is_deducted_from_tuition(app, client, dbx, wor
     client.post('/accounting/enrollment-finance/payments/%d/verify' % dp['payment_id'])
     assert dbx.one("SELECT verified_by FROM payment_verifications WHERE payment_id=%s", (dp['payment_id'],))['verified_by'] == 'Acct One'
 
-    # the registrar finalizes: the down payment moves onto the Tuition Fee
+    # the registrar finalizes: still no official assessment, the down payment stays held
     finalize(client, dbx, s, world)
+    assert dp_row(dbx, s)['status'] == 'held' and summ(app, s, world)['assessment'] is None
+    # enrollment: the assessment is generated and the down payment moves onto the Tuition Fee
+    enroll_and_assess(dbx, s, world['t1'])
     dp = dp_row(dbx, s)
     tuition = charge(dbx, s, 'Tuition test')
     assert dp['status'] == 'applied' and dp['pay_assessment'] == tuition['id'] == dp['applied_assessment_id']
@@ -96,42 +104,40 @@ def test_minimum_down_payment_met_before_assessment(app, client, dbx, world, fee
     run(app, lambda: svc().verify_payment(A(*ACCT), pid))
     ok, why = run(app, lambda: svc().check_policy(s['student_user_id'], world['t1']))
     assert ok and '1,500.00' in why
-    # full-payment mode still needs the assessment
-    run(app, lambda: svc().save_policy(A(*ACCT), 'full', None, True))
-    assert not run(app, lambda: svc().check_policy(s['student_user_id'], world['t1']))[0]
+    # "full payment before enrollment" can no longer be chosen
+    with pytest.raises(svc().FinanceError, match='Full payment'):
+        run(app, lambda: svc().save_policy(A(*ACCT), 'full', None, True))
 
 
-def test_down_payment_after_fees_exist_goes_to_tuition_at_once(app, client, dbx, world, fees):
+def test_down_payment_after_finalize_waits_for_enrollment(app, client, dbx, world, fees):
     s = student_in(dbx, world, section='1A')
     finalize(client, dbx, s, world)
     pay_down(client, s, '1000')
-    dp = dp_row(dbx, s)
-    assert dp['status'] == 'applied' and charge(dbx, s, 'Tuition test')['amount_paid'] == Decimal('1000.00')
+    assert dp_row(dbx, s)['status'] == 'held' and charge(dbx, s, 'Tuition test') is None
+    enroll_and_assess(dbx, s, world['t1'])
+    assert dp_row(dbx, s)['status'] == 'applied' and charge(dbx, s, 'Tuition test')['amount_paid'] == Decimal('1000.00')
 
 
 def test_check_in_applies_a_held_down_payment(app, client, dbx, world, fees):
     from test_phase5_checkin import approve
     s = student_in(dbx, world, section='1A')
     finalize(client, dbx, s, world)
-    # a down payment that was still waiting when the student is checked in
-    tuition = charge(dbx, s, 'Tuition test')
-    pid = dbx.x("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
-                "VALUES (%s,NULL,800,CURDATE(),'Cash','Enrollment down payment','Cash One')", (s['applicant_id'],))
-    dbx.x("INSERT INTO down_payments (payment_id, student_user_id, applicant_id, academic_term_id, amount, status, created_by) "
-          "VALUES (%s,%s,%s,%s,800,'held','Cash One')", (pid, s['student_user_id'], s['applicant_id'], world['t1']))
+    # a down payment still waiting when the student is checked in
+    pay_down(client, s, '800')
+    pid = dp_row(dbx, s)['payment_id']
     s['form_id'] = dbx.one("SELECT id FROM registration_forms WHERE applicant_id=%s", (s['applicant_id'],))['id']
     approve(app, s, world, 'documents')
     approve(app, s, world, 'payment', who=ACCT)
     r = check_in_json(client, s, world)
     body = r.get_json()
-    assert body['success'] and 'Down payment of ₱800.00 deducted from Tuition test' in body['message'], body
+    assert body['success'] and body['message'].count('Down payment of ₱800.00 deducted from Tuition test') == 1, body
+    tuition = charge(dbx, s, 'Tuition test')
     assert dbx.one("SELECT assessment_id FROM payments WHERE id=%s", (pid,))['assessment_id'] == tuition['id']
-    assert dp_row(dbx, s)['status'] == 'applied'
+    assert dp_row(dbx, s)['status'] == 'applied' and tuition['amount_paid'] == Decimal('800.00')
 
 
 def test_down_payment_above_the_tuition_fee_is_refused(app, client, dbx, world, fees):
     # Round 3 (2026-11-30): "the enrollment down payment should not exceed the tuition fee".
-    # Before, 3,500 was accepted against a 3,000.50 Tuition Fee and stayed a loose credit.
     s = student_in(dbx, world, section='1A')
     pay_down(client, s, '3500')
     assert dp_row(dbx, s) is None
@@ -139,7 +145,9 @@ def test_down_payment_above_the_tuition_fee_is_refused(app, client, dbx, world, 
     pay_down(client, s, '3000.50')                      # exactly the Tuition Fee is allowed
     assert dp_row(dbx, s)['amount'] == Decimal('3000.50')
     finalize(client, dbx, s, world)
+    enroll_and_assess(dbx, s, world['t1'])
     assert dp_row(dbx, s)['status'] == 'applied'
+    assert summ(app, s, world)['remaining'] == Decimal('1200.25')
 
 
 def test_reversed_down_payment_is_never_applied(app, client, dbx, world, fees):
@@ -149,8 +157,9 @@ def test_reversed_down_payment_is_never_applied(app, client, dbx, world, fees):
     run(app, lambda: svc().reverse_payment(A(*CASH), pid, 'wrong student'))
     assert dp_row(dbx, s)['status'] == 'reversed'
     sm = summ(app, s, world)
-    assert sm['payments'] == 0 and sm['held_down_payments'] == 0
+    assert sm['payments'] == 0 and sm['held_down_payments'] == 0 and sm['remaining'] == 0
     finalize(client, dbx, s, world)
+    enroll_and_assess(dbx, s, world['t1'])
     assert charge(dbx, s, 'Tuition test')['amount_paid'] == 0
     assert dbx.one("SELECT assessment_id FROM payments WHERE id=%s", (pid,))['assessment_id'] is None
 

@@ -136,46 +136,68 @@ def test_full_enrollment_flow(app, client, dbx, world, fees):
     client.post('/admin/registration/forms/%d/finalize' % fid)
     assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (fid,))['status'] == 'finalized', flashes(client)
 
-    # 5. the assessment: the fee rules, never charged twice (the form step had already charged)
-    ea = dbx.one("SELECT id, total_assessment FROM enrollment_assessments WHERE registration_form_id=%s", (fid,))
-    assert ea['total_assessment'] == Decimal('4200.75')
-    charges = dbx.q("SELECT id, balance FROM assessments WHERE student_id=%s", (aid,))
-    assert len(charges) == max(legacy_charges, 2) == 2
+    # 5. 2026-12: finalizing does NOT generate the official assessment (it is generated at enrollment)
+    assert dbx.one("SELECT COUNT(*) n FROM enrollment_assessments WHERE registration_form_id=%s", (fid,))['n'] == 0
+    assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (aid,))['n'] == legacy_charges == 0
 
-    # 6. Accounting requires full, verified payment; the cashier collects; another accountant verifies
+    # 6. Accounting configures the down payment; the cashier takes ONE; a second one is refused;
+    #    another accountant verifies it. No tuition balance is shown, and never a negative one.
     login_as(client, 'accounting', name='Acct One')
-    client.post('/accounting/enrollment-finance/policy', data={'mode': 'full', 'require_verification': '1'})
+    client.post('/accounting/enrollment-finance/policy', data={'mode': 'minimum', 'min_down_payment': '1500', 'require_verification': '1'})
     login_as(client, 'cashier', name='Cash One')
-    for ch in charges:
-        page = client.get('/cashier/payment/%d' % aid).get_data(as_text=True)
-        tok = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
-        client.post('/cashier/payment/%d' % aid, data={'assessment_id': ch['id'], 'amount': str(ch['balance']),
-                                                      'payment_date': '2026-06-10', 'payment_method': 'Cash',
-                                                      'submission_token': tok, 'receipt_number': _uniq('OR')[:30]})
+    page = client.get('/cashier/payment/%d' % aid).get_data(as_text=True)
+    assert 'value="down"' in page
+    tok = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
+    client.post('/cashier/payment/%d' % aid, data={'assessment_id': 'down', 'amount': '1500', 'payment_date': '2026-06-10',
+                                                  'payment_method': 'Cash', 'submission_token': tok, 'receipt_number': _uniq('OR')[:30]})
+    page = client.get('/cashier/payment/%d' % aid).get_data(as_text=True)
+    assert 'value="down"' not in page and 'Assessment Not Yet Generated' in page
+    assert 'data-remaining="0.00"' in page and 'id="held-down-payment-row"' in page and '-₱' not in page
+    tok = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
+    client.post('/cashier/payment/%d' % aid, data={'assessment_id': 'down', 'amount': '500', 'payment_date': '2026-06-10',
+                                                  'payment_method': 'Cash', 'submission_token': tok})
+    assert 'already recorded' in flashes(client)
     pids = [r['id'] for r in dbx.q("SELECT id FROM payments WHERE student_id=%s ORDER BY id", (aid,))]
-    assert len(pids) == 2
+    assert len(pids) == 1
     login_as(client, 'registrar', name='Reg One')
     r = check_in(client, aid, world)
-    assert r.status_code == 400 and 'Accounting' in r.get_json()['message']          # payments not verified yet
+    assert r.status_code == 400 and 'Accounting' in r.get_json()['message']          # down payment not verified yet
     login_as(client, 'accounting', name='Acct One')
-    for pid in pids:
-        client.post('/accounting/enrollment-finance/payments/%d/verify' % pid)
-    assert dbx.one("SELECT COUNT(*) n FROM payment_verifications WHERE payment_id IN (%s,%s)" % tuple(pids))['n'] == 2
+    client.post('/accounting/enrollment-finance/payments/%d/verify' % pids[0])
+    assert dbx.one("SELECT COUNT(*) n FROM payment_verifications WHERE payment_id=%s", (pids[0],))['n'] == 1
 
-    # 7. the checklist and the check-in
+    # 7. the checklist and the check-in: the official assessment is generated and the down
+    #    payment is deducted from the Tuition Fee exactly once
     login_as(client, 'registrar', name='Reg One')
     client.post('/admin/enrollment-checkin/%d/items/documents/approve' % aid, data={'term_id': world['t1']})
     r = check_in(client, aid, world)
     body = r.get_json()
     assert body['success'], body
+    assert 'Down payment of ₱1,500.00 deducted from Tuition test' in body['message']
     number = re.search(r'Control No\. (PGPC-26-\d{4,})', body['message']).group(1)
     row = app_row(dbx, aid)
     assert row['application_status'] == 'Enrolled' and row['old_student_id'] == student_no
     assert dbx.one("SELECT control_number FROM registration_forms WHERE id=%s", (fid,))['control_number'] == number
+    ea = dbx.one("SELECT id, total_assessment FROM enrollment_assessments WHERE registration_form_id=%s", (fid,))
+    assert ea['total_assessment'] == Decimal('4200.75')
     snap = json.loads(dbx.one("SELECT checklist_snapshot FROM enrollment_checkins WHERE student_user_id=%s AND active=1",
                               (acct['student_user_id'],))['checklist_snapshot'])
     fin = next(x for x in snap if x['code'] == '_finance')
-    assert fin['remaining'] in ('0.00', '0') and fin['control_number'] == number
+    assert fin['remaining'] == '2700.75' and fin['control_number'] == number
+    charges = {r['description']: r for r in dbx.q("SELECT id, description, balance FROM assessments WHERE student_id=%s", (aid,))}
+    assert len(charges) == 2 and charges['Tuition test']['balance'] == Decimal('1500.50')
+
+    # 7b. after enrollment: several payments, per fee category, on different dates
+    login_as(client, 'cashier', name='Cash One')
+    for desc, amount, day in (('Misc test', '1200.25', '2026-06-11'), ('Tuition test', '1000.00', '2026-06-12'),
+                              ('Tuition test', '500.50', '2026-06-13')):
+        page = client.get('/cashier/payment/%d' % aid).get_data(as_text=True)
+        tok = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
+        client.post('/cashier/payment/%d' % aid, data={'assessment_id': charges[desc]['id'], 'amount': amount, 'payment_date': day,
+                                                      'payment_method': 'Cash', 'submission_token': tok, 'receipt_number': _uniq('OR')[:30]})
+    assert dbx.one("SELECT COUNT(*) n FROM payments WHERE student_id=%s", (aid,))['n'] == 4
+    page = client.get('/cashier/payment/%d' % aid).get_data(as_text=True)
+    assert 'data-remaining="0.00"' in page and 'Fully Paid' in page
     assert dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (aid,))['n'] == 2              # still no double charge
 
     # 8. the student sees the REGFORM with the control number
@@ -205,7 +227,8 @@ def test_full_enrollment_flow(app, client, dbx, world, fees):
     for expected in ('approve_item', 'control_number', 'check_in'):
         assert expected in acts, acts
     fin_acts = [r['action'] for r in dbx.q("SELECT action FROM finance_audit_log WHERE applicant_id=%s ORDER BY id", (aid,))]
-    assert fin_acts.count('record_payment') == 2 and fin_acts.count('verify_payment') == 2, fin_acts
+    assert fin_acts.count('record_down_payment') == 1 and fin_acts.count('apply_down_payment') == 1, fin_acts
+    assert fin_acts.count('record_payment') == 3 and fin_acts.count('verify_payment') == 1, fin_acts
 
 
 def check_in(client, aid, world):

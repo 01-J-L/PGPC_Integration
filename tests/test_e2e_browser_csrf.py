@@ -114,7 +114,7 @@ def test_registrar_checklist_fetch_and_upload(server, browser, dbx, program, act
 
 
 def test_cashier_payment_form(server, browser, dbx, program):
-    s = make_student(dbx, program)
+    s = make_student(dbx, program, status='Enrolled')          # 2026-12: payments on the fees are taken after enrollment
     aid = dbx.x("INSERT INTO assessments (student_id, description, total_amount, amount_paid, balance, status) "
                 "VALUES (%s, 'Tuition Fee', 7800.00, 0, 7800.00, 'unpaid')", (s['applicant_id'],))
     dbx.x("INSERT INTO system_settings (setting_key, setting_value) VALUES ('issuance_of_receipt','false') "
@@ -172,6 +172,10 @@ def test_cashier_down_payment_in_the_browser(server, browser, dbx, program, acti
     """The page script capped every amount at the selected item's balance; the down payment
     option has none, so the browser refused every down payment before it reached the server."""
     s = make_student(dbx, program)
+    # Round 3 checks the down payment against the Tuition Fee rule; without one the server
+    # refuses it (this test failed for that reason before 2026-12, not because of the browser).
+    dbx.x("INSERT INTO batch_assessments_log (description, amount, semester, course, year_level, scope) "
+          "VALUES ('Tuition Fee', 7800.00, '1st Semester', %s, '1st Year', 'all')", (program['title'],))
     dbx.x("INSERT INTO system_settings (setting_key, setting_value) VALUES ('issuance_of_receipt','false') "
           "ON DUPLICATE KEY UPDATE setting_value='false'")
     _staff(dbx, 'e2e_cashier_dp', 'cashier')

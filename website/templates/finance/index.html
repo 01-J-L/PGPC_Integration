@@ -26,6 +26,7 @@
                     'full': 'The whole term assessment must be paid.',
                     'partial': 'Any amount paid is enough.',
                     'minimum': 'The student must pay at least the amount below (e.g. 1,500.00). Shown to the student and the cashier.'} %}
+                {% if policy.mode not in modes %}<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2" id="retired-policy">The saved policy "{{ policy.label }}" can no longer be met before enrollment (the official assessment is generated at enrollment). Choose another policy.</p>{% endif %}
                 {% for key, label in modes.items() %}
                 <label class="flex items-start gap-2"><input type="radio" name="mode" value="{{ key }}" {% if policy.mode == key %}checked{% endif %} class="mt-1">
                     <span>{{ label }}<span class="block text-xs text-gray-500">{{ help[key] }}</span></span></label>
@@ -48,7 +49,7 @@
                 <select id="f-term" name="term_id" class="{{ ic }} w-60">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
             <div><label for="f-status" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Status</label>
                 <select id="f-status" name="status" class="{{ ic }} w-48"><option value="">All</option>
-                    {% for st in ['Unpaid', 'Partially Paid', 'Fully Paid', 'No Fees Assessed', 'For Verification', 'Payment Verified'] %}<option value="{{ st }}" {% if st == status %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></div>
+                    {% for st in ['Assessment Not Yet Generated', 'Unpaid', 'Partially Paid', 'Fully Paid', 'No Fees Assessed', 'For Verification', 'Payment Verified'] %}<option value="{{ st }}" {% if st == status %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></div>
             <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
         </form>
         {% if down %}
@@ -90,35 +91,35 @@
                 {% for r in rows %}
                     <tr class="align-top">
                         <td class="px-4 py-2 font-medium text-gray-900">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}<div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div></td>
-                        <td class="px-3 py-2">{{ r.ea.registration_form.program.program_code }} {{ years.get(r.ea.registration_form.year_level) }}<div class="text-xs text-gray-500">{{ r.ea.residency|replace('_', '-')|title }}</div></td>
-                        <td class="px-3 py-2 text-right">{{ r.s.total_assessment|peso }}</td>
+                        <td class="px-3 py-2">{% if r.form %}{{ r.form.program.program_code }} {{ years.get(r.form.year_level) }}{% endif %}{% if r.ea %}<div class="text-xs text-gray-500">{{ r.ea.residency|replace('_', '-')|title }}</div>{% endif %}</td>
+                        <td class="px-3 py-2 text-right">{% if r.ea %}{{ r.s.total_assessment|peso }}{% else %}<span class="text-xs text-gray-500">Not yet generated</span>{% endif %}</td>
                         <td class="px-3 py-2 text-right">{{ r.s.previous_balance|peso }}</td>
                         <td class="px-3 py-2 text-right">{{ r.s.discounts|peso }}</td>
-                        <td class="px-3 py-2 text-right">{{ r.s.payments|peso }}</td>
-                        <td class="px-3 py-2 text-right font-semibold {{ 'text-red-600' if r.s.remaining > 0 else 'text-green-700' }}">{{ r.s.remaining|peso }}</td>
+                        <td class="px-3 py-2 text-right">{{ r.s.payments|peso }}{% if r.s.held_down_payments %}<div class="text-xs text-indigo-700">+ {{ r.s.held_down_payments|peso }} down payment held</div>{% endif %}</td>
+                        <td class="px-3 py-2 text-right font-semibold {{ 'text-red-600' if r.s.remaining > 0 else 'text-green-700' }}">{{ r.s.remaining|peso }}{% if r.s.unapplied_credit %}<div class="text-xs font-normal text-green-700">Credit {{ r.s.unapplied_credit|peso }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-xs">{{ r.s.payment_status }}{% if r.s.verification_status %}<div class="{{ 'text-yellow-700' if r.s.verification_status == 'For Verification' else 'text-green-700' }}">{{ r.s.verification_status }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-xs">{% if r.policy_ok %}<span class="text-green-700"><i class="ri-check-line"></i> Met</span>{% else %}<span class="text-gray-600">{{ r.policy_why }}</span>{% endif %}{% if r.checked_in %}<div class="text-green-700">Checked in</div>{% endif %}</td>
                         <td class="px-4 py-2 text-right whitespace-nowrap">
-                            <a class="text-blue-600 text-xs font-medium hover:underline" href="{{ url_for('auth.update_payment', student_id_db=r.ea.applicant_id) }}#payments">Payments</a>
+                            <a class="text-blue-600 text-xs font-medium hover:underline" href="{{ url_for('auth.update_payment', student_id_db=r.applicant_id) }}#payments">Payments</a>
                             {% if policy.mode == 'clearance' and session.user_role in ['accounting', 'admin'] and not r.checked_in %}
                             {% if r.cleared %}
-                            <form method="POST" action="{{ url_for('checkin.revoke_item', applicant_id=r.ea.applicant_id, code='payment') }}" class="inline ml-2"
+                            <form method="POST" action="{{ url_for('checkin.revoke_item', applicant_id=r.applicant_id, code='payment') }}" class="inline ml-2"
                                   onsubmit="var x = prompt('Reason for withdrawing the accounting clearance:'); if (!x) return false; this.reason.value = x; return true;">
                                 <input type="hidden" name="term_id" value="{{ term_id }}"><input type="hidden" name="reason" value="">
                                 <button class="text-red-600 text-xs hover:underline">Withdraw clearance</button></form>
                             {% else %}
-                            <form method="POST" action="{{ url_for('checkin.approve_item', applicant_id=r.ea.applicant_id, code='payment') }}" class="inline ml-2">
+                            <form method="POST" action="{{ url_for('checkin.approve_item', applicant_id=r.applicant_id, code='payment') }}" class="inline ml-2">
                                 <input type="hidden" name="term_id" value="{{ term_id }}">
                                 <button class="px-2 py-0.5 text-xs font-medium rounded bg-green-600 text-white hover:bg-green-700">Give clearance</button></form>
                             {% endif %}
                             {% endif %}
-                            {% if session.user_role == 'accounting' %}
+                            {% if session.user_role == 'accounting' and r.ea and r.checked_in %}
                             <form method="POST" action="{{ url_for('finance.regenerate', form_id=r.ea.registration_form_id) }}" class="inline ml-2" onsubmit="return confirm('Re-apply the current fee rules to this assessment? Existing charges are kept.')">
                                 <button class="text-gray-600 text-xs hover:underline">Re-apply fees</button></form>
                             {% endif %}
                         </td>
                     </tr>
-                {% else %}<tr><td colspan="10" class="px-4 py-8 text-center text-gray-500">No assessments for this filter. Assessments are created when the registrar finalizes a registration form.</td></tr>{% endfor %}
+                {% else %}<tr><td colspan="10" class="px-4 py-8 text-center text-gray-500">No students for this filter. Students appear once they have a registration form; the official assessment is generated when they are enrolled.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>

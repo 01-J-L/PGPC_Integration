@@ -153,6 +153,7 @@ tailwind.config = {
                             <td class="py-2 text-right {{ 'text-green-700' if line.deduction else 'text-gray-900 font-semibold' }}">{{ ('(' ~ (line.amount|peso) ~ ')') if line.deduction else line.amount|peso }}</td></tr>
                         {% endfor %}
                         <tr><td class="py-2 font-bold text-gray-900">Remaining Balance</td><td class="py-2 text-right font-bold text-gray-900">{{ account.remaining|peso }}</td></tr>
+                        {% if account.unapplied_credit %}<tr id="soa-unapplied-credit"><td class="py-2 text-green-800">Unapplied Credit (advance payment)</td><td class="py-2 text-right text-green-800">{{ account.unapplied_credit|peso }}</td></tr>{% endif %}
                         </tbody>
                     </table>
                     {% include '_student_payments_table.html' %}

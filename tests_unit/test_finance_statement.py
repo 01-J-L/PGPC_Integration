@@ -45,7 +45,9 @@ def test_discounts_and_credit_balance():
     e = st.build_entries([C(1, 1000)], [P(10, 200, method='Discount'), P(11, 900, verified=True)])
     t = st.summarize(e)
     assert t['discounts'] == D('200.00') and t['payments'] == D('900.00')
-    assert t['remaining'] == D('-100.00') and t['status'] == 'Credit Balance'
+    # 2026-12: never a negative remaining balance; the excess is an unapplied credit
+    assert t['remaining'] == D('0.00') and t['unapplied_credit'] == D('100.00') and t['status'] == 'Credit Balance'
+    assert t['net'] == D('-100.00')
 
 
 def test_statuses():

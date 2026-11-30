@@ -3415,6 +3415,13 @@ def update_payment(student_id_db):
             if term_summary['down_payment_allowed'] and term_summary.get('term') is not None:
                 term_summary['down_payment_max'], _ = finance.tuition_ceiling(
                     student['student_user_id'], student['applicant_id'], term_summary['term'])
+        # 2026-12: before enrollment the enrolling term's charges take no separate payment
+        # (only the single down payment); show which term each charge belongs to.
+        locked_ids, _ = finance.pre_enrollment_locked_ids(student_id_db)
+        labels = finance.charge_term_labels([a['id'] for a in assessments])
+        for a in assessments:
+            a['locked_pre_enrollment'] = a['id'] in locked_ids
+            a['term_label'] = labels.get(a['id'])
 
     return render_template('update_payment.html',
                            student=student,

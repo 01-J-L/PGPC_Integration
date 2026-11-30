@@ -45,16 +45,26 @@ def index():
     status = request.args.get('status') or ''
     rows = []
     if term_id:
-        for ea in (EnrollmentAssessment.query.filter_by(academic_term_id=term_id)
-                   .join(Applicant, Applicant.applicant_id == EnrollmentAssessment.applicant_id)
-                   .order_by(Applicant.last_name, Applicant.first_name).all()):
-            s = service.summary(ea.student_user_id, term_id)
-            ok, why = service.check_policy(ea.student_user_id, term_id, s)
+        # 2026-12: the official assessment exists only after enrollment. Students who are
+        # enrolling (registration form for the term, no assessment yet) are listed too, so
+        # Accounting can see their down payment and give clearance before enrollment.
+        from website.models import RegistrationForm
+        entries = [(ea.student_user_id, ea.applicant_id, ea, ea.registration_form)
+                   for ea in EnrollmentAssessment.query.filter_by(academic_term_id=term_id).all()]
+        assessed = {e[0] for e in entries}
+        entries += [(f.student_user_id, f.applicant_id, None, f)
+                    for f in RegistrationForm.query.filter_by(academic_term_id=term_id).all()
+                    if f.student_user_id not in assessed]
+        for suid, aid, ea, form in entries:
+            s = service.summary(suid, term_id)
+            ok, why = service.check_policy(suid, term_id, s)
             label = s['verification_status'] if status in ('For Verification', 'Payment Verified') else s['payment_status']
             if status and label != status:
                 continue
-            rows.append({'ea': ea, 'applicant': db.session.get(Applicant, ea.applicant_id), 's': s, 'policy_ok': ok, 'policy_why': why,
-                         'cleared': _cleared(ea.student_user_id, term_id), 'checked_in': is_checked_in(ea.student_user_id, term_id)})
+            rows.append({'ea': ea, 'form': form, 'applicant_id': aid, 'applicant': db.session.get(Applicant, aid), 's': s,
+                         'policy_ok': ok, 'policy_why': why,
+                         'cleared': _cleared(suid, term_id), 'checked_in': is_checked_in(suid, term_id)})
+        rows.sort(key=lambda r: ((r['applicant'].last_name or '').lower(), (r['applicant'].first_name or '').lower()))
     # down payments of the term that are not yet on a charge (the student may have no assessment yet)
     down = []
     if term_id:
@@ -68,7 +78,7 @@ def index():
                 down.append({'dp': dp, 'p': p, 'applicant': db.session.get(Applicant, dp.applicant_id)})
     base = 'admin_base.html' if role == 'admin' else 'accounting_base.html'
     return render_template('finance/index.html', rows=rows, terms=terms, term_id=term_id, status=status,
-                           policy=service.get_policy(), modes=service.POLICY_MODES, base_template=base,
+                           policy=service.get_policy(), modes=service.SELECTABLE_POLICY_MODES, base_template=base,
                            can_edit_policy=role in ('accounting', 'admin'), years=YEAR_LABELS, active_page='enrollment_finance',
                            down=down)
 

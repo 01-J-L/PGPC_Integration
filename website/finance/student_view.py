@@ -31,7 +31,7 @@ ENROLLING_KEYS = ('stage', 'term_label', 'required', 'required_label', 'amount_p
                   'remaining', 'met', 'message', 'payments')
 ENROLLED_KEYS = ('stage', 'term_label', 'total_assessment', 'previous_balance', 'enrollment_payment',
                  'other_payments', 'discounts', 'remaining', 'payment_status', 'verification_status', 'lines',
-                 'payments', 'assessment_generated')
+                 'payments', 'assessment_generated', 'unapplied_credit')
 
 ZERO = Decimal('0.00')
 
@@ -45,7 +45,9 @@ def _verification(s, has_payment):
 def enrolling_view(s, req, payments, term_label=''):
     """Pure: build the enrolling view from summary `s`, enrollment_requirement `req`."""
     required = req.get('required')
-    amount_paid = service.money(s['payments'])
+    # 2026-12: the held down payment is not part of s['payments'] before the assessment
+    # exists (it is not deducted from anything yet), but it IS what the student paid.
+    amount_paid = service.money(s.get('enrollment_paid', s['payments']))
     if required is None:
         label = {'partial': 'Any payment toward your fees', 'clearance': 'Clearance by Accounting',
                  'full': 'Full assessment (prepared after your registration form is finalized)'}.get(req.get('mode'), '—')
@@ -96,6 +98,7 @@ def enrolled_view(s, down_payment, payments, term_label=''):
         'lines': [{'label': l, 'amount': a, 'deduction': d} for l, a, d in lines],
         'payments': [_public_payment(p) for p in payments],
         'assessment_generated': bool(s.get('assessment_generated')),
+        'unapplied_credit': service.money(s.get('unapplied_credit')),
     }
     return {k: view[k] for k in ENROLLED_KEYS}
 

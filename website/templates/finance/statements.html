@@ -24,6 +24,7 @@
         <th scope="col" class="px-3 py-2 text-right">Payments</th>
         <th scope="col" class="px-3 py-2 text-right">Adjustments</th>
         <th scope="col" class="px-3 py-2 text-right">Remaining</th>
+        <th scope="col" class="px-3 py-2 text-right">Unapplied Credit</th>
         <th scope="col" class="px-3 py-2 text-left">Status</th>
         <th scope="col" class="px-3 py-2"><span class="sr-only">Open</span></th></tr></thead>
     <tbody class="divide-y divide-gray-100">
@@ -39,18 +40,19 @@
             <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.payments|peso }}<div class="text-xs text-gray-500">{{ t.verified_payments|peso }} verified{% if t.unverified_payments %}<br><span class="text-yellow-700">{{ t.unverified_payments|peso }} unverified</span>{% endif %}</div></td>
             <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.adjustments|peso }}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap font-semibold {{ 'text-red-600' if t.remaining > 0 else 'text-green-700' }}">{{ t.remaining|peso }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap text-green-700">{{ t.unapplied_credit|peso }}</td>
             <td class="px-3 py-2 text-xs">{{ t.status }}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap"><a class="text-blue-700 hover:underline text-xs font-medium" href="{{ url_for('auth.admin_view_student_statement', applicant_id=st.applicant_id, date_from=f.date_from or None, date_to=f.date_to or None) }}">View</a></td>
         </tr>
     {% else %}
-        <tr><td colspan="10" class="px-3 py-8 text-center text-gray-500">No statements match the filters.</td></tr>
+        <tr><td colspan="11" class="px-3 py-8 text-center text-gray-500">No statements match the filters.</td></tr>
     {% endfor %}
     </tbody>
     {% if rows %}<tfoot class="bg-gray-50 font-semibold"><tr>
         <td class="px-3 py-2" colspan="2">Total</td>
         <td class="px-3 py-2 text-right">{{ totals.previous_balance|peso }}</td><td class="px-3 py-2 text-right">{{ totals.charges|peso }}</td>
         <td class="px-3 py-2 text-right">{{ totals.discounts|peso }}</td><td class="px-3 py-2 text-right">{{ totals.payments|peso }}</td>
-        <td class="px-3 py-2 text-right">{{ totals.adjustments|peso }}</td><td class="px-3 py-2 text-right">{{ totals.remaining|peso }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
+        <td class="px-3 py-2 text-right">{{ totals.adjustments|peso }}</td><td class="px-3 py-2 text-right">{{ totals.remaining|peso }}</td><td class="px-3 py-2 text-right">{{ totals.unapplied_credit|peso }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
 </table>
 </div>
 {% endblock %}
