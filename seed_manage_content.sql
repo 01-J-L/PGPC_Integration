@@ -115,3 +115,9 @@ COMMIT;
 -- opencode -s ses_de83c6acaffexCpV8IRDBIhQ8I
 -- ssh root@193.168.195.112
 --  cd /var/www/pgpc/PGPC_Integration
+-- git init -b main
+-- git remote add origin https://github.com/01-J-L/PGPC_Integration.git
+-- git fetch origin
+-- git reset --hard origin/main
+-- /var/www/pgpc/venv/bin/pip install -r requirements.txt
+-- sudo systemctl restart pgpc

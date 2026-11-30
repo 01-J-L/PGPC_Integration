@@ -42,13 +42,13 @@
         }
     </style>
     {% include '_csrf.html' %}
-    {% include '_responsive.html' %}
+    {% include '_layout_enhancements.html' %}
 </head>
 
 <body class="flex h-screen overflow-hidden">
 
     <!-- Sidebar -->
-    <aside class="w-64 bg-white border-r border-gray-200 flex-shrink-0 hidden md:flex flex-col z-20">
+    <aside id="sidebar" data-layout="finance" data-desktop-query="(min-width: 768px)" class="w-64 bg-white border-r border-gray-200 flex-shrink-0 hidden md:flex flex-col z-20">
         <div class="h-16 flex items-center px-6 border-b border-gray-100">
             <span class="text-xl font-bold text-primary tracking-tight">PGPC Cashier</span>
         </div>
@@ -62,6 +62,7 @@
             </a>
         </nav>
     </aside>
+    {% include '_sidebar_state.html' %}
 
     <!-- Main Content -->
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden main-content">
