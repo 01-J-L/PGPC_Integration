@@ -7,11 +7,11 @@
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
 {# 2026-11 audit (2.6): how assessment, payment, verification and clearance fit together #}
 <ol class="mb-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 text-xs" aria-label="Enrollment finance steps">
-    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">1. Registration form finalized</span><br><span class="text-gray-600">by the Registrar. Before this the student shows <em>Assessment Not Yet Generated</em> and owes nothing new.</span></li>
-    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">2. Enrollment assessment</span><br><span class="text-gray-600">computed from the fee rules for the program, year level, semester and residency; payments already received are deducted.</span></li>
-    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">3. Payment recorded</span><br><span class="text-gray-600">by the Cashier with an O.R. number (one enrollment down payment at most per term).</span></li>
-    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">4. Payment verification</span><br><span class="text-gray-600">by another Accounting staff member (never the person who recorded it). Corrections are reversals or revisions.</span></li>
-    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">5. Enrollment clearance</span><br><span class="text-gray-600">the policy below is met &rarr; the checklist line turns green &rarr; the Registrar can check the student in.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">1. Down payment requirement</span><br><span class="text-gray-600">Accounting sets it per term, program or student (<a class="text-blue-700 hover:underline" href="{{ url_for('finance.dp_requirements') }}">Down Payment Requirements</a>). No official assessment exists yet.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">2. One down payment</span><br><span class="text-gray-600">recorded by the Cashier with an O.R. as <em>Enrollment Down Payment - year semester</em>; kept as an advance payment, never deducted from nothing.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">3. Verification &amp; clearance</span><br><span class="text-gray-600">by another Accounting staff member; the payment policy below turns the checklist line green (or a deferral exception applies).</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">4. Official enrollment</span><br><span class="text-gray-600">the Registrar checks the student in: the official assessment is generated from the fee rules and the down payment is deducted from the Tuition Fee once.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">5. Payments after enrollment</span><br><span class="text-gray-600">any number, per fee category; excess becomes unapplied credit; corrections by reversal, revision or audited adjustment.</span></li>
 </ol>
 <div class="grid grid-cols-1 2xl:grid-cols-4 gap-6">
     <section class="2xl:col-span-1 bg-white p-5 rounded-xl shadow-sm border border-gray-200 self-start">
@@ -85,6 +85,7 @@
                     <th scope="col" class="px-4 py-2 text-left">Student</th><th scope="col" class="px-3 py-2 text-left">Program</th>
                     <th scope="col" class="px-3 py-2 text-right">Assessment</th><th scope="col" class="px-3 py-2 text-right">Prev.</th>
                     <th scope="col" class="px-3 py-2 text-right">Discounts</th><th scope="col" class="px-3 py-2 text-right">Paid</th>
+                    <th scope="col" class="px-3 py-2 text-right">Down payment</th>
                     <th scope="col" class="px-3 py-2 text-right">Remaining</th><th scope="col" class="px-3 py-2 text-left">Status</th>
                     <th scope="col" class="px-3 py-2 text-left">Policy</th><th scope="col" class="px-4 py-2"><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody class="divide-y divide-gray-100">
@@ -96,6 +97,7 @@
                         <td class="px-3 py-2 text-right">{{ r.s.previous_balance|peso }}</td>
                         <td class="px-3 py-2 text-right">{{ r.s.discounts|peso }}</td>
                         <td class="px-3 py-2 text-right">{{ r.s.payments|peso }}{% if r.s.held_down_payments %}<div class="text-xs text-indigo-700">+ {{ r.s.held_down_payments|peso }} down payment held</div>{% endif %}</td>
+                        <td class="px-3 py-2 text-right text-xs">{% if r.dp %}{{ r.dp.paid|peso }}{% if r.dp.required is not none %}<div class="text-gray-500">of {{ r.dp.required|peso }}</div>{% endif %}<div class="text-gray-500">{{ r.dp.status }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-right font-semibold {{ 'text-red-600' if r.s.remaining > 0 else 'text-green-700' }}">{{ r.s.remaining|peso }}{% if r.s.unapplied_credit %}<div class="text-xs font-normal text-green-700">Credit {{ r.s.unapplied_credit|peso }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-xs">{{ r.s.payment_status }}{% if r.s.verification_status %}<div class="{{ 'text-yellow-700' if r.s.verification_status == 'For Verification' else 'text-green-700' }}">{{ r.s.verification_status }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-xs">{% if r.policy_ok %}<span class="text-green-700"><i class="ri-check-line"></i> Met</span>{% else %}<span class="text-gray-600">{{ r.policy_why }}</span>{% endif %}{% if r.checked_in %}<div class="text-green-700">Checked in</div>{% endif %}</td>
@@ -119,7 +121,7 @@
                             {% endif %}
                         </td>
                     </tr>
-                {% else %}<tr><td colspan="10" class="px-4 py-8 text-center text-gray-500">No students for this filter. Students appear once they have a registration form; the official assessment is generated when they are enrolled.</td></tr>{% endfor %}
+                {% else %}<tr><td colspan="11" class="px-4 py-8 text-center text-gray-500">No students for this filter. Students appear once they have a registration form; the official assessment is generated when they are enrolled.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>

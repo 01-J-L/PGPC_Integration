@@ -1,0 +1,38 @@
+{% extends base_template %}
+{% block title %}Pending Down Payments{% endblock %}
+{% block breadcrumb %}Pending Down Payments{% endblock %}
+{% block page_title %}Pending Enrollment Down Payments{% endblock %}
+
+{% block content %}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
+    <div><label for="term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic year &amp; semester</label>
+        <select id="term" name="term_id" class="{{ ic }} w-64">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
+    <div><label for="q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Search</label>
+        <input id="q" name="q" value="{{ q }}" class="{{ ic }} w-56" placeholder="Name or student number"></div>
+    <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
+</form>
+<p class="text-xs text-gray-600 mb-3">Students who are enrolling{% if term %} for {{ term.year_name }} {{ term.semester }}{% endif %} and have not paid their required enrollment down payment yet. One down payment is taken per student and term.</p>
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+    <table class="min-w-full text-sm" id="pending-dp">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+            <th scope="col" class="px-4 py-2 text-left">Student</th><th scope="col" class="px-3 py-2 text-left">Program / Year</th>
+            <th scope="col" class="px-3 py-2 text-left">Description</th><th scope="col" class="px-3 py-2 text-right">Required</th>
+            <th scope="col" class="px-3 py-2 text-right">Paid</th><th scope="col" class="px-3 py-2 text-left">Status</th>
+            <th scope="col" class="px-4 py-2"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody class="divide-y divide-gray-100">
+        {% for x in rows %}
+            <tr class="align-top">
+                <td class="px-4 py-2 font-medium text-gray-900">{{ x.a.last_name }}, {{ x.a.first_name }}<div class="text-xs text-gray-500 font-normal">{{ x.a.old_student_id or x.a.control_number or '' }}</div></td>
+                <td class="px-3 py-2 text-xs">{{ x.a.program_choice }}<div class="text-gray-500">{{ x.a.enrollment_year_level or '' }}</div></td>
+                <td class="px-3 py-2 text-xs">{{ x.dp.description }}<div class="text-gray-500">{{ x.dp.note }}</div></td>
+                <td class="px-3 py-2 text-right">{{ x.dp.required|peso if x.dp.required is not none else 'Not configured' }}</td>
+                <td class="px-3 py-2 text-right">{{ x.dp.paid|peso }}</td>
+                <td class="px-3 py-2 text-xs">{{ x.dp.status }}{% if x.deferral %}<div class="text-amber-700">{{ x.deferral.label }} #{{ x.deferral.id }}</div>{% endif %}</td>
+                <td class="px-4 py-2 text-right"><a class="text-blue-600 text-xs font-medium hover:underline" href="{{ url_for('auth.update_payment', student_id_db=x.a.applicant_id) }}">Receive payment</a></td>
+            </tr>
+        {% else %}<tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">No pending down payments.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

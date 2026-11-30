@@ -49,6 +49,29 @@
             {% endif %}
         </div>
 
+        {% if student and term_summary %}{% set dp = term_summary.down_payment %}
+        <!-- 2026-12 (phase 15): Student Financial Profile -->
+        <div class="bg-white rounded-card shadow-sm p-6 border border-gray-100" id="financial-profile">
+            <h3 class="text-lg font-semibold text-gray-800 mb-3">Student Financial Profile</h3>
+            <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <div><dt class="text-xs text-gray-500">Student ID</dt><dd class="font-semibold">{{ student.display_id }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Student name</dt><dd class="font-semibold">{{ student.last_name }}, {{ student.first_name }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Program</dt><dd class="font-semibold">{{ student.course or '—' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Year level</dt><dd class="font-semibold">{{ student.year_level or '—' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Academic year</dt><dd class="font-semibold">{{ term_summary.term.year_name if term_summary.term else '—' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Semester</dt><dd class="font-semibold">{{ term_summary.term.semester if term_summary.term else '—' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Enrollment status</dt><dd class="font-semibold">{{ 'Officially enrolled' if term_summary.checked_in else (student.application_status or 'Enrolling') }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Previous balance</dt><dd class="font-semibold">{{ term_summary.previous_balance|peso }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Current assessment</dt><dd class="font-semibold">{{ term_summary.total_assessment|peso if term_summary.assessment else 'Not Yet Generated' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Required down payment</dt><dd class="font-semibold">{{ dp.required|peso if dp and dp.required is not none else 'Not configured' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Down payment paid</dt><dd class="font-semibold">{{ dp.paid|peso if dp else '₱0.00' }}{% if dp and dp.payment %} <span class="text-xs font-normal text-gray-500">({{ dp.status }})</span>{% endif %}</dd></div>
+                <div><dt class="text-xs text-gray-500">Total payments</dt><dd class="font-semibold">{{ (term_summary.payments + term_summary.held_down_payments)|peso }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Unapplied credit</dt><dd class="font-semibold">{{ term_summary.unapplied_credit|peso }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Remaining balance</dt><dd class="font-semibold text-red-700" id="profile-remaining">{{ term_summary.remaining|peso }}</dd></div>
+            </dl>
+        </div>
+        {% endif %}
+
         <!-- Assessments List -->
         <div class="bg-white rounded-card shadow-sm p-6 border border-gray-100">
             <h3 class="text-lg font-semibold text-gray-800 mb-4">Unpaid Assessments</h3>

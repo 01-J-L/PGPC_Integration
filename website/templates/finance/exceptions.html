@@ -1,0 +1,73 @@
+{% extends base_template %}
+{% block title %}Financial Exceptions{% endblock %}
+{% block breadcrumb %}Financial Exceptions{% endblock %}
+{% block page_title %}Authorized Financial Exceptions{% endblock %}
+
+{% block content %}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+<p class="text-xs text-gray-600 mb-4">A <strong>deferred payment</strong> or <strong>payment arrangement</strong> lets the enrollment payment requirement wait; it is <em>not</em> a payment and the balance does not change.
+    A <strong>waiver</strong> reduces what is owed on one charge; it is <em>not</em> a payment and is never counted as a collection.
+    An <strong>adjustment</strong> corrects a charge amount. Every exception is kept with who authorized it; it is cancelled, never deleted.</p>
+<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
+    <div><label for="term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic year &amp; semester</label>
+        <select id="term" name="term_id" class="{{ ic }} w-64">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
+    <div><label for="f-type" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Type</label>
+        <select id="f-type" name="type" class="{{ ic }} w-48"><option value="">All</option>{% for k, v in types.items() %}<option value="{{ k }}" {% if k == etype %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div><label for="f-status" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Status</label>
+        <select id="f-status" name="status" class="{{ ic }} w-40"><option value="">All</option>{% for st in ['active', 'fulfilled', 'cancelled'] %}<option value="{{ st }}" {% if st == status %}selected{% endif %}>{{ st|title }}</option>{% endfor %}</select></div>
+    <div><label for="f-student" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Student (for a new exception)</label>
+        <input id="f-student" name="student" value="{{ request.args.get('student', '') }}" class="{{ ic }} w-56" placeholder="Student / control number"></div>
+    <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Show</button>
+</form>
+<div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+    {% if can_edit %}
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 self-start">
+        <h2 class="font-semibold text-gray-800 mb-3">New exception</h2>
+        {% if student %}
+        <p class="text-sm mb-3"><strong>{{ student.last_name }}, {{ student.first_name }}</strong> <span class="text-gray-500">{{ student.old_student_id or student.control_number }}</span></p>
+        <form method="POST" class="space-y-3 text-sm" id="exception-form">
+            <input type="hidden" name="term_id" value="{{ term_id }}"><input type="hidden" name="student" value="{{ student.old_student_id or student.control_number or student.applicant_id }}">
+            <div><label for="exception_type" class="block text-xs text-gray-600 mb-1">Type</label>
+                <select id="exception_type" name="exception_type" class="{{ ic }}">{% for k, v in types.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+            <div><label for="assessment_id" class="block text-xs text-gray-600 mb-1">Charge (waiver / adjustment)</label>
+                <select id="assessment_id" name="assessment_id" class="{{ ic }}"><option value="">&mdash;</option>{% for c in charges %}<option value="{{ c.id }}">{{ c.description }}{% if c.term %} &middot; {{ c.term }}{% endif %} &middot; owed {{ c.owed|peso }} of {{ c.amount|peso }}</option>{% endfor %}</select></div>
+            <div><label for="amount" class="block text-xs text-gray-600 mb-1">Amount (&#8369;) <span class="text-gray-400">deferred amount / waived amount / adjusted charge amount</span></label>
+                <input id="amount" name="amount" inputmode="decimal" required class="{{ ic }}"></div>
+            <div class="grid grid-cols-2 gap-2"><div><label for="ps" class="block text-xs text-gray-600 mb-1">From</label><input id="ps" type="date" name="period_start" class="{{ ic }}"></div>
+                <div><label for="pe" class="block text-xs text-gray-600 mb-1">Until</label><input id="pe" type="date" name="period_end" class="{{ ic }}"></div></div>
+            <div><label for="reason" class="block text-xs text-gray-600 mb-1">Reason (required)</label><textarea id="reason" name="reason" rows="3" required minlength="10" maxlength="1000" class="{{ ic }}"></textarea></div>
+            <button class="w-full px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700" onclick="return confirm('Record this authorized exception under your name?');">Approve exception</button>
+        </form>
+        {% else %}<p class="text-sm text-gray-500">Enter the student's number above and press Show.</p>{% endif %}
+    </section>
+    {% endif %}
+    <section class="{{ 'xl:col-span-2' if can_edit else 'xl:col-span-3' }} bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+        <table class="min-w-full text-sm" id="exceptions-table">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+                <th scope="col" class="px-4 py-2 text-left">#</th><th scope="col" class="px-3 py-2 text-left">Student / Term</th>
+                <th scope="col" class="px-3 py-2 text-left">Type</th><th scope="col" class="px-3 py-2 text-right">Amount</th>
+                <th scope="col" class="px-3 py-2 text-left">Authorized</th><th scope="col" class="px-3 py-2 text-left">Status</th>
+                <th scope="col" class="px-4 py-2"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody class="divide-y divide-gray-100">
+            {% for x in rows %}{% set e = x.e %}
+                <tr class="align-top">
+                    <td class="px-4 py-2">{{ e.id }}</td>
+                    <td class="px-3 py-2">{% if x.applicant %}{{ x.applicant.last_name }}, {{ x.applicant.first_name }}<div class="text-xs text-gray-500">{{ x.applicant.old_student_id or x.applicant.control_number }}</div>{% endif %}<div class="text-xs text-gray-500">{{ x.term.year_name }} {{ x.term.semester }}</div></td>
+                    <td class="px-3 py-2">{{ x.label }}<div class="text-xs text-gray-500">{{ e.reason }}</div>{% if e.period_start or e.period_end %}<div class="text-xs text-gray-500">{{ e.period_start or '' }} &ndash; {{ e.period_end or '' }}</div>{% endif %}</td>
+                    <td class="px-3 py-2 text-right">{{ e.amount|peso }}</td>
+                    <td class="px-3 py-2 text-xs">{{ e.authorized_by }} ({{ e.authorized_role }})<div>{{ e.approved_at.strftime('%Y-%m-%d %I:%M %p') }}</div>{% if e.override_id %}<div class="text-amber-700">Registrar override #{{ e.override_id }}</div>{% endif %}</td>
+                    <td class="px-3 py-2 text-xs">{{ e.status|title }}{% if e.closed_by %}<div>{{ e.closed_by }}: {{ e.close_reason }}</div>{% endif %}</td>
+                    <td class="px-4 py-2 text-right whitespace-nowrap">{% if can_edit and e.status == 'active' %}
+                        {% for act, lbl in [('fulfilled', 'Fulfilled'), ('cancelled', 'Cancel')] %}
+                        <form method="POST" class="inline ml-1" onsubmit="var r = prompt('Reason:'); if (!r) return false; this.reason.value = r; return true;">
+                            <input type="hidden" name="term_id" value="{{ term_id }}"><input type="hidden" name="exception_id" value="{{ e.id }}">
+                            <input type="hidden" name="action" value="{{ act }}"><input type="hidden" name="reason" value="">
+                            <button class="text-xs {{ 'text-red-600' if act == 'cancelled' else 'text-green-700' }} hover:underline">{{ lbl }}</button></form>
+                        {% endfor %}{% endif %}</td>
+                </tr>
+            {% else %}<tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">No exceptions for this filter.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+{% endblock %}

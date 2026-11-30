@@ -273,12 +273,13 @@
                     <p>Reason: {{ override.record.reason }}</p>
                     <p>Incomplete at the time: {% for i in override.record.incomplete_items|fromjson %}{{ i.label }} ({{ i.status }}){% if not loop.last %}; {% endif %}{% endfor %}</p>
                 </div>
-                {% elif override and override.incomplete and not (cl and cl.checkin) and is_active_term %}
+                {% elif override and (override.incomplete or override.payment) and not (cl and cl.checkin) and is_active_term %}
                 <details class="p-3 rounded-md border border-amber-300 bg-amber-50 text-sm" id="override-panel">
                     <summary class="cursor-pointer font-semibold text-amber-900"><i class="ri-shield-user-line"></i> Registrar override: enroll with incomplete approvals</summary>
                     <div class="mt-2 text-xs text-amber-900 space-y-1">
                         <p>Incomplete approvals (they stay incomplete; nothing is marked approved):</p>
-                        <ul class="list-disc ml-5">{% for i in override.incomplete %}<li>{{ i.req.label }} &mdash; {{ i.detail or 'Waiting for approval.' }}</li>{% endfor %}</ul>
+                        <ul class="list-disc ml-5">{% for i in override.incomplete %}<li>{{ i.req.label }} &mdash; {{ i.detail or 'Waiting for approval.' }}</li>{% else %}<li>None</li>{% endfor %}</ul>
+                        <p class="mt-1" id="override-payment-status">Payment status: {% if term_summary %}{% if term_summary.down_payment %}{{ term_summary.down_payment.description }} &middot; {{ term_summary.down_payment.paid|peso }} paid{% if term_summary.down_payment.required is not none %} of {{ term_summary.down_payment.required|peso }}{% endif %} &middot; {{ term_summary.down_payment.status }}{% endif %}{% endif %}{% if override.payment %} &mdash; <strong>not met</strong> ({{ override.payment.detail }}){% else %} &mdash; met{% endif %}</p>
                         {% if override.not_overridable %}<p class="text-red-700 font-medium" id="override-hard-blockers">Cannot be overridden: {{ override.not_overridable|join('; ') }}.</p>{% endif %}
                     </div>
                     {% if override.allowed %}
@@ -289,6 +290,9 @@
                         <input type="hidden" name="manual_section_id" value="" id="override_section_id">
                         <label for="override_reason" class="block text-xs font-semibold text-gray-700">Reason (required, at least {{ override.min_reason }} characters)</label>
                         <textarea id="override_reason" name="reason" required minlength="{{ override.min_reason }}" maxlength="1000" rows="3" class="w-full text-sm border-gray-300 rounded-md"></textarea>
+                        {% if override.payment %}
+                        <label class="flex items-start gap-2 text-xs" id="override-defer-option"><input type="checkbox" name="defer_payment" value="yes" class="mt-0.5"> Defer the unmet payment requirement (recorded as a separate <em>Deferred payment</em> financial exception; it is not a payment and the student is not marked paid).</label>
+                        {% endif %}
                         <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm" value="yes" class="mt-0.5"> I confirm, as Registrar, that this student is enrolled with the approvals above still incomplete.</label>
                         <button class="w-full px-4 py-2 bg-amber-600 text-white rounded-md text-sm font-medium hover:bg-amber-700"><i class="ri-shield-check-line mr-1"></i> Enroll with override</button>
                     </form>

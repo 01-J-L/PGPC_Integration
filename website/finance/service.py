@@ -1808,3 +1808,16 @@ def attach_down_payment(s, student_user_id, term_id):
         aid = (_student_applicant_ids(student_user_id) or [None])[-1]
         s['down_payment'] = down_payment_status(student_user_id, aid, term)
     return s
+
+
+def student_charges(student_user_id):
+    """Every charge of the student with what is still owed and its term (for picking a charge)."""
+    ids = _student_applicant_ids(student_user_id)
+    if not ids:
+        return []
+    rows = [dict(r) for r in _q("SELECT a.id, a.description, a.total_amount, COALESCE(SUM(p.amount_paid), 0) AS paid "
+                                "FROM assessments a LEFT JOIN payments p ON p.assessment_id = a.id WHERE a.student_id IN :ids "
+                                "GROUP BY a.id, a.description, a.total_amount ORDER BY a.id", ids=ids).mappings()]
+    labels = charge_term_labels([r['id'] for r in rows])
+    return [{'id': r['id'], 'description': r['description'], 'amount': money(r['total_amount']),
+             'owed': max(money(r['total_amount']) - money(r['paid']), money(0)), 'term': labels.get(r['id'])} for r in rows]

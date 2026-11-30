@@ -12,8 +12,8 @@
             <td class="px-3 py-2">{{ p.id }}</td>
             <td class="px-3 py-2 whitespace-nowrap">{{ p.payment_date }}</td>
             <td class="px-3 py-2">{{ p.receipt_number or '—' }}</td>
-            <td class="px-3 py-2 text-xs">{{ p.charge_description or ('Enrollment down payment' if p.dp_term_id else 'Unassigned') }}{% if p.term_year %}<div class="text-gray-500">{{ p.term_year }} {{ p.term_semester }}</div>{% endif %}</td>
-            <td class="px-3 py-2">{{ p.payment_method }}{% if p.remark %}<div class="text-xs text-gray-500">{{ p.remark }}</div>{% endif %}
+            <td class="px-3 py-2 text-xs">{{ p.description }}{% if p.dp_status_label %}<div class="text-indigo-700">{{ p.dp_status_label }}</div>{% endif %}{% if p.dp_term_id and p.charge_description %}<div class="text-gray-500">&rarr; {{ p.charge_description }}</div>{% endif %}{% if p.term_year %}<div class="text-gray-500">{{ p.term_year }} {{ p.term_semester }}</div>{% endif %}</td>
+            <td class="px-3 py-2">{{ p.payment_method }}{% if p.remark and p.remark != p.description %}<div class="text-xs text-gray-500">{{ p.remark }}</div>{% endif %}
                 {% if p.dp_status and not p.is_reversal %}<div class="text-xs {{ 'text-green-700' if p.dp_status == 'applied' else 'text-indigo-700' }}">{% if p.dp_status == 'applied' %}Down payment &rarr; deducted from {{ p.dp_applied_to }}{% elif p.dp_status == 'held' %}Down payment &middot; waiting for the Tuition Fee{% endif %}</div>{% endif %}</td>
             <td class="px-3 py-2 text-right whitespace-nowrap {{ 'line-through' if p.is_reversed }}">{{ p.amount_paid|peso }}</td>
             <td class="px-3 py-2">{{ p.cashier_username or '—' }}</td>
@@ -26,6 +26,7 @@
                 {% if p.revision_of %}<div class="text-gray-600 mt-1">Revision of #{{ p.revision_of }}: {{ p.revision_previous_amount|peso }} &rarr; {{ p.amount_paid|peso }}<br>{{ p.revision_reason }} ({{ p.revision_user }}{% if p.revision_at %}, {{ p.revision_at.strftime('%b %d %I:%M %p') }}{% endif %})</div>{% endif %}
             </td>
             <td class="px-3 py-2 whitespace-nowrap text-right">
+                {% if p.amount_paid > 0 and not p.is_reversal and p.category_method not in ['Discount', 'Voucher', 'Waiver'] %}<a class="text-blue-700 text-xs font-medium hover:underline mr-2" href="{{ url_for('finance.receipt', payment_id=p.id) }}">Receipt</a>{% endif %}
                 {% set reversible = p.amount_paid > 0 and not p.is_reversed and not p.is_reversal and p.category_method not in ['Discount', 'Voucher', 'Waiver'] %}
                 {% if reversible and not p.verification and user_role == 'accounting' and p.cashier_username != user_name %}
                 <form method="POST" action="{{ url_for('finance.verify', payment_id=p.id) }}" class="inline">

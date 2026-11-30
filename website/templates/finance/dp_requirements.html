@@ -1,0 +1,61 @@
+{% extends base_template %}
+{% block title %}Down Payment Requirements{% endblock %}
+{% block breadcrumb %}Down Payment Requirements{% endblock %}
+{% block page_title %}Enrollment Down Payment Requirements{% endblock %}
+
+{% block content %}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
+    <div><label for="term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic year &amp; semester</label>
+        <select id="term" name="term_id" class="{{ ic }} w-64">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
+    <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Show</button>
+</form>
+<p class="text-xs text-gray-600 mb-4">The most specific active requirement applies to a student: <strong>student</strong> &gt; <strong>program</strong> &gt; <strong>whole term</strong>{% if policy.min_down_payment is not none %}, else the policy minimum of {{ policy.min_down_payment|peso }}{% endif %}.
+    It is enforced for enrollment while the payment policy is <em>Minimum down payment</em> (now: {{ policy.label }}). A change after a covered student paid needs a reason and is written to the audit log.</p>
+<div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+    {% if can_edit %}
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 self-start">
+        <h2 class="font-semibold text-gray-800 mb-3">Set a requirement</h2>
+        <form method="POST" class="space-y-3 text-sm" id="dp-requirement-form">
+            <input type="hidden" name="term_id" value="{{ term_id }}">
+            <div><label for="scope" class="block text-xs text-gray-600 mb-1">Applies to</label>
+                <select id="scope" name="scope" class="{{ ic }}" onchange="document.getElementById('prog-row').hidden = this.value !== 'program'; document.getElementById('stud-row').hidden = this.value !== 'student';">
+                    {% for k, v in scopes.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+            <div id="prog-row" hidden><label for="program_id" class="block text-xs text-gray-600 mb-1">Program</label>
+                <select id="program_id" name="program_id" class="{{ ic }}">{% for p in programs %}<option value="{{ p.program_id }}">{{ p.program_code or '' }} {{ p.title }}</option>{% endfor %}</select></div>
+            <div id="stud-row" hidden><label for="student" class="block text-xs text-gray-600 mb-1">Student number / control number</label>
+                <input id="student" name="student" class="{{ ic }}" autocomplete="off"></div>
+            <div><label for="amount" class="block text-xs text-gray-600 mb-1">Required down payment (&#8369;)</label>
+                <input id="amount" name="amount" inputmode="decimal" required class="{{ ic }}" placeholder="2,000.00"></div>
+            <div><label for="notes" class="block text-xs text-gray-600 mb-1">Notes (optional)</label><input id="notes" name="notes" maxlength="255" class="{{ ic }}"></div>
+            <div><label for="reason" class="block text-xs text-gray-600 mb-1">Reason for a change (required once a covered student paid)</label><input id="reason" name="reason" maxlength="255" class="{{ ic }}"></div>
+            <button class="w-full px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">Save requirement</button>
+        </form>
+    </section>
+    {% endif %}
+    <section class="{{ 'xl:col-span-2' if can_edit else 'xl:col-span-3' }} bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+        <table class="min-w-full text-sm" id="dp-requirements">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+                <th scope="col" class="px-4 py-2 text-left">Applies to</th><th scope="col" class="px-3 py-2 text-right">Amount</th>
+                <th scope="col" class="px-3 py-2 text-left">Status</th><th scope="col" class="px-3 py-2 text-right">Paid students</th>
+                <th scope="col" class="px-3 py-2 text-left">Last change</th><th scope="col" class="px-4 py-2"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody class="divide-y divide-gray-100">
+            {% for x in rows %}
+                <tr class="{{ '' if x.r.is_active else 'text-gray-400' }}">
+                    <td class="px-4 py-2"><span class="text-xs uppercase text-gray-500">{{ x.r.scope }}</span><div class="font-medium">{{ x.who }}</div>{% if x.r.notes %}<div class="text-xs text-gray-500">{{ x.r.notes }}</div>{% endif %}</td>
+                    <td class="px-3 py-2 text-right font-semibold">{{ x.r.amount|peso }}</td>
+                    <td class="px-3 py-2 text-xs">{{ 'Active' if x.r.is_active else 'Inactive' }}</td>
+                    <td class="px-3 py-2 text-right">{{ x.paid }}</td>
+                    <td class="px-3 py-2 text-xs">{{ x.r.updated_by or x.r.created_by }}{% if x.r.updated_at or x.r.created_at %}, {{ (x.r.updated_at or x.r.created_at).strftime('%Y-%m-%d') }}{% endif %}</td>
+                    <td class="px-4 py-2 text-right whitespace-nowrap">{% if can_edit %}
+                        <form method="POST" class="inline" onsubmit="{% if x.r.is_active and x.paid %}var r = prompt('Students already paid under this requirement. Reason for removing it:'); if (!r) return false; this.reason.value = r;{% endif %} return true;">
+                            <input type="hidden" name="term_id" value="{{ term_id }}"><input type="hidden" name="requirement_id" value="{{ x.r.id }}">
+                            <input type="hidden" name="reason" value=""><input type="hidden" name="action" value="{{ 'deactivate' if x.r.is_active else 'activate' }}">
+                            <button class="text-xs {{ 'text-red-600' if x.r.is_active else 'text-green-700' }} hover:underline">{{ 'Deactivate' if x.r.is_active else 'Activate' }}</button></form>{% endif %}</td>
+                </tr>
+            {% else %}<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No down payment requirement for this term yet.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+{% endblock %}

@@ -151,7 +151,7 @@ def override_check_in(applicant_id):
         flash('Only a Registrar account can enroll a student with incomplete approvals.', 'danger')
         return _back(_review_url(applicant_id, term_id))
     override = {'reason': request.form.get('reason'), 'confirmed': request.form.get('confirm') == 'yes',
-                'user_id': session.get('user_id')}
+                'user_id': session.get('user_id'), 'defer_payment': request.form.get('defer_payment') == 'yes'}
     try:
         res = service.check_in(_actor(), applicant_id, term_id, request.form.get('manual_section_id'), override=override)
         db.session.commit()

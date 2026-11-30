@@ -61,7 +61,9 @@ def index():
             label = s['verification_status'] if status in ('For Verification', 'Payment Verified') else s['payment_status']
             if status and label != status:
                 continue
+            term_obj = db.session.get(AcademicTerm, term_id)
             rows.append({'ea': ea, 'form': form, 'applicant_id': aid, 'applicant': db.session.get(Applicant, aid), 's': s,
+                         'dp': service.down_payment_status(suid, aid, term_obj) if term_obj else None,
                          'policy_ok': ok, 'policy_why': why,
                          'cleared': _cleared(suid, term_id), 'checked_in': is_checked_in(suid, term_id)})
         rows.sort(key=lambda r: ((r['applicant'].last_name or '').lower(), (r['applicant'].first_name or '').lower()))
@@ -253,3 +255,217 @@ def _audit_statement(action, filters, count):
     except Exception:          # an audit failure never blocks reading a statement
         db.session.rollback()
 
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 master prompt: down payment requirements, financial exceptions,
+# pending down payments, daily collections / reconciliation, reports
+# ---------------------------------------------------------------------------
+
+def _terms():
+    return AcademicTerm.query.order_by(AcademicTerm.year_name.desc(), AcademicTerm.semester.desc()).all()
+
+
+def _term_id_arg():
+    active = AcademicTerm.query.filter_by(is_active=True).first()
+    return request.values.get('term_id', type=int) or (active.id if active else None)
+
+
+def _base():
+    return 'admin_base.html' if session.get('user_role') == 'admin' else 'accounting_base.html'
+
+
+@finance.route('/down-payment-requirements', methods=['GET', 'POST'])
+def dp_requirements():
+    """Accounting sets the down payment required per academic term, program or student."""
+    role = session.get('user_role')
+    if role not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    term_id = _term_id_arg()
+    if request.method == 'POST':
+        try:
+            if request.form.get('action') in ('deactivate', 'activate'):
+                service.set_dp_requirement_active(_actor(), request.form.get('requirement_id'),
+                                                  request.form.get('action') == 'activate', request.form.get('reason'))
+                msg = 'Requirement updated.'
+            else:
+                sid = None
+                if request.form.get('scope') == 'student':
+                    st = service.find_student(request.form.get('student'))
+                    if st is None or not st.student_user_id:
+                        raise FinanceError('Student not found (enter the student number or control number).')
+                    sid = st.student_user_id
+                service.save_dp_requirement(_actor(), term_id, request.form.get('scope'), request.form.get('amount'),
+                                            request.form.get('program_id'), sid, request.form.get('reason'),
+                                            request.form.get('notes'))
+                msg = 'Down payment requirement saved.'
+            db.session.commit()
+            flash(msg, 'success')
+        except FinanceError as e:
+            db.session.rollback()
+            flash(' '.join(e.messages), 'danger')
+        return redirect(url_for('finance.dp_requirements', term_id=term_id))
+    from website.models import DownPaymentRequirement as R, Program, StudentUser
+    rows = []
+    for r in R.query.filter_by(academic_term_id=term_id).order_by(R.scope, R.id).all() if term_id else []:
+        who = 'All students'
+        if r.scope == 'program':
+            p = db.session.get(Program, r.program_id)
+            who = (p.program_code or p.title) if p else r.program_id
+        elif r.scope == 'student':
+            a = Applicant.query.filter_by(student_user_id=r.student_user_id).order_by(Applicant.applicant_id.desc()).first()
+            who = ('%s, %s (%s)' % (a.last_name, a.first_name, a.old_student_id or a.control_number)) if a else 'student #%s' % r.student_user_id
+        rows.append({'r': r, 'who': who, 'paid': service._covered_paid_count(r.academic_term_id, r.scope, r.program_id, r.student_user_id)})
+    return render_template('finance/dp_requirements.html', rows=rows, terms=_terms(), term_id=term_id, scopes=service.DP_SCOPES,
+                           programs=Program.query.order_by(Program.title).all(), can_edit=role == 'accounting',
+                           policy=service.get_policy(), base_template=_base(), active_page='dp_requirements')
+
+
+@finance.route('/exceptions', methods=['GET', 'POST'])
+def exceptions():
+    """Authorized financial exceptions: deferred payment, payment arrangement, waiver, adjustment."""
+    role = session.get('user_role')
+    if role not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    term_id = _term_id_arg()
+    if request.method == 'POST':
+        try:
+            if request.form.get('action') in ('cancelled', 'fulfilled'):
+                service.close_financial_exception(_actor(), request.form.get('exception_id'), request.form.get('action'),
+                                                  request.form.get('reason'))
+                msg = 'Exception %s.' % request.form.get('action')
+            else:
+                st = service.find_student(request.form.get('student'))
+                if st is None:
+                    raise FinanceError('Student not found (enter the student number or control number).')
+                exc = service.create_financial_exception(
+                    _actor(), st.applicant_id, term_id, request.form.get('exception_type'), request.form.get('amount'),
+                    request.form.get('reason'), request.form.get('period_start'), request.form.get('period_end'),
+                    request.form.get('assessment_id', type=int), session.get('user_id'))
+                msg = '%s #%s recorded.' % (service.EXCEPTION_TYPES[exc.exception_type], exc.id)
+            db.session.commit()
+            flash(msg, 'success')
+        except FinanceError as e:
+            db.session.rollback()
+            flash(' '.join(e.messages), 'danger')
+        return redirect(url_for('finance.exceptions', term_id=term_id))
+    status = request.args.get('status') or ''
+    etype = request.args.get('type') or ''
+    charges = []
+    st = service.find_student(request.args.get('student')) if request.args.get('student') else None
+    if st is not None and st.student_user_id:
+        charges = service.student_charges(st.student_user_id)
+    return render_template('finance/exceptions.html', rows=service.exception_rows(term_id, status or None, etype or None),
+                           terms=_terms(), term_id=term_id, types=service.EXCEPTION_TYPES, status=status, etype=etype,
+                           student=st, charges=charges, can_edit=role == 'accounting', base_template=_base(),
+                           active_page='financial_exceptions')
+
+
+@finance.route('/pending-down-payments')
+def pending_down_payments():
+    """Students enrolling in the term whose required down payment is not (fully) received."""
+    if session.get('user_role') not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    term_id = _term_id_arg()
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    q = (request.args.get('q') or '').strip().lower()
+    rows = []
+    if term is not None:
+        apps = Applicant.query.filter(Applicant.application_status == 'Enrolling', Applicant.student_user_id.isnot(None)) \
+            .order_by(Applicant.last_name, Applicant.first_name).all()
+        for a in apps:
+            if is_checked_in(a.student_user_id, term.id):
+                continue
+            if q and q not in ' '.join(str(x or '') for x in (a.last_name, a.first_name, a.old_student_id, a.control_number)).lower():
+                continue
+            dp = service.down_payment_status(a.student_user_id, a.applicant_id, term)
+            if dp['payment'] is not None and (dp['still_to_pay'] in (None, 0)):
+                continue
+            rows.append({'a': a, 'dp': dp, 'deferral': service.active_deferral(a.student_user_id, term.id)})
+    return render_template('finance/pending_down_payments.html', rows=rows, terms=_terms(), term_id=term_id, term=term, q=q,
+                           base_template=_base(), active_page='pending_down_payments')
+
+
+@finance.route('/collections', methods=['GET', 'POST'])
+def collections():
+    """Daily collections (valid money received) by cashier and method, reversals, and the
+    cashier's cash count (reconciliation)."""
+    role = session.get('user_role')
+    if role not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    from datetime import date as _date
+    day = statement_service.parse_date(request.values.get('date')) or _date.today()
+    cashier = request.values.get('cashier') or (session.get('user_name') if role == 'cashier' else '')
+    if role == 'cashier':
+        cashier = session.get('user_name')            # a cashier sees and reconciles their own day
+    if request.method == 'POST':
+        try:
+            service.save_reconciliation(_actor(), day.isoformat(), cashier or session.get('user_name'),
+                                        request.form.get('counted_cash'), request.form.get('notes'))
+            db.session.commit()
+            flash('Collections reconciled.', 'success')
+        except FinanceError as e:
+            db.session.rollback()
+            flash(' '.join(e.messages), 'danger')
+        return redirect(url_for('finance.collections', date=day.isoformat(), cashier=cashier))
+    rows = service.collection_rows(day, day, cashier or None)
+    from website.models import CashReconciliation as C
+    recs = C.query.filter_by(collection_date=day).order_by(C.cashier_username).all()
+    cashiers = [r[0] for r in db.session.execute(text("SELECT DISTINCT cashier_username FROM payments WHERE cashier_username IS NOT NULL "
+                                                      "ORDER BY cashier_username"))]
+    return render_template('finance/collections.html', rows=rows, day=day, cashier=cashier, cashiers=cashiers,
+                           by_method=service.group_totals(rows, 'payment_method'),
+                           by_category=service.group_totals(rows, 'category'),
+                           by_cashier=service.group_totals(rows, 'cashier_username'),
+                           total=sum((r['amount_paid'] for r in rows), service.money(0)),
+                           reversed=service.reversed_rows(day, day, cashier or None), recs=recs,
+                           base_template=_base(), active_page='collections')
+
+
+REPORT_PERIODS = ('daily', 'weekly', 'monthly', 'custom', 'term', 'year')
+
+
+@finance.route('/reports')
+def reports():
+    """Financial reports, all computed from the ledger with the same rules as every page."""
+    if session.get('user_role') not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    from datetime import date as _date, timedelta
+    today = _date.today()
+    period = request.args.get('period') or 'monthly'
+    term_id = _term_id_arg()
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    year_name = request.args.get('year') or (term.year_name if term else '')
+    df = dt = None
+    coll_term = None
+    if period == 'daily':
+        df = dt = today
+    elif period == 'weekly':
+        df, dt = today - timedelta(days=6), today
+    elif period == 'monthly':
+        df, dt = today.replace(day=1), today
+    elif period == 'custom':
+        df = statement_service.parse_date(request.args.get('date_from'))
+        dt = statement_service.parse_date(request.args.get('date_to'))
+    elif period == 'term':
+        coll_term = term_id
+    rows = service.collection_rows(df, dt, None, coll_term)
+    if period == 'year' and year_name:
+        rows = [r for r in rows if (r['term_year'] or r['dp_year']) == year_name]
+    balances = service.term_balance_rows(term_id) if term_id else []
+    groups = {'Unpaid': [], 'Partially Paid': [], 'Fully Paid': [], 'Assessment Not Yet Generated': [], 'No Fees Assessed': []}
+    for b in balances:
+        groups.setdefault(b['s']['payment_status'], []).append(b)
+    zero = service.money(0)
+    exc = service.exception_rows(term_id) if term_id else []
+    return render_template('finance/reports.html', period=period, periods=REPORT_PERIODS, df=df, dt=dt, terms=_terms(),
+                           term_id=term_id, term=term, year_name=year_name,
+                           years=sorted({t.year_name for t in _terms()}, reverse=True),
+                           rows=rows, total=sum((r['amount_paid'] for r in rows), zero),
+                           by_category=service.group_totals(rows, 'category'), by_method=service.group_totals(rows, 'payment_method'),
+                           balances=balances, groups=groups,
+                           outstanding=sum((b['s']['remaining'] for b in balances), zero),
+                           credits=[b for b in balances if b['s']['unapplied_credit'] > 0],
+                           deferred=[e for e in exc if e['e'].exception_type in service.DEFERRAL_TYPES and e['e'].status == 'active'],
+                           waived=[e for e in exc if e['e'].exception_type == 'waiver' and e['e'].status == 'active'],
+                           reversed=service.reversed_rows(df, dt), base_template=_base(), active_page='financial_reports')

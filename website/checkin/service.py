@@ -321,26 +321,40 @@ def is_overridable(item, policy_mode):
     return kind == 'manual' or (kind == 'payment' and policy_mode == 'clearance')
 
 
-def override_status(cl):
-    """Split what blocks the check-in: (overridable incomplete lines, labels that can never be
-    overridden - non-overridable lines and the preflight checks)."""
+def payment_item(cl):
+    """The unmet payment-policy line that a financial exception (deferral) could cover:
+    only when the policy is computed from payments (not 'Accounting clearance')."""
+    if cl['policy']['mode'] == 'clearance':
+        return None
+    return next((i for i in cl['items'] if i['req'].kind == 'payment' and i['required'] and not i['met']), None)
+
+
+def override_status(cl, defer_payment=False):
+    """Split what blocks the check-in: (overridable incomplete APPROVAL lines, labels that can
+    never be overridden - non-overridable lines and the preflight checks). With defer_payment
+    the unmet payment line is not counted as a blocker (it is covered by a deferred-payment
+    financial exception, recorded separately)."""
     mode = cl['policy']['mode']
+    pay = payment_item(cl) if defer_payment else None
     soft, hard = [], []
     for i in cl['items']:
-        if i['required'] and not i['met']:
+        if i['required'] and not i['met'] and i is not pay:
             (soft if is_overridable(i, mode) else hard).append(i)
     return soft, [i['req'].label for i in hard] + list(cl.get('preflight') or [])
 
 
 def can_override(role, cl):
-    """True when this role may use the override for this checklist (for showing the form)."""
+    """True when this role may use the override for this checklist (for showing the form):
+    incomplete approvals and/or an unmet payment requirement that can be deferred, and
+    nothing that can never be overridden."""
     if role not in OVERRIDE_ROLES or not cl or cl.get('ready') or cl.get('checkin'):
         return False
-    soft, hard = override_status(cl)
-    return bool(soft) and not hard
+    soft, hard = override_status(cl, defer_payment=True)
+    return (bool(soft) or payment_item(cl) is not None) and not hard
 
 
 def _validate_override(actor, cl, override):
+    """Returns (reason, incomplete approval lines, payment line to defer or None)."""
     if actor.role not in OVERRIDE_ROLES:
         raise CheckinError('Only a Registrar account can enroll a student with incomplete approvals (override).')
     reason = (override.get('reason') or '').strip()
@@ -348,12 +362,17 @@ def _validate_override(actor, cl, override):
         raise CheckinError('Give the reason for the override (at least %d characters).' % OVERRIDE_REASON_MIN)
     if not override.get('confirmed'):
         raise CheckinError('Confirm the override: the student will be enrolled although approvals are incomplete.')
-    soft, hard = override_status(cl)
+    defer = bool(override.get('defer_payment'))
+    pay = payment_item(cl) if defer else None
+    if defer and pay is None:
+        raise CheckinError('There is no unmet payment requirement to defer (under "Accounting clearance" the '
+                           'Accounting line is an approval).')
+    soft, hard = override_status(cl, defer_payment=defer)
     if hard:
         raise CheckinError('These requirements cannot be overridden: ' + '; '.join(hard) + '.')
-    if not soft:
+    if not soft and pay is None:
         raise CheckinError('There is no incomplete approval to override.')
-    return reason[:1000], soft
+    return reason[:1000], soft, pay
 
 
 # ---------------------------------------------------------------------------
@@ -380,13 +399,26 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
         raise CheckinError('%s %s is already checked in for this term.' % (applicant.first_name, applicant.last_name))
 
     cl = checklist(applicant, term.id, actor.role)
-    override_reason = override_items = None
+    override_reason = override_items = deferred_item = deferral = None
     if override is not None:
-        # 2026-12: Registrar override. Only the incomplete APPROVAL lines are bypassed; every
-        # other validation below (status, duplicates, section, control number, fees) still runs.
+        # 2026-12: Registrar override. Only the incomplete APPROVAL lines are bypassed and,
+        # if chosen, the unmet PAYMENT requirement is deferred through a separate financial
+        # exception (not a payment; nothing is marked paid or approved). Every other
+        # validation below (status, duplicates, section, control number, fees) still runs.
         if cl['ready']:
             raise CheckinError('Every required item is complete; use the normal check-in.')
-        override_reason, override_items = _validate_override(actor, cl, override)
+        override_reason, override_items, deferred_item = _validate_override(actor, cl, override)
+        if deferred_item is not None:
+            from website.finance import service as _fin
+            req = _fin.enrollment_requirement(applicant.student_user_id, term.id, cl['summary'])
+            amount = req['still_to_pay'] if req['still_to_pay'] is not None else (req['required'] or 0)
+            try:
+                deferral = _fin.create_financial_exception(
+                    actor, applicant.applicant_id, term.id, 'deferred_payment', amount,
+                    'Deferred at enrollment by Registrar override: ' + override_reason,
+                    user_id=override.get('user_id'), via_override=True)
+            except _fin.FinanceError as e:
+                raise CheckinError(*e.messages)
     elif not cl['ready']:
         raise CheckinError('Not ready for check-in. Still needed: ' + '; '.join(cl['blockers']) + '.')
 
@@ -499,6 +531,10 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
         incomplete = [{'code': i['req'].code, 'label': i['req'].label,
                        'status': i['row'].status if i['row'] is not None else 'pending', 'detail': i['detail']}
                       for i in override_items]
+        if deferred_item is not None:
+            incomplete.append({'code': deferred_item['req'].code, 'label': deferred_item['req'].label,
+                               'status': 'payment deferred', 'detail': deferred_item['detail'],
+                               'financial_exception_id': deferral.id, 'deferred_amount': deferral.amount})
         snapshot.append({'code': '_override', 'reason': override_reason, 'incomplete': incomplete,
                          'by': actor.name, 'user_id': override.get('user_id')})
     ci = EnrollmentCheckin(student_user_id=applicant.student_user_id, applicant_id=applicant.applicant_id,
@@ -515,6 +551,9 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
                                           incomplete_items=json.dumps(incomplete, default=str, ensure_ascii=False),
                                           created_at=datetime.now()))
         db.session.flush()
+        if deferral is not None:
+            deferral.override_id = EnrollmentOverride.query.filter_by(checkin_id=ci.id).first().id
+            db.session.flush()
     db.session.expire_all()
     a = db.session.get(Applicant, applicant_id)
     _audit('check_in', actor, a, term.id, {'checkin_id': ci.id, 'new_student_id': new_id or None, 'control_number': cn.number,

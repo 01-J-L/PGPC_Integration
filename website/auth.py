@@ -3395,7 +3395,7 @@ def update_payment(student_id_db):
     student, assessments, payment_history = None, [], []
     try:
         cursor.execute("""
-            SELECT a.applicant_id, a.student_user_id, a.old_student_id, a.control_number,
+            SELECT a.applicant_id, a.student_user_id, a.old_student_id, a.control_number, a.application_status,
                    a.first_name, a.last_name, a.program_choice as course,
                    a.enrollment_year_level as year_level, s.section_name as section, a.email_address as email
             FROM applicants a
@@ -4785,9 +4785,10 @@ def _override_view(cl, is_active_term):
     if not cl:
         return None
     from website.checkin import service as _cs
-    soft, hard = _cs.override_status(cl) if not cl.get('ready') else ([], [])
+    soft, hard = _cs.override_status(cl, defer_payment=True) if not cl.get('ready') else ([], [])
+    pay = _cs.payment_item(cl) if not cl.get('ready') else None
     return {'allowed': bool(is_active_term) and _cs.can_override(session.get('user_role'), cl),
-            'incomplete': soft, 'not_overridable': hard, 'record': cl.get('override'),
+            'incomplete': soft, 'not_overridable': hard, 'record': cl.get('override'), 'payment': pay,
             'registrar_only': session.get('user_role') not in _cs.OVERRIDE_ROLES,
             'min_reason': _cs.OVERRIDE_REASON_MIN}
 
