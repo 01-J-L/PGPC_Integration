@@ -54,7 +54,7 @@
         </form>
         {% if down %}
         <div class="bg-white rounded-xl shadow-sm border border-indigo-200 relative overflow-x-auto" id="down-payments">
-            <h2 class="px-4 py-2 text-sm font-semibold text-indigo-800 bg-indigo-50">Down payments waiting for the Tuition Fee ({{ down|length }})</h2>
+            <h2 class="px-4 py-2 text-sm font-semibold text-indigo-800 bg-indigo-50">Advance payments: down payments waiting for the official assessment ({{ down|length }})</h2>
             <table class="min-w-full text-sm">
                 <thead class="text-xs uppercase text-gray-500"><tr>
                     <th scope="col" class="px-4 py-2 text-left">Student</th><th scope="col" class="px-3 py-2 text-left">Paid</th>
@@ -64,7 +64,7 @@
                 {% for d in down %}
                     <tr>
                         <td class="px-4 py-2 font-medium text-gray-900">{{ d.applicant.last_name }}, {{ d.applicant.first_name }}<div class="text-xs text-gray-500 font-normal">{{ d.applicant.old_student_id or d.applicant.control_number or '' }}</div></td>
-                        <td class="px-3 py-2 text-xs">{{ d.p.payment_date }}{% if d.p.receipt_number %} &middot; O.R. {{ d.p.receipt_number }}{% endif %}<div class="text-gray-500">{{ d.p.cashier_username }}</div></td>
+                        <td class="px-3 py-2 text-xs"><span class="font-medium text-gray-800">{{ d.description }}</span><div class="text-gray-500">{{ d.note }}</div>{{ d.p.payment_date }}{% if d.p.receipt_number %} &middot; O.R. {{ d.p.receipt_number }}{% endif %}<div class="text-gray-500">{{ d.p.cashier_username }}</div></td>
                         <td class="px-3 py-2 text-right">{{ d.p.amount_paid|peso }}</td>
                         <td class="px-3 py-2 text-xs">{% if d.p.verified_by %}<span class="text-green-700">Verified ({{ d.p.verified_by }})</span>{% else %}<span class="text-yellow-700">For verification</span>{% endif %}</td>
                         <td class="px-4 py-2 text-right whitespace-nowrap">

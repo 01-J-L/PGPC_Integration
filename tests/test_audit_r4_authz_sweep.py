@@ -36,6 +36,7 @@ STUDENT_GET = PUBLIC_GET | {
     'views.application_status_page', 'views.new_student', 'views.enrollment_form_page', 'views.student_resources',
     'views.view_student_statement', 'auth.change_password_page', 'auth.get_applicant_photo', 'auth.get_applicant_document',
     'auth.student_documents', 'auth.student_messenger', 'auth.student_print_grade_card', 'auth.student_view_payment_history',
+    'views.my_receipt',            # 2026-12: the seeded student's OWN receipt (other students: test_2026_12_master)
     'auth.view_student_grades', 'auth.edit_application_page', 'auth.student_form_draft',
     'student_registration.my_form', 'student_registration.my_forms',
 }

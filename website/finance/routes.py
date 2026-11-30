@@ -77,7 +77,10 @@ def index():
                 "(pr.id IS NOT NULL) AS reversed FROM payments p LEFT JOIN payment_verifications pv ON pv.payment_id = p.id "
                 "LEFT JOIN payment_reversals pr ON pr.payment_id = p.id WHERE p.id = :p"), {'p': dp.payment_id}).mappings().first()
             if p and not p['reversed']:
-                down.append({'dp': dp, 'p': p, 'applicant': db.session.get(Applicant, dp.applicant_id)})
+                t = db.session.get(AcademicTerm, dp.academic_term_id)
+                down.append({'dp': dp, 'p': p, 'applicant': db.session.get(Applicant, dp.applicant_id),
+                             'description': service.down_payment_description(t.year_name, t.semester),
+                             'note': service.down_payment_note(dp.student_user_id, dp.applicant_id, t, dp.status)})
     base = 'admin_base.html' if role == 'admin' else 'accounting_base.html'
     return render_template('finance/index.html', rows=rows, terms=terms, term_id=term_id, status=status,
                            policy=service.get_policy(), modes=service.SELECTABLE_POLICY_MODES, base_template=base,

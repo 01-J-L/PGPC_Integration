@@ -90,7 +90,7 @@ def test_down_payment_before_fees_is_deducted_from_tuition(app, client, dbx, wor
     assert 'Tuition test' in log['details']
     login_as(client, 'cashier', name='Cash One')
     page = client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
-    assert 'deducted from Tuition test' in page
+    assert 'Applied to Tuition Fee' in page and '&rarr; Tuition test' in page
 
 
 def test_minimum_down_payment_met_before_assessment(app, client, dbx, world, fees):
