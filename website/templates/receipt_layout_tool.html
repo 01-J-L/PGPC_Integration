@@ -194,8 +194,8 @@
                 if (x + activeDragItem.offsetWidth > canvasRect.width) x = canvasRect.width - activeDragItem.offsetWidth;
                 if (y + activeDragItem.offsetHeight > canvasRect.height) y = canvasRect.height - activeDragItem.offsetHeight;
 
-                activeDragItem.style.left = (x / canvasRect.width * 100) + "%";
-                activeDragItem.style.top = (y / canvasRect.height * 100) + "%";
+                activeDragItem.style.left = (x / canvasRect.width * 100).toFixed(2) + "%";
+                activeDragItem.style.top = (y / canvasRect.height * 100).toFixed(2) + "%";
             }
         });
 
