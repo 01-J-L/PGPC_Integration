@@ -6,6 +6,7 @@ from website.faculty.auth.forms import LoginForm, RegistrationForm, PasswordRese
 from website.faculty.models import User
 from flask_login import current_user, login_user, logout_user
 from flask_mail import Message
+from website import security
 import os
 
 # Renamed blueprint to avoid conflict with Admission system
@@ -47,8 +48,12 @@ def login():
         return redirect(url_for('faculty_main.dashboard'))
     form = LoginForm()
     if form.validate_on_submit():
-        login_identifier = form.email.data
+        login_identifier = (form.email.data or '').strip()
         password = form.password.data
+        # Round 4: brute-force protection (per account, and per client address when known)
+        if security.login_blocked('faculty', login_identifier):
+            flash(security.LOCKED_MESSAGE, 'error')
+            return render_template('faculty/login.html', title='Sign In', form=form), 429
 
         # Single identity table: the account's `system` decides which portal
         # it belongs to, but the credential check is the same everywhere.
@@ -80,12 +85,15 @@ def login():
                 db.session.add(dean)
                 db.session.commit()
                 flash('Initial Dean account created successfully. You are logged in.', 'success')
+                security.start_authenticated_session()
                 login_user(dean)
                 return redirect(url_for('faculty_main.dashboard'))
 
         if user is None or not user.check_password(password):
+            security.login_failed('faculty', login_identifier)
             flash('Invalid credentials. Please check your email/username and password.', 'error')
             return redirect(url_for('faculty_auth.login'))
+        security.login_succeeded('faculty', login_identifier)
 
         # Portal separation: admission-side accounts use the other login page.
         # The superadmin is the exception - it administers both systems.
@@ -96,6 +104,12 @@ def login():
         if user.status == 'unverified':
             flash('Your account has not been verified. Please check your email.', 'error')
             return redirect(url_for('faculty_auth.login'))
+        # Round 4: a self-registered account waits for the dean's approval before it can sign in
+        if not user.may_sign_in:
+            flash('Your account is awaiting approval by the dean. You can sign in once it is approved.', 'error')
+            return redirect(url_for('faculty_auth.login'))
+        # Round 4: nothing from a previous visitor (e.g. a student or admission session) survives
+        security.start_authenticated_session()
         login_user(user, remember=form.remember_me.data)
         if user.role in ('admin', 'superadmin'):
             return redirect(url_for('faculty_main.grading_admin_dashboard'))
@@ -168,13 +182,23 @@ def verify_otp():
 
     form = VerifyOTPForm()
     if form.validate_on_submit():
+        otp_key = security.throttle_key('otp-faculty', user.email)
         if user.verify_otp(form.otp.data):
-            user.status = 'pending' 
+            user.status = 'pending'
             db.session.commit()
+            security.Throttle.reset(otp_key)
             flash('Congratulations, your email has been verified! Your account is now awaiting dean approval.', 'success')
             return redirect(url_for('faculty_auth.login'))
         else:
-            flash('Invalid or expired verification code. Please try again.', 'error')
+            # Round 4: only a few guesses per code; then it is void and a new one is needed
+            if security.Throttle.hit(otp_key, security.OTP_LIMIT, security.OTP_WINDOW, security.OTP_WINDOW) >= security.OTP_LIMIT:
+                user.otp = None
+                user.otp_expiration = None
+                db.session.commit()
+                security.Throttle.reset(otp_key)
+                flash('Too many wrong codes. This code is no longer valid; please request a new one.', 'error')
+            else:
+                flash('Invalid or expired verification code. Please try again.', 'error')
 
     return render_template('faculty/verify_otp.html', title='Enter Verification Code', form=form)
 
@@ -185,7 +209,7 @@ def reset_password_request():
     form = PasswordResetRequestForm()
     if form.validate_on_submit():
         user = User.query.filter_by(email=form.email.data).first()
-        if user:
+        if user and security.send_allowed('reset-faculty', form.email.data):
             send_password_reset_email(user)
         flash('Check your email for the instructions to reset your password.', 'success')
         return redirect(url_for('faculty_auth.login'))
@@ -215,16 +239,17 @@ def resend_otp():
         return redirect(url_for('faculty_auth.login'))
     
     user = User.query.filter_by(email=email).first()
-    
-    if not user:
-        flash('User not found.', 'error')
+
+    # Round 4: one answer whether or not the address exists, and a cap on e-mails per address
+    if not user or user.status != 'unverified':
+        flash('If an unverified account uses this address, a new code has been sent to it.', 'info')
         return redirect(url_for('faculty_auth.login'))
-    
-    if user.status != 'unverified':
-        flash('This account is already verified.', 'info')
-        return redirect(url_for('faculty_auth.login'))
+    if not security.send_allowed('otp-faculty', email):
+        flash(security.SEND_LOCKED_MESSAGE, 'error')
+        return redirect(url_for('faculty_auth.verify_otp', email=email))
 
     send_otp_email(user)
-    
-    flash('A new verification code has been sent to your email.', 'success')
+    security.Throttle.reset(security.throttle_key('otp-faculty', user.email))
+
+    flash('If an unverified account uses this address, a new code has been sent to it.', 'success')
     return redirect(url_for('faculty_auth.verify_otp', email=email))

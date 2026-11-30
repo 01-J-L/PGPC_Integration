@@ -121,7 +121,9 @@ def test_2_2_cashier_dashboard_and_report_exclude_reversals(app, client, dbx, wo
     run(app, lambda: fin().reverse_payment(A(*CASH), pid, 'test'))
     login_as(client, 'cashier', name='Cash One')
     html = client.get('/cashier/generate-report?filter_type=daily').get_data(as_text=True)
-    assert '-300' not in html and '-₱300' not in html
+    # a negative 300 in any money format (the old check also matched CSS classes like gray-300)
+    assert not re.search(r'(?<![\w-])-\s*(?:₱|PHP|P)?\s*300(?:\.00)?\b', re.sub(r'<[^>]+>', ' ', html)), 'reversal counted'
+    assert '(300.00)' not in html
     assert client.get('/cashier/dashboard').status_code == 200
 
 

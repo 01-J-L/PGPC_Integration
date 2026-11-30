@@ -21,6 +21,9 @@ from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
 import random
+import secrets
+import hmac
+import hashlib
 from itsdangerous import URLSafeTimedSerializer as Serializer
 from flask import current_app
 
@@ -1080,30 +1083,47 @@ class User(UserMixin, db.Model):
     def is_approved(self):
         return True
 
+    # Round 4: account states that may NOT sign in (self-registered, e-mail not yet
+    # verified, or verified but still waiting for the dean's approval).
+    UNAPPROVED_STATUSES = ('unverified', 'pending')
+
+    @property
+    def may_sign_in(self):
+        return (self.status or '').strip().lower() not in self.UNAPPROVED_STATUSES
+
     def generate_otp(self):
-        self.otp = str(random.randint(100000, 999999))
+        # Round 4: cryptographic randomness (random.randint is predictable)
+        self.otp = f'{secrets.randbelow(900000) + 100000}'
         self.otp_expiration = datetime.utcnow() + timedelta(minutes=10)
         return self.otp
 
     def verify_otp(self, user_otp):
-        if self.otp == user_otp and self.otp_expiration > datetime.utcnow():
+        if (self.otp and self.otp_expiration and self.otp_expiration > datetime.utcnow()
+                and hmac.compare_digest(str(self.otp), str(user_otp or '').strip())):
             self.otp = None
             self.otp_expiration = None
             return True
         return False
 
+    def _password_fingerprint(self):
+        # Changes whenever the password changes, so a reset link works only once.
+        return hashlib.sha256((self.password_hash or '').encode('utf-8')).hexdigest()[:16]
+
     def get_reset_password_token(self, expires_sec=1800):
         s = Serializer(current_app.config['SECRET_KEY'])
-        return s.dumps({'user_id': self.id})
+        return s.dumps({'user_id': self.id, 'pw': self._password_fingerprint()})
 
     @staticmethod
     def verify_reset_password_token(token, expires_sec=1800):
         s = Serializer(current_app.config['SECRET_KEY'])
         try:
-            user_id = s.loads(token, max_age=expires_sec)['user_id']
+            data = s.loads(token, max_age=expires_sec)
         except Exception:
             return None
-        return User.query.get(user_id)
+        user = User.query.get(data.get('user_id'))
+        if user is None or not hmac.compare_digest(str(data.get('pw', '')), user._password_fingerprint()):
+            return None          # already used (password changed since) or a pre-round-4 token
+        return user
 
     def __repr__(self):
         return f'<User {self.full_name}>'
@@ -1113,7 +1133,11 @@ class User(UserMixin, db.Model):
 def load_user(user_id):
     # Single identity table: no more "users first, then system_users" fallback,
     # which used to resolve system_users.id=1 to users.id=1 (the wrong person).
-    return User.query.get(int(user_id))
+    user = User.query.get(int(user_id))
+    # Round 4: an account that is not (or no longer) approved is signed out on its next request
+    if user is not None and not user.may_sign_in:
+        return None
+    return user
 
 
 class SystemUser(UserMixin, db.Model):
@@ -1411,6 +1435,17 @@ class SystemSetting(db.Model):
 
     def __repr__(self):
         return f'<SystemSetting {self.key}={self.value}>'
+
+
+class AuthThrottle(db.Model):
+    """Round 4: failed sign-in / OTP / e-mail counters (website/security.py).
+    The key is a hash; no e-mail address or username is stored here."""
+    __tablename__ = 'auth_throttle'
+
+    throttle_key = db.Column(db.String(64), primary_key=True)
+    failures = db.Column(db.Integer, nullable=False, default=0, server_default=_sa.text('0'))
+    window_started = db.Column(db.DateTime, nullable=False, server_default=_sa.func.now())
+    locked_until = db.Column(db.DateTime)
 
 
 class GradingSettings(db.Model):

@@ -7,6 +7,7 @@ from datetime import timedelta, date
 import base64
 import traceback
 import secrets
+import hmac
 from flask_mail import Message
 import os
 import io
@@ -35,6 +36,7 @@ import hashlib
 from decimal import Decimal
 from flask import abort
 from . import messaging
+from . import security
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 
 
@@ -1344,6 +1346,11 @@ def send_application_status_email(applicant_email, applicant_name, new_status, a
         html_body = render_template(template_name, **email_context)
     except Exception as e_template:
         print(f"CRITICAL: Email template '{template_name}' not found or error rendering. Error: {e_template}")
+        # Round 4: the applicant's own name is untrusted input; escape it (and the other
+        # values) before they go into an HTML e-mail, so no markup or links can be injected.
+        from markupsafe import escape as _esc
+        applicant_name, app_id_formatted = _esc(applicant_name), _esc(app_id_formatted)
+        sender_name_from_config, exam_status = _esc(sender_name_from_config), _esc(exam_status) if exam_status else exam_status
         if new_status == 'Scheduled':
              html_body = f"<p>Dear {applicant_name},</p><p>Your admission exam for application {app_id_formatted} has been scheduled. Please check the student portal for details or await further communication.</p>"
         elif new_status == 'Enrolled':
@@ -1395,7 +1402,8 @@ def send_enrollment_rejection_email(applicant_email, applicant_name, application
         html_body = render_template(template_name, **email_context)
     except Exception as e_template:
         print(f"CRITICAL: Email template '{template_name}' not found. Error: {e_template}")
-        html_body = f"<p>Dear {applicant_name},</p><p>Your enrollment could not be approved: {reason}</p>"
+        from markupsafe import escape as _esc          # Round 4: no HTML injection into the e-mail
+        html_body = f"<p>Dear {_esc(applicant_name)},</p><p>Your enrollment could not be approved: {_esc(reason)}</p>"
 
     return _send_email(subject, [applicant_email], html_body, sender_name_override=sender_name_from_config)
 
@@ -8475,15 +8483,20 @@ def admin_login():
     if request.method == 'GET':
         return redirect(url_for('auth.admin'))
 
-    username = request.form.get('username')
+    username = (request.form.get('username') or '').strip()
     password = request.form.get('password')
+
+    # Round 4: brute-force protection (per account, and per client address when known)
+    if security.login_blocked('staff', username):
+        flash(security.LOCKED_MESSAGE, 'danger')
+        return render_template('admin.html'), 429
 
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
+
         # 1. Look the account up in the single identity table.
         cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
         user = cursor.fetchone()
@@ -8502,6 +8515,7 @@ def admin_login():
                  ('admin', 'admin@pgpc.local', hashed, 'System Administrator'))
              conn.commit()
 
+             security.start_authenticated_session()
              session['user_role'] = 'admin'
              session['user_name'] = 'System Administrator'
              session['user_id'] = cursor.lastrowid # Capture ID of new user
@@ -8511,8 +8525,10 @@ def admin_login():
              return redirect(url_for('auth.admin_dashboard'))
 
         # 3. STANDARD LOGIN
-        if user and user['role'] == 'superadmin' and not _staff_password_ok(user, password):
-            # Do not reveal that this is a superadmin account on bad credentials
+        if not _staff_password_ok(user, password):
+            # Round 4: one answer for "no such user" and "wrong password", counted for the lockout.
+            # (A superadmin account is never revealed on bad credentials.)
+            security.login_failed('staff', username)
             flash('Invalid credentials', "danger")
             return redirect(url_for('auth.admin'))
 
@@ -8527,6 +8543,9 @@ def admin_login():
             return redirect(url_for('auth.admin'))
 
         if user and _staff_password_ok(user, password):
+            security.login_succeeded('staff', username)
+            # Round 4: no student identity (or older staff role) survives into this session
+            security.start_authenticated_session()
             session['user_id'] = user['id']
             session['user_name'] = user['full_name']
 
@@ -8573,8 +8592,8 @@ def admin_login():
             return redirect(url_for('auth.admin'))
             
     except Exception as e:
-        flash(f"Login error: {e}", "danger")
-        print(f"Login Error: {e}") 
+        flash("Login failed because of a server error. Please try again.", "danger")
+        print(f"Login Error: {e}")
         return redirect(url_for('auth.admin'))
     finally:
         if cursor: cursor.close()
@@ -8589,8 +8608,13 @@ def superadmin_login():
     if request.method == 'GET':
         return render_template("superadmin_login.html")
 
-    username = request.form.get('username')
+    username = (request.form.get('username') or '').strip()
     password = request.form.get('password')
+
+    # Round 4: brute-force protection
+    if security.login_blocked('superadmin', username):
+        flash(security.LOCKED_MESSAGE, 'danger')
+        return render_template("superadmin_login.html"), 429
 
     conn = None
     cursor = None
@@ -8601,7 +8625,11 @@ def superadmin_login():
         cursor.execute("SELECT * FROM users WHERE username = %s AND role = 'superadmin'", (username,))
         user = cursor.fetchone()
 
+        if not (user and _staff_password_ok(user, password)):
+            security.login_failed('superadmin', username)
+
         if user and _staff_password_ok(user, password):
+            security.login_succeeded('superadmin', username)
             session.clear()
             session['user_id'] = user['id']
             session['user_name'] = user['full_name']
@@ -8618,7 +8646,7 @@ def superadmin_login():
         return redirect(url_for('auth.superadmin_login'))
 
     except Exception as e:
-        flash(f"Login error: {e}", "danger")
+        flash("Login failed because of a server error. Please try again.", "danger")
         print(f"Superadmin Login Error: {e}")
         return redirect(url_for('auth.superadmin_login'))
     finally:
@@ -9322,9 +9350,9 @@ def verify_otp_page():
             user = cursor.fetchone()
 
             if not user:
-                flash("User not found. Please try creating an account again.", "danger")
-                session.pop('pending_verification_email', None) 
-                return redirect(url_for('auth.create_student_account_page'))
+                # Round 4: same answer as a wrong code, so the page does not reveal which addresses exist
+                flash("Invalid OTP. Please try again.", "danger")
+                return render_template('verify_otp.html', email=email_to_verify)
             
             if user['is_verified']:
                 flash("Account already verified. You can log in.", "info")
@@ -9346,22 +9374,32 @@ def verify_otp_page():
                 flash("OTP has expired. Please request a new one.", "danger")
                 return render_template('verify_otp.html', email=email_to_verify, show_resend=True)
 
-            if user['otp_code'] == otp_entered:
+            otp_key = security.throttle_key('otp-student', email_to_verify)
+            if hmac.compare_digest(str(user['otp_code']), str(otp_entered).strip()):
                 cursor.execute("""
-                    UPDATE student_users 
+                    UPDATE student_users
                     SET is_verified = TRUE, otp_code = NULL, otp_expiry = NULL, updated_at = NOW()
                     WHERE id = %s
                 """, (user['id'],))
                 conn.commit()
+                security.Throttle.reset(otp_key)
                 flash("✅ Account verified successfully! You can now log in.", "success")
-                session.pop('pending_verification_email', None) 
+                session.pop('pending_verification_email', None)
                 return redirect(url_for('auth.student_login_page'))
             else:
+                # Round 4: a 6-digit code allows only a few guesses; then it is void and a new one is needed
+                wrong = security.Throttle.hit(otp_key, security.OTP_LIMIT, security.OTP_WINDOW, security.OTP_WINDOW)
+                if wrong >= security.OTP_LIMIT:
+                    cursor.execute("UPDATE student_users SET otp_code = NULL, otp_expiry = NULL WHERE id = %s", (user['id'],))
+                    conn.commit()
+                    security.Throttle.reset(otp_key)
+                    flash("Too many wrong codes. This code is no longer valid; please request a new one.", "danger")
+                    return render_template('verify_otp.html', email=email_to_verify, show_resend=True)
                 flash("Invalid OTP. Please try again.", "danger")
                 return render_template('verify_otp.html', email=email_to_verify)
 
-        except Exception as e:
-            flash(f"An error occurred during OTP verification: {e}", "danger")
+        except Exception:
+            flash("An error occurred during OTP verification. Please try again.", "danger")
             traceback.print_exc()
             return render_template('verify_otp.html', email=email_to_verify)
         finally:
@@ -9391,15 +9429,17 @@ def resend_otp_action():
         cursor.execute("SELECT id, is_verified FROM student_users WHERE email = %s", (email_to_resend,))
         user = cursor.fetchone()
 
-        if not user:
-            flash(f"No account found for email {email_to_resend}. Please create an account.", "danger")
-            session.pop('pending_verification_email', None)
-            return redirect(url_for('auth.create_student_account_page'))
+        # Round 4: the same answer whether or not the address has an unverified account
+        generic = "If an unverified account uses this address, a new OTP has been sent to it."
+        if not user or user['is_verified']:
+            flash(generic, "info")
+            session['pending_verification_email'] = email_to_resend
+            return redirect(url_for('auth.verify_otp_page'))
 
-        if user['is_verified']:
-            flash("Account is already verified. You can log in.", "info")
-            session.pop('pending_verification_email', None)
-            return redirect(url_for('auth.student_login_page'))
+        if not security.send_allowed('otp-student', email_to_resend):
+            flash(security.SEND_LOCKED_MESSAGE, "danger")
+            session['pending_verification_email'] = email_to_resend
+            return render_template('verify_otp.html', email=email_to_resend), 429
 
         new_otp_code = f"{secrets.randbelow(1000000):06d}"
         new_otp_expiry = datetime.datetime.now() + timedelta(minutes=10)
@@ -9410,18 +9450,19 @@ def resend_otp_action():
             WHERE id = %s
         """, (new_otp_code, new_otp_expiry, user['id']))
         conn.commit()
+        security.Throttle.reset(security.throttle_key('otp-student', email_to_resend))   # new code, new guesses
 
         email_sent = send_otp_email(email_to_resend, new_otp_code)
         if email_sent:
-            flash("A new OTP has been sent to your email address.", "success")
+            flash(generic, "success")
         else:
             flash("Failed to send new OTP. Please try again later or contact support.", "danger")
-        
-        session['pending_verification_email'] = email_to_resend 
-        return redirect(url_for('auth.verify_otp_page')) 
 
-    except Exception as e:
-        flash(f"Error resending OTP: {e}", "danger")
+        session['pending_verification_email'] = email_to_resend
+        return redirect(url_for('auth.verify_otp_page'))
+
+    except Exception:
+        flash("Error resending OTP. Please try again.", "danger")
         traceback.print_exc()
         if email_to_resend:
             session['pending_verification_email'] = email_to_resend
@@ -9438,7 +9479,12 @@ def student_login_page():
     if request.method == 'POST':
         email, password = request.form.get('email'), request.form.get('password')
         if not email or not password: flash('Please fill out all fields.', 'warning'); return redirect(url_for('auth.student_login_page'))
-        
+        email = email.strip()
+        # Round 4: brute-force protection (per account, and per client address when known)
+        if security.login_blocked('student', email):
+            flash(security.LOCKED_MESSAGE, 'danger')
+            return render_template('student_login.html'), 429
+
         conn = None; cursor = None
         try:
             conn = get_db_connection()
@@ -9447,13 +9493,25 @@ def student_login_page():
             cursor.execute("SELECT id, email, password, is_verified FROM student_users WHERE email = %s", (email,))
             user = cursor.fetchone()
 
+            try:
+                password_ok = bool(user and user.get('password')) and check_password_hash(user['password'], password)
+            except (ValueError, TypeError):          # malformed stored hash
+                password_ok = False
+            if not password_ok:
+                security.login_failed('student', email)
+                flash('Invalid email or password.', 'danger')
+                return redirect(url_for('auth.student_login_page'))
+
             if user:
                 if not user['is_verified']:
                     flash('Your account is not verified. Please check your email for an OTP.', 'warning')
-                    session['pending_verification_email'] = email 
-                    return redirect(url_for('auth.verify_otp_page')) 
+                    session['pending_verification_email'] = email
+                    return redirect(url_for('auth.verify_otp_page'))
 
                 if check_password_hash(user['password'], password):
+                    security.login_succeeded('student', email)
+                    # Round 4: no identity (e.g. a staff role) survives from the previous visitor
+                    security.start_authenticated_session()
                     session['student_id'] = user['id']
                     session['student_email'] = user['email']
                     session.pop('pending_verification_email', None) 
@@ -9489,8 +9547,9 @@ def student_login_page():
             else:
                 flash('Invalid email or password.', 'danger')
                 return redirect(url_for('auth.student_login_page'))
-        except Exception as e:
-            flash(f'Login error: {e}', 'danger'); traceback.print_exc()
+        except Exception:
+            # Round 4: the details go to the server log, never to the page
+            flash('Login failed because of a server error. Please try again.', 'danger'); traceback.print_exc()
             return redirect(url_for('auth.student_login_page'))
         finally:
             if cursor: cursor.close()
@@ -9501,8 +9560,14 @@ def student_login_page():
 @auth.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password_request_page(): 
     if request.method == 'POST':
-        email = request.form.get('email')
+        email = (request.form.get('email') or '').strip()
         if not email: flash("Please enter your email.", "warning"); return redirect(url_for('auth.forgot_password_request_page'))
+        # Round 4: one answer for registered and unknown addresses (no account discovery),
+        # and a cap on reset e-mails per address.
+        generic = "If that email address is registered, a password reset link has been sent to it."
+        if not security.send_allowed('reset-student', email):
+            flash(security.SEND_LOCKED_MESSAGE, "danger")
+            return render_template('forgot_password_request.html'), 429
         conn = None; cursor = None
         try:
             conn = get_db_connection()
@@ -9515,14 +9580,14 @@ def forgot_password_request_page():
                 expiry = datetime.datetime.now() + timedelta(hours=1)
                 cursor.execute("UPDATE student_users SET reset_token = %s, reset_token_expiry = %s WHERE id = %s", (token, expiry, user['id']))
                 conn.commit()
-                email_sent, reset_url = send_password_reset_email(email, token)
-                if email_sent: flash(f"Password reset link sent to {email}.", "success")
-                else: flash("Error sending email. Try again later.", "danger"); print(f"Failed reset email to {email}. Link: {reset_url}")
-            else:
-                flash(f"Email '{email}' not registered.", "danger")
+                email_sent, _reset_url = send_password_reset_email(email, token)
+                if not email_sent:
+                    # never log the link itself: it is a live password-reset credential
+                    print(f"[WARN] Password reset e-mail could not be sent (student_users.id={user['id']}).")
+            flash(generic, "success")
             return redirect(url_for('auth.forgot_password_request_page'))
-        except Exception as e:
-            flash(f'Error processing request: {e}', 'danger'); traceback.print_exc()
+        except Exception:
+            flash('Error processing request. Please try again.', 'danger'); traceback.print_exc()
             return redirect(url_for('auth.forgot_password_request_page'))
         finally:
             if cursor: cursor.close()
