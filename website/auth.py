@@ -3414,7 +3414,8 @@ def update_payment(student_id_db):
             from website.checkin.service import is_checked_in as _checked_in
             # 2026-11 audit (2.1): offer the down payment only while none is recorded for the term
             term_summary['existing_down_payment'] = finance.valid_down_payment(student['student_user_id'], active['id'])
-            term_summary['down_payment_allowed'] = (not _checked_in(student['student_user_id'], active['id'])
+            term_summary['checked_in'] = _checked_in(student['student_user_id'], active['id'])
+            term_summary['down_payment_allowed'] = (not term_summary['checked_in']
                                                     and term_summary['existing_down_payment'] is None)
             # Round 3: the down payment may not exceed the Tuition Fee (also enforced on save)
             term_summary['down_payment_max'] = None
