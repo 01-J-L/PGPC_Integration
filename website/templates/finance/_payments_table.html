@@ -18,10 +18,11 @@
             <td class="px-3 py-2">{{ p.cashier_username or '—' }}</td>
             <td class="px-3 py-2 text-xs">
                 {% if p.is_reversal %}<span class="text-gray-600">Reversal entry</span>
-                {% elif p.is_reversed %}<span class="text-red-700 font-medium">Reversed</span>{% if p.reversal_reason %}<div>{{ p.reversal_reason }} ({{ p.reversed_by }})</div>{% endif %}
+                {% elif p.is_reversed %}<span class="text-red-700 font-medium">{{ 'Revised' if p.revised_to else 'Reversed' }}</span>{% if p.revised_to %}<div>Corrected to {{ p.revised_to|peso }} (payment #{{ p.revised_by_payment }})</div>{% endif %}{% if p.reversal_reason %}<div>{{ p.reversal_reason }} ({{ p.reversed_by }})</div>{% endif %}
                 {% elif p.category_method in ['Discount', 'Voucher'] %}<span class="text-indigo-700">Credit</span>
                 {% elif p.verification == 'verified' %}<span class="text-green-700 font-medium"><i class="ri-shield-check-line"></i> Verified</span><div>{{ p.verified_by }}{% if p.verified_at %}, {{ p.verified_at.strftime('%b %d %I:%M %p') }}{% endif %}</div>
                 {% else %}<span class="text-yellow-700 font-medium">For verification</span>{% endif %}
+                {% if p.revision_of %}<div class="text-gray-600 mt-1">Revision of #{{ p.revision_of }}: {{ p.revision_previous_amount|peso }} &rarr; {{ p.amount_paid|peso }}<br>{{ p.revision_reason }} ({{ p.revision_user }}{% if p.revision_at %}, {{ p.revision_at.strftime('%b %d %I:%M %p') }}{% endif %})</div>{% endif %}
             </td>
             <td class="px-3 py-2 whitespace-nowrap text-right">
                 {% set reversible = p.amount_paid > 0 and not p.is_reversed and not p.is_reversal and p.category_method not in ['Discount', 'Voucher'] %}
@@ -34,6 +35,13 @@
                       onsubmit="var r = prompt('Reason for reversing payment #{{ p.id }} ({{ p.amount_paid|peso }}):'); if (!r) return false; this.reason.value = r; return true;">
                     <input type="hidden" name="payment_id" value="{{ p.id }}"><input type="hidden" name="reason" value="">
                     <button class="text-red-600 text-xs font-medium hover:underline">Reverse</button></form>
+                {% if p.category_method in ['Cash', 'GCash', 'Bank Transfer', 'Check'] and not p.revised_to %}
+                <form method="POST" action="{{ url_for('auth.revise_payment', student_id_db=student.applicant_id, payment_id=p.id) }}" class="inline ml-2"
+                      onsubmit="var a = prompt('Correct amount for payment #{{ p.id }} (recorded: {{ p.amount_paid|peso }}):'); if (!a) return false; var r = prompt('Reason for the revision:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return confirm('The original payment is kept and reversed, and the corrected amount is recorded as a new payment. Continue?');">
+                    <input type="hidden" name="amount" value=""><input type="hidden" name="reason" value="">
+                    <input type="hidden" name="submission_token" value="{{ submission_token }}">
+                    <button class="text-indigo-700 text-xs font-medium hover:underline">Revise</button></form>
+                {% endif %}
                 {% endif %}
             </td>
         </tr>

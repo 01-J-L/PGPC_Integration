@@ -2,86 +2,180 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Certificate of Registration - {{ a.last_name }}, {{ a.first_name }}</title>
-    {#- Layout follows the college's REG. FORM (Certificate of Registration). Fees are added in Phase 4. -#}
+    {#- Round 3: the college's official REG. FORM (website/registration/official_form.py has the
+        source and the fixed texts). 8.5 x 13 in, Student's Copy + Registrar's Copy on one sheet,
+        PAYMENT / TEST PERMIT on the back. -#}
     <style>
-        body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; margin: 0; background: #ccc; color: #000; }
-        .page { width: 8.5in; min-height: 11in; background: #fff; margin: 20px auto; padding: 0.45in 0.5in; box-sizing: border-box; box-shadow: 0 0 10px rgba(0,0,0,.15); position: relative; }
-        .draft-mark { position: absolute; top: 40%; left: 0; right: 0; text-align: center; font-size: 72pt; color: rgba(200,0,0,.12); transform: rotate(-25deg); font-weight: bold; pointer-events: none; }
-        .header { display: flex; align-items: center; justify-content: space-between; }
-        .header img { width: 70px; height: 70px; object-fit: contain; }
-        .header .txt { text-align: center; flex: 1; line-height: 1.25; }
-        .header .school { font-weight: bold; font-size: 13pt; }
-        .title { text-align: center; font-weight: bold; font-size: 13pt; letter-spacing: 1px; margin: 10px 0 2px; }
-        .subtitle { text-align: center; font-size: 9pt; margin-bottom: 10px; }
-        table.info { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-        table.info td { padding: 3px 4px; vertical-align: bottom; }
-        table.info .lbl { font-weight: bold; white-space: nowrap; width: 1%; }
-        table.info .val { border-bottom: 1px solid #000; }
-        table.subjects { width: 100%; border-collapse: collapse; margin-top: 6px; }
-        table.subjects th, table.subjects td { border: 1px solid #000; padding: 4px 5px; font-size: 9pt; vertical-align: top; }
-        table.subjects th { background: #eee; text-align: left; }
-        table.subjects td.num, table.subjects th.num { text-align: center; width: 45px; }
-        table.subjects tfoot td { font-weight: bold; }
-        .note { font-size: 8.5pt; font-style: italic; margin-top: 6px; }
-        .fees { margin-top: 10px; border: 1px dashed #999; padding: 6px 8px; font-size: 9pt; color: #444; }
-        .signatures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 36px; text-align: center; font-size: 9pt; }
-        .sig .line { border-top: 1px solid #000; padding-top: 3px; margin-top: 30px; font-weight: bold; }
-        .sig .who { font-size: 8.5pt; }
-        .meta { margin-top: 18px; font-size: 7.5pt; color: #555; display: flex; justify-content: space-between; }
-        .toolbar { text-align: center; margin: 15px; }
-        .toolbar button { padding: 8px 18px; font-size: 11pt; cursor: pointer; }
-        @media print { body { background: #fff; } .page { margin: 0; box-shadow: none; } .toolbar { display: none; } @page { size: letter; margin: 0; } }
+        @page { size: 8.5in 13in; margin: 0; }
+        * { box-sizing: border-box; }
+        body { font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; margin: 0; background: #cfd4da; color: #000; }
+        .sheet { width: 8.5in; height: 13in; background: #fff; margin: 16px auto; padding: 0.24in 0.18in 0.2in 0.22in;
+                 box-shadow: 0 0 10px rgba(0,0,0,.2); position: relative; overflow: hidden; }
+        .copy { position: relative; height: 6.2in; border: 1px solid #000; padding: 0 0.08in 0.05in; }
+        .cut { border-top: 1.5px dashed #000; margin: 0.12in -0.22in 0.12in; }
+        .band { display: block; width: 100%; height: 0.17in; margin: 0 0 0.02in; }
+        .head { display: flex; align-items: center; padding: 0 0.15in; }
+        .head img.seal { width: 0.72in; height: 0.72in; object-fit: contain; }
+        .head .txt { flex: 1; text-align: center; font-family: 'Times New Roman', Times, serif; font-weight: bold;
+                     color: #2f5597; line-height: 1.22; font-size: 9.5pt; }
+        .head .txt .school { font-size: 11.5pt; }
+        .head .txt .mail { text-decoration: underline; font-weight: normal; color: #1f3864; }
+        .rule { height: 3px; background: linear-gradient(90deg, #2f5597, #4472c4); margin: 0.04in 0.25in 0.03in; }
+        .titlebar { position: relative; text-align: center; }
+        .titlebar .title { font-size: 14pt; font-weight: bold; color: #1f3864; letter-spacing: .3px; }
+        .titlebar .res { color: #e00000; font-weight: bold; font-size: 7.5pt; }
+        .titlebar .right { position: absolute; right: 0.08in; top: 0.02in; text-align: right; }
+        .titlebar .num { color: #2f5597; font-weight: bold; font-size: 7pt; min-height: 9pt; }
+        .titlebar .which { color: #e00000; font-weight: bold; font-style: italic; font-size: 8pt; margin-top: 4px; }
+        .info { display: grid; grid-template-columns: 0.78in 2.15in 1.35in 0.95in 1.1in 0.45in 1.2in; column-gap: 0;
+                row-gap: 3px; margin-top: 0.1in; font-weight: bold; align-items: end; }
+        .info .lbl { white-space: nowrap; }
+        .info .lbl.r { text-align: right; padding-right: 4px; }
+        .info .val { border-bottom: 1px solid #000; min-height: 11pt; padding: 0 3px; font-weight: bold; white-space: nowrap; overflow: hidden; }
+        .info .val.c { text-align: center; }
+        .body { display: flex; gap: 0.1in; margin-top: 0.08in; }
+        table.cor { border-collapse: collapse; width: 5.55in; table-layout: fixed; }
+        table.cor th { border: 1px solid #000; border-bottom-width: 2px; font-size: 8.5pt; padding: 4px 3px; }
+        table.cor td.box { border-left: 1px solid #000; border-right: 1px solid #000; vertical-align: top; padding: 0; }
+        table.cor tfoot td { border: 1px solid #000; border-top-width: 1.5px; font-weight: bold; padding: 4px 3px; white-space: nowrap; font-size: 8pt; }
+        table.inner { border-collapse: collapse; width: 100%; table-layout: fixed; }
+        table.inner td { padding: 0 3px; vertical-align: middle; font-size: 7.8pt; }
+        table.subj td { height: 0.32in; font-weight: bold; }
+        table.subj td.code { text-align: center; }
+        table.subj td.units { text-align: center; border-left: 1px solid #000; font-size: 8.5pt; }
+        table.subj td.desc { border-left: 1px solid #000; line-height: 1.1; }
+        table.fee td { height: 0.168in; font-weight: normal; white-space: nowrap; overflow: hidden; }
+        table.fee td.amt { text-align: right; border-left: 1px solid #000; }
+        .sigcol { flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 0.2in 0 0.02in; }
+        .sig { font-size: 8pt; }
+        .sig .line { border-bottom: 1px solid #000; height: 0.16in; }
+        .sig .who { text-align: center; font-weight: bold; font-style: italic; margin-top: 2px; }
+        .sig .lbl { margin-bottom: 0.16in; }
+        .note { font-size: 7.5pt; font-style: italic; margin-top: 4px; }
+        .note b { color: #e00000; }
+        .prov { font-size: 6.5pt; color: #b45309; font-style: italic; text-align: right; }
+        .draft-mark { position: absolute; top: 38%; left: 0; right: 0; text-align: center; font-size: 60pt; color: rgba(200,0,0,.13);
+                      transform: rotate(-22deg); font-weight: bold; pointer-events: none; z-index: 2; }
+        .meta { font-size: 6.5pt; color: #666; display: flex; justify-content: space-between; margin-top: 2px; }
+        /* back page: payment and test permit */
+        .permit { height: 6.1in; padding: 0.15in 0.05in; }
+        .permit h2 { text-align: center; color: #1f3864; font-size: 10pt; margin: 0 0 0.35in; }
+        table.pt { border-collapse: collapse; width: 100%; table-layout: fixed; }
+        table.pt th { background: #b4c6e7; border: 1px solid #000; font-size: 7.5pt; height: 0.42in; }
+        table.pt td { border: 1px solid #000; height: 1.2in; font-size: 7pt; font-weight: bold; text-align: center; }
+        .toolbar { text-align: center; margin: 14px; font: 13px Arial, sans-serif; }
+        .toolbar button { padding: 8px 18px; font-size: 13px; cursor: pointer; }
+        .toolbar a { margin-left: 10px; }
+        @media print {
+            body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .sheet { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
+            .sheet:last-child { page-break-after: auto; break-after: auto; }
+            .toolbar { display: none; }
+        }
     </style>
 </head>
 <body>
-<div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>
-<div class="page">
-    {% if f.status != 'finalized' %}<div class="draft-mark">DRAFT</div>{% endif %}
-    <div class="header">
-        <img src="{{ url_for('static', filename='logopgpc.png') }}" alt="PGPC logo">
-        <div class="txt">
-            <div>Republic of the Philippines</div>
-            <div class="school">PADRE GARCIA POLYTECHNIC COLLEGE (PGPC)</div>
-            <div>{{ (global_content or {}).get('contact_address') or 'Brgy. Castillo, Padre Garcia, Batangas 4224' }}</div>
-            <div>{{ (global_content or {}).get('contact_email') or 'padregarciapolytechniccollege@gmail.com' }}</div>
-        </div>
-        <img src="{{ url_for('static', filename='garcia.png') }}" alt="Padre Garcia seal">
-    </div>
-    <div class="title">CERTIFICATE OF REGISTRATION</div>
-    <div class="subtitle">{{ f.classification|upper }} STUDENT{% if f.control_number %} &middot; Control No. <strong>{{ f.control_number }}</strong>{% endif %}</div>
-
-    <table class="info">
-        <tr><td class="lbl">Student No.:</td><td class="val">{{ a.old_student_id or a.control_number or '' }}</td>
-            <td class="lbl">Date:</td><td class="val">{{ (f.finalized_at or f.created_at).strftime('%B %d, %Y') if (f.finalized_at or f.created_at) }}</td></tr>
-        <tr><td class="lbl">Name:</td><td class="val">{{ a.last_name|upper }}, {{ a.first_name|upper }} {{ (a.middle_name or '')|upper }}</td>
-            <td class="lbl">A.Y.:</td><td class="val">{{ f.term.year_name }}</td></tr>
-        <tr><td class="lbl">Course:</td><td class="val">{{ f.program.title|upper }}</td>
-            <td class="lbl">Year &amp; Section:</td><td class="val">{{ section_label(f.section) if f.section else '' }}</td></tr>
-        <tr><td class="lbl">Level:</td><td class="val">{{ years.get(f.year_level) }} &ndash; {{ semesters.get(f.semester) }}</td>
-            <td class="lbl">Curriculum:</td><td class="val">{{ f.curriculum.name }}</td></tr>
-    </table>
-
-    <table class="subjects">
-        <thead><tr><th style="width:80px">Code</th><th>Description</th><th class="num">Units</th><th style="width:70px">Section</th><th style="width:170px">Schedule</th></tr></thead>
-        <tbody>
-        {% for ln in f.lines %}
-            <tr><td>{{ ln.subject_code }}</td><td>{{ ln.description|upper }}</td><td class="num">{{ ln.units|fmt_units }}</td>
-                <td>{{ section_label(ln.section) if ln.section else '' }}</td><td>{{ ln.schedule_text or 'TBA' }}</td></tr>
-        {% endfor %}
-        </tbody>
-        <tfoot><tr><td colspan="2" style="text-align:right">TOTAL</td><td class="num">{{ f.total_units|fmt_units }}</td><td colspan="2"></td></tr></tfoot>
-    </table>
-    <div class="note">NOTE: Subject taken without passing the prescribed pre-requisite subjects will not be given credit.</div>
-    <div class="fees">Assessment of fees: see the Statement of Account issued by the Accounting Department.</div>
-
-    <div class="signatures">
-        <div class="sig"><div class="line">Student's Signature</div></div>
-        <div class="sig"><div class="line">Assessed by</div><div class="who">Accounting Dept.</div></div>
-        <div class="sig"><div class="line">Verified by</div><div class="who">College Dean</div></div>
-        <div class="sig"><div class="line">Enrolled by</div><div class="who">College Registrar</div></div>
-    </div>
-    <div class="meta"><span>Form #{{ f.id }} &middot; {{ f.status|title }}{% if f.finalized_by %} by {{ f.finalized_by }}{% endif %}</span><span>Printed {{ printed_at.strftime('%Y-%m-%d %H:%M') }}</span></div>
+<div class="toolbar">
+    <button type="button" onclick="window.print()">Print</button>
+    <span style="color:#555">Paper: 8.5 &times; 13 in (long bond), portrait, scale 100%.</span>
+    {% if with_permit %}<a href="?permit=0{% if copies|length == 1 %}&amp;copies=student{% endif %}">Without the Payment / Test Permit page</a>
+    {% else %}<a href="?permit=1">With the Payment / Test Permit page</a>{% endif %}
 </div>
+
+{%- macro regform_copy(which) -%}
+<div class="copy">
+    {% if f.status != 'finalized' %}<div class="draft-mark">DRAFT</div>{% endif %}
+    <img class="band" src="{{ url_for('static', filename='images/regform/header_band.png') }}" alt="">
+    <div class="head">
+        <img class="seal" src="{{ url_for('static', filename='images/regform/pgpc_logo.png') }}" alt="Padre Garcia Polytechnic College seal">
+        <div class="txt">
+            <div>{{ official.HEADER_LINES[0] }}</div>
+            <div class="school">{{ official.HEADER_LINES[1] }}</div>
+            <div>{{ official.HEADER_LINES[2] }}</div>
+            <div class="mail">{{ official.HEADER_LINES[3] }}</div>
+            <div>{{ official.HEADER_LINES[4] }}</div>
+        </div>
+        <img class="seal" src="{{ url_for('static', filename='images/regform/padre_garcia_seal.png') }}" alt="Bayan ng Padre Garcia seal">
+    </div>
+    <div class="rule"></div>
+    <div class="titlebar">
+        <div class="title">{{ official.TITLE }}</div>
+        <div class="res">{{ residency }}</div>
+        <div class="right"><div class="num">{{ f.control_number or '' }}</div><div class="which">{{ which }}</div></div>
+    </div>
+
+    <div class="info">
+        <div class="lbl">Student No.:</div><div class="val">{{ official.student_number(a) }}</div><div></div><div></div><div></div>
+        <div class="lbl r">Date:</div><div class="val c">{{ (f.finalized_at or f.created_at).strftime('%m/%d/%Y') if (f.finalized_at or f.created_at) }}</div>
+        <div class="lbl">Name:</div><div class="val" style="grid-column: span 2">{{ official.full_name(a) }}</div><div></div><div></div>
+        <div class="lbl r">A.Y:</div><div class="val c">{{ f.term.year_name }}</div>
+        <div class="lbl">Course:</div><div class="val" style="grid-column: span 2; font-size: 7.8pt">{{ official.course_name(f.program) }}</div>
+        <div class="lbl r">Year &amp; Section:</div><div class="val c">{{ f.section.name if f.section else '' }}</div>
+        <div class="lbl r">Level:</div><div class="val c">{{ official.level_text(f.year_level, f.semester) }}</div>
+    </div>
+
+    <div class="body">
+        <table class="cor">
+            <colgroup><col style="width:0.68in"><col style="width:2.3in"><col style="width:0.5in"><col style="width:1.37in"><col style="width:0.7in"></colgroup>
+            <thead><tr><th>Code</th><th>Description</th><th>Units</th><th>Assessment Fees</th><th>Amount</th></tr></thead>
+            <tbody><tr>
+                <td class="box" colspan="3">
+                    <table class="inner subj"><colgroup><col style="width:0.68in"><col style="width:2.3in"><col style="width:0.5in"></colgroup>
+                    {% for ln in f.lines %}
+                        <tr><td class="code">{{ ln.subject_code }}</td><td class="desc">{{ ln.description|upper }}</td><td class="units">{{ ln.units|fmt_units }}</td></tr>
+                    {% endfor %}
+                    {% for _ in range([0, 9 - f.lines|length]|max) %}<tr><td class="code"></td><td class="desc"></td><td class="units"></td></tr>{% endfor %}
+                    </table>
+                </td>
+                <td class="box" colspan="2">
+                    <table class="inner fee"><colgroup><col style="width:1.37in"><col style="width:0.7in"></colgroup>
+                    <tr><td></td><td class="amt"></td></tr>
+                    {% for desc, amt in fees %}<tr><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}
+                    </table>
+                </td>
+            </tr></tbody>
+            <tfoot><tr><td style="text-align:center">TOTAL</td><td></td><td style="text-align:center">{{ f.total_units|fmt_units }}</td>
+                <td style="text-align:center">Total Assessment Fees</td><td style="text-align:right">{{ "{:,.2f}".format(fee_total) }}</td></tr></tfoot>
+        </table>
+        <div class="sigcol">
+            {% for label, who in official.SIGNATURES %}
+            <div class="sig">
+                {% if who %}<div class="lbl">{{ label }}</div>{% endif %}
+                <div class="line"></div>
+                <div class="who">{{ who or label }}</div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="note"><b>NOTE:</b> {{ official.NOTE[6:] }}</div>
+    {% if fees_provisional %}<div class="prov">Fees shown are provisional until the registration form is finalized and assessed by Accounting.</div>{% endif %}
+    <div class="meta"><span>Form #{{ f.id }} &middot; {{ f.classification }} &middot; {{ f.status|title }}{% if f.finalized_by %} by {{ f.finalized_by }}{% endif %}</span><span>Printed {{ printed_at.strftime('%Y-%m-%d %H:%M') }}</span></div>
+</div>
+{%- endmacro -%}
+
+<div class="sheet">
+    {% for which in copies %}
+        {% if not loop.first %}<div class="cut" aria-hidden="true"></div>{% endif %}
+        {{ regform_copy(which) }}
+    {% endfor %}
+</div>
+
+{% if with_permit %}
+<div class="sheet">
+    {% for _ in range(2) %}
+    {% if not loop.first %}<div class="cut" aria-hidden="true"></div>{% endif %}
+    <div class="permit">
+        <h2>PAYMENT / TEST PERMIT</h2>
+        <table class="pt">
+            <colgroup><col style="width:14%"><col style="width:17%"><col style="width:13%"><col style="width:25%"><col style="width:12%"><col style="width:19%"></colgroup>
+            <thead><tr>{% for c in official.PERMIT_COLUMNS %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for t in official.PERMIT_TERMS %}<tr><td>{{ t }}</td><td></td><td></td><td></td><td></td><td></td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
 </body>
 </html>

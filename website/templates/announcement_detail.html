@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ a.title }} | Announcements | {{ INSTITUTION_NAME|default('Padre Garcia Polytechnic College') }}{% endblock %}
+{% block meta_description %}{{ a.excerpt }}{% endblock %}
+
+{% block head %}
+{{ super() }}
+<script src="https://cdn.tailwindcss.com/3.4.1"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/remixicon/4.2.0/remixicon.min.css">
+{% endblock %}
+
+{% block body %}
+<div class="min-h-screen bg-gray-50">
+    <header class="bg-white border-b border-gray-200">
+        <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <a href="{{ url_for('views.home') }}" class="flex items-center gap-2 min-w-0">
+                <img src="{{ url_for('static', filename='logopgpc.png') }}" alt="" class="w-9 h-9 object-contain">
+                <span class="font-semibold text-blue-900 truncate">Padre Garcia Polytechnic College</span>
+            </a>
+            <a href="{{ url_for('views.home') }}#announcements" class="text-sm text-blue-700 hover:underline whitespace-nowrap"><i class="ri-arrow-left-line"></i> All announcements</a>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto px-4 py-8">
+        <article class="bg-white rounded-2xl shadow-sm border {{ 'border-red-500 border-2' if a.is_important else 'border-gray-200' }} overflow-hidden">
+            {% if a.image_filename %}
+            <img src="{{ url_for('static', filename='images/uploads/' + a.image_filename) }}" alt="" class="w-full max-h-[460px] object-cover">
+            {% endif %}
+            <div class="p-6 sm:p-10">
+                <div class="flex flex-wrap items-center gap-2 mb-3 text-sm">
+                    {% if a.is_important %}<span class="px-3 py-1 rounded-full bg-red-100 text-red-700 font-semibold"><i class="ri-alarm-warning-line"></i> Important</span>{% endif %}
+                    <span class="px-3 py-1 rounded-full bg-blue-700 text-white font-semibold">{{ a.category }}</span>
+                    <time class="text-gray-500" datetime="{{ a.created_at.strftime('%Y-%m-%d') if a.created_at }}">{{ a.created_at.strftime('%B %d, %Y') if a.created_at }}</time>
+                    {% if a.updated_at and a.created_at and (a.updated_at - a.created_at).total_seconds() > 3600 %}
+                    <span class="text-gray-400">&middot; updated {{ a.updated_at.strftime('%B %d, %Y') }}</span>{% endif %}
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 mb-6 break-words">{{ a.title }}</h1>
+                {#- The text is shown as plain paragraphs (tags removed): nothing typed in the
+                    admin form can run as HTML on the public site. -#}
+                <div class="text-gray-700 leading-relaxed space-y-4 break-words">
+                    {% for para in (a.content or '').replace('\r', '').split('\n') if (para|striptags).strip() %}<p>{{ para|striptags }}</p>{% endfor %}
+                </div>
+            </div>
+        </article>
+    </main>
+</div>
+{% endblock %}

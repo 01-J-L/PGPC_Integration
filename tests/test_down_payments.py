@@ -129,16 +129,17 @@ def test_check_in_applies_a_held_down_payment(app, client, dbx, world, fees):
     assert dp_row(dbx, s)['status'] == 'applied'
 
 
-def test_down_payment_too_big_for_any_charge_stays_as_credit(app, client, dbx, world, fees):
+def test_down_payment_above_the_tuition_fee_is_refused(app, client, dbx, world, fees):
+    # Round 3 (2026-11-30): "the enrollment down payment should not exceed the tuition fee".
+    # Before, 3,500 was accepted against a 3,000.50 Tuition Fee and stayed a loose credit.
     s = student_in(dbx, world, section='1A')
-    pay_down(client, s, '3500')                         # tuition 3,000.50 and misc 1,200.25 cannot take it whole
+    pay_down(client, s, '3500')
+    assert dp_row(dbx, s) is None
+    assert dbx.one("SELECT COUNT(*) AS n FROM payments WHERE student_id=%s", (s['applicant_id'],))['n'] == 0
+    pay_down(client, s, '3000.50')                      # exactly the Tuition Fee is allowed
+    assert dp_row(dbx, s)['amount'] == Decimal('3000.50')
     finalize(client, dbx, s, world)
-    dp = dp_row(dbx, s)
-    assert dp['status'] == 'held' and dp['pay_assessment'] is None
-    sm = summ(app, s, world)
-    assert sm['payments'] == Decimal('3500.00') and sm['remaining'] == Decimal('700.75')      # still counted
-    login_as(client, 'accounting')
-    assert 'id="down-payments"' in client.get('/accounting/enrollment-finance/?term_id=%d' % world['t1']).get_data(as_text=True)
+    assert dp_row(dbx, s)['status'] == 'applied'
 
 
 def test_reversed_down_payment_is_never_applied(app, client, dbx, world, fees):

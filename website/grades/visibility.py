@@ -101,8 +101,8 @@ def visibility(student_user_id, academic_year, semester, program_id=None, holds=
     return True, None
 
 
-_GRADES_SQL = """SELECT sg.academic_year, sg.semester, s.subject_code, s.subject_title, s.units, s.year_level,
-                        sg.grade, sg.remarks
+_GRADES_SQL = """SELECT sg.id, sg.subject_id, sg.updated_at, sg.academic_year, sg.semester, s.subject_code, s.subject_title,
+                        s.units, s.year_level, sg.grade, sg.remarks
                  FROM student_grades sg JOIN subjects s ON sg.subject_id = s.id
                  WHERE sg.student_user_id = :s
                  ORDER BY sg.academic_year DESC, sg.semester ASC, s.subject_code ASC"""
@@ -115,7 +115,11 @@ def student_terms(student_user_id):
     holds = active_holds(student_user_id)
     unpaid_rule = unpaid_hold_enabled()
     terms, order = {}, []
-    for r in _q(_GRADES_SQL, s=student_user_id).mappings().all():
+    # 2026-11 audit round 2 (2.6): official curriculum code/description, one row per subject
+    from website.grades.subject_identity import dedupe_grade_rows
+    rows, _dupes = dedupe_grade_rows([dict(r) for r in _q(_GRADES_SQL, s=student_user_id).mappings().all()],
+                                     student_user_id)
+    for r in rows:
         key = (norm(r['academic_year']), norm(r['semester']))
         if key not in terms:
             visible, message = visibility(student_user_id, key[0], key[1], program_id, holds, unpaid_rule)
@@ -165,6 +169,80 @@ def set_release(actor, academic_year, semester, program_id=None, released=True, 
     _audit('grade_release' if released else 'grade_withhold', actor,
            {'academic_year': ay, 'semester': sem, 'program': prog or 'all', 'before': before, 'reason': reason or None})
     return row
+
+
+def _semester_number(value):
+    v = norm(value).lower()
+    if 'summer' in v or 'midyear' in v:
+        return 3
+    if v.startswith('2') or 'second' in v:
+        return 2
+    if v.startswith('1') or 'first' in v:
+        return 1
+    return None
+
+
+def term_variants(academic_year, semester):
+    """Every (academic_year, semester) spelling of one term found in student_grades,
+    grade_releases and academic_terms (e.g. '1st Semester' / '1st Sem' / 'First Semester').
+    Grades stored under another spelling of the same term must not stay hidden."""
+    ay, want = norm(academic_year), _semester_number(semester)
+    seen = {(ay, norm(semester))}
+    rows = _q("SELECT DISTINCT academic_year, semester FROM student_grades WHERE TRIM(academic_year) = :ay", ay=ay).fetchall()
+    rows += _q("SELECT DISTINCT academic_year, semester FROM grade_releases WHERE academic_year = :ay", ay=ay).fetchall()
+    rows += [(t.year_name, t.semester) for t in AcademicTerm.query.filter(AcademicTerm.year_name == ay).all()]
+    for y, sem in rows:
+        if want is not None and _semester_number(sem) == want:
+            seen.add((norm(y), norm(sem)))
+    return sorted(seen)
+
+
+def release_all(actor, academic_year, semester, reason=None):
+    """2026-11 audit (2.7): "Release All" for ONE academic year and semester.
+
+    The single 'Release' button only set the all-programs row; a program override that
+    was withheld still won (release_row prefers the override), so those students kept
+    seeing "not yet released" on My Grades, the dashboard and the class card. Release All
+    releases the all-programs row AND every program override of the term, under every
+    spelling of the term. Other terms are not touched. Individual student holds stay in
+    force (lift them one by one) and the unpaid-balance rule keeps applying.
+    Returns {'terms': [...], 'programs': [...], 'holds_kept': n}."""
+    _check_role(actor)
+    ay, sem = norm(academic_year), norm(semester)
+    if not ay or not sem:
+        raise GradeVisibilityError('Choose the school year and semester.')
+    variants = term_variants(ay, sem)
+    programs = set()
+    now = datetime.now()
+    for vay, vsem in variants:
+        rows = GradeRelease.query.filter_by(academic_year=vay, semester=vsem).with_for_update().all()
+        keys = {r.program_key for r in rows}
+        if '' not in keys:
+            row = GradeRelease(academic_year=vay, semester=vsem, program_key='')
+            db.session.add(row)
+            rows.append(row)
+        for row in rows:
+            if row.program_key:
+                programs.add(row.program_key)
+            row.is_released = True
+            row.released_by, row.released_at = actor.name, now
+            row.reason = (norm(reason) or 'Release All')[:500]
+    db.session.flush()
+    holds = len({h.student_user_id for h in GradeHold.query.filter_by(lifted_at=None).all()
+                 if not h.academic_year or (h.academic_year, h.semester) in set(variants)})
+    out = {'terms': [term_label(*v) for v in variants], 'programs': sorted(programs), 'holds_kept': holds}
+    # 2026-11 audit round 2 (2.7): the per-student result of the bulk release - students on hold
+    # stay withheld and are reported as such (never as Released)
+    bd = term_breakdown()
+    result = {STATUS_RELEASED: 0, STATUS_WITHHELD: 0, STATUS_HOLD: 0}
+    for v in variants:
+        for k in result:
+            result[k] += bd.get(v, {}).get(k, 0)
+    out['result'] = result
+    _audit('grade_release_all', actor, {'academic_year': ay, 'semester': sem, 'released_terms': out['terms'],
+                                        'program_overrides_released': out['programs'], 'holds_kept': holds,
+                                        'students': result, 'reason': norm(reason) or None, 'released_at': now})
+    return out
 
 
 def place_hold(actor, student_user_id, academic_year, semester, reason):
@@ -227,6 +305,7 @@ def overview():
     releases = {}
     for r in GradeRelease.query.all():
         releases.setdefault((r.academic_year, r.semester), []).append(r)
+    breakdown = term_breakdown()
     out = []
     for ay, sem in sorted(keys, key=lambda k: (k[0], k[1]), reverse=True):
         rows = releases.get((ay, sem), [])
@@ -234,5 +313,59 @@ def overview():
         out.append({'academic_year': ay, 'semester': sem, 'label': term_label(ay, sem),
                     'grades': counts.get((ay, sem), (0, 0))[0], 'students': counts.get((ay, sem), (0, 0))[1],
                     'general': general, 'released': bool(general and general.is_released),
-                    'overrides': sorted([r for r in rows if r.program_key], key=lambda r: r.program_key)})
+                    'overrides': sorted([r for r in rows if r.program_key], key=lambda r: r.program_key),
+                    'status': breakdown.get((ay, sem))})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 2026-11 audit round 2 (2.7): per-student final status, never contradicting the program row
+# ---------------------------------------------------------------------------
+
+STATUS_RELEASED, STATUS_WITHHELD, STATUS_HOLD = 'Released', 'Withheld', 'Student Hold'
+
+
+def final_status(released_for_program, holds_for_term, unpaid=False):
+    """The status a student actually gets for one term: a Student Hold wins over any
+    release (including Release All); then the program/term release decides; an unpaid
+    balance (when that rule is on) withholds."""
+    if holds_for_term:
+        return STATUS_HOLD
+    if not released_for_program:
+        return STATUS_WITHHELD
+    if unpaid:
+        return STATUS_WITHHELD
+    return STATUS_RELEASED
+
+
+def term_breakdown():
+    """{(ay, sem): {'Released': n, 'Withheld': n, 'Student Hold': n,
+                    'programs': {program_key: {'Released': n, 'Withheld': n, 'Student Hold': n}}}}
+    for every term with grades, computed per student with the same rules as the student's own
+    screens (batched: a handful of queries, not one per student)."""
+    students = _q("SELECT DISTINCT student_user_id, TRIM(academic_year), TRIM(semester) FROM student_grades").fetchall()
+    if not students:
+        return {}
+    prog = {r[0]: r[1] for r in _q(
+        "SELECT a.student_user_id, p.program_id FROM applicants a JOIN programs p ON TRIM(p.title) = TRIM(a.program_choice) "
+        "WHERE a.applicant_id IN (SELECT MAX(applicant_id) FROM applicants WHERE student_user_id IS NOT NULL "
+        "GROUP BY student_user_id)").fetchall()}
+    rel = {}
+    for r in GradeRelease.query.all():
+        rel[(r.academic_year, r.semester, r.program_key)] = bool(r.is_released)
+    holds = {}
+    for h in GradeHold.query.filter_by(lifted_at=None).all():
+        holds.setdefault(h.student_user_id, []).append(h)
+    unpaid_rule = unpaid_hold_enabled()
+    out = {}
+    for suid, ay, sem in students:
+        p = prog.get(suid) or ''
+        released = rel.get((ay, sem, p)) if (ay, sem, p) in rel and p else rel.get((ay, sem, ''), False)
+        mine = [h for h in holds.get(suid, []) if not h.academic_year or (h.academic_year == ay and h.semester == sem)]
+        unpaid = bool(unpaid_rule and released and not mine and _unpaid(suid, ay, sem))
+        st = final_status(released, mine, unpaid)
+        t = out.setdefault((ay, sem), {STATUS_RELEASED: 0, STATUS_WITHHELD: 0, STATUS_HOLD: 0, 'programs': {}})
+        t[st] += 1
+        pc = t['programs'].setdefault(p, {STATUS_RELEASED: 0, STATUS_WITHHELD: 0, STATUS_HOLD: 0})
+        pc[st] += 1
     return out

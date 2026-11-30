@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Official Receipt - {{ payment.last_name }}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Official Receipt - {{ payment.last_name }} - {{ INSTITUTION_NAME }}</title>
     <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@700&display=swap" rel="stylesheet">
     <style>
         body { background-color: #334155; margin: 0; padding: 40px; display: flex; justify-content: center; }
@@ -12,7 +13,12 @@
             position: relative; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
         }
 
-        #receipt-bg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: fill; z-index: 0; }
+        /* contain: the template keeps its proportions and never distorts the layout */
+        #receipt-bg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; object-position: top center; z-index: 0; }
+        .receipt-header { position: absolute; z-index: 10; display: flex; align-items: center; gap: 8px; max-width: 88%; }
+        .receipt-header img { height: 0.55in; width: 0.55in; object-fit: contain; flex: 0 0 auto; }
+        .receipt-header .name { font-family: Georgia, 'Times New Roman', serif; font-weight: bold; line-height: 1.1; white-space: normal; }
+        .receipt-header .addr { font-family: Arial, sans-serif; font-size: 7pt; font-weight: normal; }
 
         .data-field {
             position: absolute; font-family: 'Courier Prime', monospace;
@@ -30,7 +36,8 @@
             body { background: white; padding: 0; }
             .no-print { display: none; }
             .receipt-paper { box-shadow: none; margin: 0; width: 4.5in; height: 8.5in; }
-            #receipt-bg { display: none !important; }
+            {% if not (receipt_settings and receipt_settings.print_background) %}#receipt-bg { display: none !important; }{% endif %}
+            .receipt-header, .receipt-header * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .data-field { color: black !important; }
         }
     </style>
@@ -43,14 +50,19 @@
     </div>
 
     <div class="receipt-paper">
-        <img src="{{ url_for('static', filename='images/uploads/' + bg_file) }}" id="receipt-bg">
+        {% if bg_file %}<img src="{{ url_for('static', filename='images/uploads/' + bg_file) }}" id="receipt-bg" alt="">{% endif %}
+        {#- Round 2 (5.2): no logo / institutional header on the receipt output; the
+            pre-printed form carries it. Only the transaction data is printed. -#}
+        <div class="data-field" style="top: {{ layout.dragOR.top_pos }}; left: {{ layout.dragOR.left_pos }}; font-size: {{ layout.dragOR.font_size }};">
+            {{ payment.receipt_number or '' }}
+        </div>
 
         <div class="data-field" style="top: {{ layout.dragDate.top_pos }}; left: {{ layout.dragDate.left_pos }}; font-size: {{ layout.dragDate.font_size }};">
             {{ payment.payment_date.strftime('%Y-%m-%d') }}
         </div>
 
         <div class="data-field" style="top: {{ layout.dragName.top_pos }}; left: {{ layout.dragName.left_pos }}; font-size: {{ layout.dragName.font_size }};">
-            {{ payment.last_name | upper }}, {{ payment.first_name | upper }}
+            {{ payment.last_name | upper }}, {{ payment.first_name | upper }}{% if payment.student_number %} ({{ payment.student_number }}){% endif %}
         </div>
 
         <div class="data-field" style="top: {{ layout.dragDesc.top_pos }}; left: {{ layout.dragDesc.left_pos }}; font-size: {{ layout.dragDesc.font_size }};">

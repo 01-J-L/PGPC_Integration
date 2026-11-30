@@ -124,6 +124,41 @@ tailwind.config = {
                         </div>
                     </div>
 
+                    {% if account and account.stage == 'enrolling' %}
+                    {#- Enrolling: only the enrollment payment. The tuition assessment/balance is not sent to this page. -#}
+                    <div class="mb-6 p-4 rounded-lg border text-sm {{ 'bg-green-50 border-green-200 text-green-800' if account.met else 'bg-yellow-50 border-yellow-200 text-yellow-900' }}">
+                        <p class="font-semibold"><i class="ri-wallet-3-line"></i> Enrollment Payment{% if account.term_label %} &middot; {{ account.term_label }}{% endif %}</p>
+                        <p class="mt-1">{{ account.message }}</p>
+                    </div>
+                    <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8" id="enrollment-payment-summary">
+                        <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Required Enrollment Payment</dt><dd class="text-xl font-bold text-gray-900 mt-1">{{ account.required_label }}</dd></div>
+                        <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Amount Paid</dt><dd class="text-xl font-bold text-gray-900 mt-1">{{ account.amount_paid|peso }}</dd></div>
+                        <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Verification Status</dt><dd class="text-base font-bold mt-1 {{ 'text-green-700' if account.verification_status == 'Payment Verified' else 'text-amber-700' }}">{{ account.verification_status }}</dd></div>
+                        <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Remaining Enrollment Payment</dt><dd class="text-xl font-bold mt-1 {{ 'text-green-700' if account.met else 'text-red-600' }}">{{ account.remaining|peso if account.remaining is not none else ('—' if not account.met else '₱0.00') }}</dd></div>
+                    </dl>
+                    <p class="text-xs text-gray-500 mb-6">Your full Statement of Account (tuition and other fees) appears here once you are officially enrolled. Your enrollment payment will be deducted from your total assessment.</p>
+                    {% include '_student_payments_table.html' %}
+                    {% elif account and account.stage == 'enrolled' %}
+                    <div class="balance-card p-6 rounded-lg shadow-md mb-8 relative overflow-hidden">
+                        <div class="relative z-10">
+                            <p class="text-blue-100 text-xs font-bold uppercase tracking-wider mb-1">Remaining Balance{% if account.term_label %} &middot; {{ account.term_label }}{% endif %}</p>
+                            <h2 class="text-4xl font-bold">{{ account.remaining|peso }}</h2>
+                            <p class="text-blue-100 text-xs mt-1">{{ account.payment_status }}{% if account.verification_status %} &middot; {{ account.verification_status }}{% endif %}</p>
+                        </div>
+                    </div>
+                    <table class="w-full max-w-lg text-sm mb-8" id="soa-computation">
+                        <tbody>
+                        {% for line in account.lines %}
+                        <tr class="border-b border-gray-100"><td class="py-2 {{ 'pl-4 text-gray-600' if line.deduction else 'font-semibold text-gray-800' }}">{{ line.label }}</td>
+                            <td class="py-2 text-right {{ 'text-green-700' if line.deduction else 'text-gray-900 font-semibold' }}">{{ ('(' ~ (line.amount|peso) ~ ')') if line.deduction else line.amount|peso }}</td></tr>
+                        {% endfor %}
+                        <tr><td class="py-2 font-bold text-gray-900">Remaining Balance</td><td class="py-2 text-right font-bold text-gray-900">{{ account.remaining|peso }}</td></tr>
+                        </tbody>
+                    </table>
+                    {% include '_student_payments_table.html' %}
+                    {% elif account and account.stage == 'none' %}
+                    <p class="p-6 text-center text-gray-500 text-sm">There is no open enrollment term. Your statement appears here once you are enrolling.</p>
+                    {% else %}
                     <div class="balance-card p-6 rounded-lg shadow-md mb-8 relative overflow-hidden">
                         <div class="relative z-10">
                             <p class="text-blue-100 text-xs font-bold uppercase tracking-wider mb-1">Total Outstanding Balance</p>
@@ -194,6 +229,7 @@ tailwind.config = {
                             </div>
                         </div>
                     </div>
+                    {% endif %}
                 </div>
             </div>
         </main>

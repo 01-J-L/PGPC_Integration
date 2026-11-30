@@ -113,3 +113,5 @@ WHERE NOT EXISTS (SELECT 1 FROM status_requirements);
 COMMIT;
 
 -- opencode -s ses_de83c6acaffexCpV8IRDBIhQ8I
+-- ssh root@193.168.195.112
+--  cd /var/www/pgpc/PGPC_Integration

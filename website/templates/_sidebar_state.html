@@ -1,0 +1,61 @@
+{#- 2026-11 audit (9.2): keeps the sidebar where it was across page navigations.
+    - restores the menu's scroll position (sessionStorage, per layout) before first paint;
+    - marks the current page (aria-current) and keeps it visible;
+    - on phones the sidebar is a drawer: Escape / backdrop / link click close it. -#}
+<script>
+(function () {
+    var sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    var nav = sidebar.querySelector('nav');
+    var KEY = 'pgpc-sidebar-scroll:' + (sidebar.getAttribute('data-layout') || 'staff');
+    function restore() {
+        if (!nav) return;
+        try {
+            var v = sessionStorage.getItem(KEY);
+            if (v !== null) nav.scrollTop = parseInt(v, 10) || 0;
+        } catch (e) { /* private mode: nothing to restore */ }
+    }
+    function save() { try { if (nav) sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) {} }
+    restore();
+    // Tailwind's CDN build applies the layout classes a moment later: restore again then.
+    requestAnimationFrame(restore);
+    window.addEventListener('load', function () {
+        restore();
+        var active = sidebar.querySelector('a.active, a[aria-current="page"]');
+        if (!active) {
+            var here = window.location.pathname.replace(/\/+$/, '');
+            sidebar.querySelectorAll('a[href]').forEach(function (a) {
+                if (active) return;
+                var p = new URL(a.href, window.location.href).pathname.replace(/\/+$/, '');
+                if (p && p === here) active = a;
+            });
+        }
+        if (active) {
+            active.setAttribute('aria-current', 'page');
+            if (nav) {
+                var a = active.getBoundingClientRect(), n = nav.getBoundingClientRect();
+                if (a.top < n.top || a.bottom > n.bottom) active.scrollIntoView({ block: 'nearest' });
+            }
+        }
+        setTimeout(function () { document.documentElement.classList.remove('sb-loading'); }, 50);
+    });
+    if (nav) nav.addEventListener('scroll', save, { passive: true });
+    window.addEventListener('pagehide', save);
+    sidebar.addEventListener('click', function (e) { if (e.target.closest('a[href]')) save(); });
+
+    // Mobile drawer helpers (the layouts' own toggle buttons still work)
+    function isOpen() { return !sidebar.classList.contains('-translate-x-full'); }
+    var mobileQuery = window.matchMedia(sidebar.getAttribute('data-desktop-query') || '(min-width: 640px)');
+    function closeDrawer() {
+        if (mobileQuery.matches || !isOpen()) return;
+        sidebar.classList.add('-translate-x-full');
+        document.querySelectorAll('#sidebarBackdrop, #sidebarOverlay').forEach(function (b) { b.classList.add('hidden'); });
+        document.body.classList.remove('sb-drawer-open');
+    }
+    new MutationObserver(function () {
+        document.body.classList.toggle('sb-drawer-open', !mobileQuery.matches && isOpen());
+    }).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
+    sidebar.addEventListener('click', function (e) { if (e.target.closest('a[href]') && !mobileQuery.matches) closeDrawer(); });
+})();
+</script>

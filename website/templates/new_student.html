@@ -201,9 +201,9 @@
   <nav class="navigation" id="main-navigation">
     {% if student_logged_in %}
     <a href="{{ url_for('views.application_status_page') }}">Application Status</a>
-    <a href="{{ url_for('auth.logout') }}" class="logout-link">
-      <button class="btnLogin-popup btn-logout">Logout</button>
-    </a>
+    {#- was <a><button></a>: invalid nesting, and the GET left the form page in the
+        browser cache so Back showed it again. Now a POST form (CSRF). -#}
+    {% include '_logout_form.html' %}
     {% else %}
     <a href="{{ url_for('views.existing_or_not') }}" class="no-underline">
       <button class="btnLogin-popup">Apply now</button>
@@ -545,11 +545,15 @@
                </div>
 
                <div class="mt-6 pt-6 border-t border-gray-200">
-                  <h4 class="font-medium text-gray-800 mb-4">Required Documents</h4>
-                  <p class="text-sm text-gray-600 mb-4">Max 5MB. PDF, JPG, PNG.</p>
-                  <div class="mb-6"><label class="block text-sm mb-2">1. Good Moral Cert <span class="text-red-500">*</span></label><input type="file" name="shs_diploma_file_input" accept=".pdf,.jpg,.jpeg,.png" required class="w-full text-sm"></div>
-                  <div class="mb-6"><label class="block text-sm mb-2">2. Brgy Certificate <span class="text-red-500">*</span></label><input type="file" name="shs_card_file_input" accept=".pdf,.jpg,.jpeg,.png" required class="w-full text-sm"></div>
-                  <div class="mb-6"><label class="block text-sm mb-2">3. PSA Birth Cert <span class="text-red-500">*</span></label><input type="file" name="birth_certificate_file_input" accept=".pdf,.jpg,.jpeg,.png" required class="w-full text-sm"></div>
+                  {# 2026-11 audit (Phase 5): required for new students, optional for existing students #}
+                  {% set docs_required = student_type != 'old' %}
+                  <h4 class="font-medium text-gray-800 mb-1">{{ 'Required Documents' if docs_required else 'Documents' }}</h4>
+                  <p class="text-sm text-gray-600 mb-4">Max 5MB. PDF, JPG, PNG.{% if not docs_required %} As an existing student these are <strong>optional</strong>: upload only what is missing from your records. You can also upload them later from <em>My Documents</em>.{% endif %}</p>
+                  {% for field, label in [('shs_diploma_file_input', '1. Good Moral Cert'), ('shs_card_file_input', '2. Brgy Certificate'), ('birth_certificate_file_input', '3. PSA Birth Cert')] %}
+                  <div class="mb-6"><label class="block text-sm mb-2" for="{{ field }}">{{ label }}
+                      {% if docs_required %}<span class="text-red-500">*</span> <span class="text-xs text-red-600 font-medium">Required</span>{% else %}<span class="text-xs text-gray-500 font-medium">(Optional)</span>{% endif %}</label>
+                      <input type="file" id="{{ field }}" name="{{ field }}" accept=".pdf,.jpg,.jpeg,.png" {% if docs_required %}required{% endif %} class="w-full text-sm"></div>
+                  {% endfor %}
                </div>
 
                <div class="mt-8 flex justify-between">
@@ -1204,6 +1208,15 @@
         }
     });
 
+  });
+</script>
+
+<script src="{{ url_for('static', filename='js/form_autosave.js') }}"></script>
+<script>
+  /* 2026-11 audit (6.1): autosave + draft recovery (server-side, per student account) */
+  document.addEventListener('DOMContentLoaded', function () {
+    var f = document.querySelector('form[action$="/submit_application"]');
+    if (f && window.PGPCAutosave) PGPCAutosave.init({ form: f, key: 'admission', url: '{{ url_for('auth.student_form_draft', form_key='admission') }}' });
   });
 </script>
 {% endblock %}

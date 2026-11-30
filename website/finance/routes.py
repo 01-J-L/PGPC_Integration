@@ -11,6 +11,7 @@ from website.models import AcademicTerm, EnrollmentAssessment, Applicant, YEAR_L
 from website.curriculum.service import Actor
 from website.finance import service
 from website.finance.service import FinanceError
+from website.finance import statement as statement_service
 from website.checkin.service import is_checked_in
 from sqlalchemy import text
 
@@ -156,3 +157,58 @@ def toggle_fee_description(fd_id, action):
         db.session.rollback()
         flash(' '.join(e.messages), 'danger')
     return redirect(url_for('auth.create_batch_assessment') + '#fee-descriptions')
+
+
+# ---------------------------------------------------------------------------
+# 2026-11 audit (Phase 8): Statement of Account - list with filters, print, export
+# ---------------------------------------------------------------------------
+
+STATEMENT_ROLES = ('cashier', 'accounting', 'admin', 'registrar')
+
+
+def _statement_filters():
+    keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q')
+    return {k: (request.args.get(k) or '').strip() for k in keys}
+
+
+def _filter_options():
+    from website.auth import _get_all_school_years, _get_program_list
+    return {'school_years': [r['year_name'] for r in _get_all_school_years()],
+            'programs': [r['title'] for r in _get_program_list()],
+            'semesters': ['1st Semester', '2nd Semester', 'Summer'],
+            'year_levels': list(YEAR_LABELS.values()), 'statuses': statement_service.PAYMENT_STATUSES}
+
+
+@finance.route('/statements')
+def statements():
+    role = session.get('user_role')
+    if role not in STATEMENT_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    f = _statement_filters()
+    if f['date_from'] and f['date_to'] and statement_service.parse_date(f['date_from']) and \
+            statement_service.parse_date(f['date_to']) and f['date_from'] > f['date_to']:
+        flash('"Date From" is after "Date To".', 'warning')
+        rows = []
+    else:
+        rows = statement_service.statements(f)
+    if request.args.get('export') == 'csv':
+        from flask import Response
+        from datetime import date as _date
+        _audit_statement('statement_export', f, len(rows))
+        return Response('﻿' + statement_service.to_csv(rows), mimetype='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': 'attachment; filename=statement_of_account_%s.csv' % _date.today()})
+    template = 'finance/statements_print.html' if request.args.get('print') == '1' else 'finance/statements.html'
+    if template.endswith('print.html'):
+        _audit_statement('statement_print', f, len(rows))
+    base = {'accounting': 'accounting_base.html', 'cashier': 'accounting_base.html'}.get(role, 'admin_base.html')
+    return render_template(template, rows=rows, totals=statement_service.grand_totals(rows), f=f, opts=_filter_options(),
+                           base_template=base, active_page='statements')
+
+
+def _audit_statement(action, filters, count):
+    try:
+        service._audit(action, _actor(), details={'filters': filters, 'students': count})
+        db.session.commit()
+    except Exception:          # an audit failure never blocks reading a statement
+        db.session.rollback()
+

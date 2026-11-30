@@ -55,13 +55,29 @@ def active_term():
     return AcademicTerm.query.filter_by(is_active=True).first()
 
 
-def student_kind(applicant):
-    """'new' or 'existing' (enrollment_student_type, else the student account type)."""
+def student_kind(applicant, term_id=None):
+    """'new' or 'existing' (enrollment_student_type, else the student account type).
+
+    Round 3 (QA): a student who was officially enrolled (checked in) in an EARLIER
+    term is 'existing' even when the first enrollment stored 'New' - otherwise a
+    continuing student was asked again for the "new students only" lines (PSA, SHS
+    card ...) every semester."""
     t = (applicant.enrollment_student_type or '').strip().lower()
+    if t == 'new' and applicant.student_user_id and _checked_in_before(applicant.student_user_id, term_id):
+        return 'existing'
     if t in ('new', 'existing'):
         return t
     su = db.session.get(StudentUser, applicant.student_user_id) if applicant.student_user_id else None
     return 'existing' if su and (su.student_type or '').lower() == 'old' else 'new'
+
+
+def _checked_in_before(student_user_id, term_id=None):
+    """Has the student an active check-in in a term other than `term_id`?"""
+    q = EnrollmentCheckin.query.filter(EnrollmentCheckin.student_user_id == student_user_id,
+                                       EnrollmentCheckin.active.is_(True))
+    if term_id:
+        q = q.filter(EnrollmentCheckin.academic_term_id != int(term_id))
+    return db.session.query(q.exists()).scalar()
 
 
 def requirements(include_inactive=False):
@@ -110,6 +126,47 @@ def _term(term_id):
 
 
 # ---------------------------------------------------------------------------
+# check-in preflight (round 3 QA)
+# ---------------------------------------------------------------------------
+
+def _home_section_error(form):
+    """Error text when the finalized form's home section cannot be used, else None."""
+    if form is None or not form.section_id:
+        return None
+    from website.sections.year_rules import check_section_for_student
+    return check_section_for_student(db.session.get(Section, form.section_id), form.year_level, form.program_id)
+
+
+def checkin_blockers(applicant, term, form):
+    """Reasons the check-in would fail although every checklist line is met.
+
+    Before round 3 these surfaced only after the registrar clicked "Check in & Enroll"
+    (or not at all in the bulk action): an inactive or wrong-year home section on the
+    registration form, a missing year level, a school year the control number cannot
+    be made from, or a status that cannot be checked in."""
+    from website.checkin import control
+    from website.sections.year_rules import year_number
+    out = []
+    if applicant.application_status not in CHECKIN_STATUSES:
+        out.append('Student status is "%s"; only students who are Enrolling can be checked in'
+                   % applicant.application_status)
+    if term is None:
+        return out + ['Academic term not found']
+    try:
+        control.year_code(term.year_name)
+    except control.ControlNumberError as e:
+        out.append(' '.join(e.messages).rstrip('.') + ' (correct the academic term name)')
+    if form is not None and form.status == 'finalized':
+        err = _home_section_error(form)
+        if err:
+            out.append('Home section on the registration form: %s Reopen the form and choose a valid section'
+                       % err.rstrip('.') + '.')
+    elif year_number(applicant.enrollment_year_level) is None:
+        out.append("The student's year level is not set")
+    return out
+
+
+# ---------------------------------------------------------------------------
 # checklist read model
 # ---------------------------------------------------------------------------
 
@@ -119,7 +176,7 @@ def checklist(applicant, term_id, actor_role=None):
     Returns a dict: items, ready (all required lines met), blockers (labels),
     checkin (active EnrollmentCheckin or None), history, form, summary, policy."""
     from website.finance import service as finance
-    kind = student_kind(applicant)
+    kind = student_kind(applicant, term_id)
     form = _form(applicant.student_user_id, term_id)
     fin = finance.summary(applicant.student_user_id, term_id)
     pol_ok, pol_why = finance.check_policy(applicant.student_user_id, term_id, fin)
@@ -156,7 +213,12 @@ def checklist(applicant, term_id, actor_role=None):
             blockers.append(req.label)
     history = EnrollmentCheckin.query.filter_by(student_user_id=applicant.student_user_id, academic_term_id=term_id) \
         .order_by(EnrollmentCheckin.id.desc()).all()
-    return {'items': items, 'ready': not blockers, 'blockers': blockers,
+    # Round 3 (QA): what would stop the check-in itself is shown with the checklist, so
+    # "Ready for check-in" is only shown when the click will really enroll the student.
+    preflight = [] if any(h.active for h in history) else checkin_blockers(
+        applicant, db.session.get(AcademicTerm, int(term_id)), form)
+    blockers.extend(preflight)
+    return {'items': items, 'ready': not blockers, 'blockers': blockers, 'preflight': preflight,
             'checkin': next((h for h in history if h.active), None), 'history': history,
             'form': form, 'summary': fin, 'policy': policy, 'policy_ok': pol_ok, 'policy_why': pol_why,
             'control_number': _control_number(applicant.student_user_id, term_id),
@@ -201,7 +263,7 @@ def approve_item(actor, applicant_id, term_id, code, notes=None):
     applicant = _applicant(applicant_id, lock=True)
     term = _term(term_id)
     req = _requirement(code)
-    if req.applies_to != 'all' and req.applies_to != student_kind(applicant):
+    if req.applies_to != 'all' and req.applies_to != student_kind(applicant, term.id):
         raise CheckinError('"%s" does not apply to this student.' % req.label)
     _check_can_act(actor, req, applicant, term.id)
     row = EnrollmentChecklistItem.query.filter_by(student_user_id=applicant.student_user_id, academic_term_id=term.id,
@@ -270,26 +332,49 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
 
     form = cl['form']
     from website import auth as legacy
+    from website.models import YEAR_LABELS
+    from website.sections.year_rules import check_section_for_student, year_number
+    from website.models import Program as _Program
+    _prog = _Program.query.filter(db.func.trim(_Program.title) == (applicant.program_choice or '').strip()).first()
+    # Round 3 (QA): the FINALIZED registration form decides the year level and program the
+    # student is enrolled in. The application's own year level could be stale (changed
+    # after the form was made, or never updated for a continuing student) and used to
+    # refuse the check-in although every checklist line was met.
+    finalized = form is not None and form.status == 'finalized'
+    student_year = YEAR_LABELS.get(form.year_level) if finalized else applicant.enrollment_year_level
+    student_program = form.program_id if finalized else (_prog.program_id if _prog else None)
+    synced = {}
+    if finalized:
+        if year_number(applicant.enrollment_year_level) != form.year_level:
+            synced['enrollment_year_level'] = (applicant.enrollment_year_level, student_year)
+        if (applicant.enrollment_semester or '').strip() != (term.semester or '').strip():
+            synced['enrollment_semester'] = (applicant.enrollment_semester, term.semester)
     cur = _raw_cursor()
     try:
+        if synced:
+            cur.execute("UPDATE applicants SET enrollment_year_level = %s, enrollment_semester = %s WHERE applicant_id = %s",
+                        (student_year, term.semester, applicant.applicant_id))
         # A. section: explicit choice > the registration form's block section > keep / auto-assign
         section_id = None
         if manual_section_id not in (None, '', 'None'):
             sec = db.session.get(Section, int(manual_section_id))
             if sec is None or not sec.is_active:
                 raise CheckinError('The selected section does not exist or is not active.')
+            # 2026-11 audit (4.2): strict year level, enforced at check-in too
+            err = check_section_for_student(sec, student_year, student_program)
+            if err:
+                raise CheckinError(err)
             section_id = sec.id
         elif form is not None and form.section_id:
+            err = check_section_for_student(db.session.get(Section, form.section_id), student_year, student_program)
+            if err:
+                raise CheckinError("The registration form's home section is not valid for this student: " + err)
             section_id = form.section_id
         if section_id:
             cur.execute("UPDATE applicants SET section_id = %s, is_section_permanent = TRUE WHERE applicant_id = %s",
                         (section_id, applicant.applicant_id))
-        elif not applicant.section_id:
-            cur.execute("SELECT program_id FROM programs WHERE title = %s", (applicant.program_choice,))
-            prog = cur.fetchone()
-            if prog:
-                legacy._assign_section_automatically(cur, applicant.applicant_id, prog['program_id'],
-                                                     applicant.enrollment_year_level)
+        elif not applicant.section_id and student_program:
+            legacy._assign_section_automatically(cur, applicant.applicant_id, student_program, student_year)
 
         # B. permanent student ID for new students (unchanged rule of the uploaded system)
         new_id = legacy._assign_permanent_student_id(cur, applicant.applicant_id)
@@ -352,7 +437,8 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None):
     db.session.expire_all()
     a = db.session.get(Applicant, applicant_id)
     _audit('check_in', actor, a, term.id, {'checkin_id': ci.id, 'new_student_id': new_id or None, 'control_number': cn.number,
-                                           'section_id': a.section_id, 'checked_in_by': actor.name})
+                                           'section_id': a.section_id, 'checked_in_by': actor.name,
+                                           'level_synced_from_regform': synced or None})
     return {'checkin': ci, 'new_id': new_id, 'fee_note': fee_note, 'email': a.email_address, 'control_number': cn.number,
             'name': '%s %s' % (a.first_name, a.last_name), 'applicant_id': a.applicant_id}
 
@@ -396,35 +482,78 @@ def matches_search(applicant, search, control_number=None):
     return any(q in (h or '').lower() for h in hay)
 
 
-def approvals_for(role, term, search=None, show='pending'):
-    """Checklist lines this office may approve, per student enrolling in the term (not yet checked in)."""
+def approvals_for(role, term, search=None, show='pending', filters=None):
+    """Checklist lines this office may approve, per student enrolling in the term (not yet checked in).
+
+    2026-11 audit (2.4 / 3.5): `filters` (website.checkin.filters) narrows the students by
+    program, year level, academic year, semester, student type and search text, and the
+    lines by approval status ('' all / pending / approved). They combine with AND."""
+    from website.checkin import filters as F
+    f = dict(filters or {})
+    if search and not f.get('q'):
+        f['q'] = search
+    if 'approval_status' not in f or f['approval_status'] is None:
+        f['approval_status'] = 'pending' if show == 'pending' else ''
     out = []
     for r in queue(term, role=role):
-        if r['state'] == 'checked_in' or not matches_search(r['applicant'], search, r['cl']['control_number']):
+        if r['state'] == 'checked_in':
             continue
-        mine = [i for i in r['cl']['items'] if i['can_act']]
-        if show == 'pending':
-            mine = [i for i in mine if not i['met']]
+        if not F.row_matches({'applicant': r['applicant'], 'cl': r['cl']}, {k: v for k, v in f.items() if k != 'checklist_status'}):
+            continue
+        mine = F.filter_items([i for i in r['cl']['items'] if i['can_act']], f.get('approval_status') or '')
         if mine:
             out.append({'applicant': r['applicant'], 'items': mine, 'cl': r['cl']})
     return out
 
 
-def queue(term, only=None, role=None, search=None):
-    """Students enrolling in (or checked in for) the term, with checklist progress."""
+def section_label(applicant):
+    """'BSCS 1A' for the applicant's section (None when unassigned)."""
+    sec = getattr(applicant, 'section', None)
+    if sec is None:
+        return None
+    code = sec.program.program_code if sec.program else ''
+    name = (sec.name or '').strip()
+    if code and name.lower().startswith(code.lower()):
+        return name
+    label = ('%s %s' % (code, name)).strip()
+    return label + (' (inactive)' if sec.is_active is False else '')
+
+
+def filter_option_rows():
+    """Light rows (no checklist) for the filter dropdowns of the queue / approval pages."""
+    return [{'applicant': a} for a in Applicant.query.filter(Applicant.application_status.in_(CHECKIN_STATUSES),
+                                                              Applicant.student_user_id.isnot(None)).all()]
+
+
+def queue(term, only=None, role=None, search=None, filters=None):
+    """Students enrolling in (or checked in for) the term, with checklist progress.
+    2026-11 audit (3.3): `filters` adds program / year level / academic year / semester /
+    enrollment status / checklist status / student type / search, combined with AND."""
+    from website.checkin import filters as F
+    f = dict(filters or {})
+    if only and not f.get('checklist_status'):
+        f['checklist_status'] = only
+    if search and not f.get('q'):
+        f['q'] = search
+    pre = {k: f.get(k) for k in ('program', 'year_level', 'academic_year', 'semester', 'section', 'enrollment_status', 'q')}
     rows = []
     apps = Applicant.query.filter(Applicant.application_status.in_(CHECKIN_STATUSES),
                                   Applicant.student_user_id.isnot(None)) \
-        .order_by(Applicant.last_name, Applicant.first_name).all()
+        .order_by(Applicant.last_name, Applicant.first_name, Applicant.applicant_id.desc()).all()
     for a in apps:
+        # cheap filters first: no checklist is computed for students filtered out
+        if any(pre.values()) and not F.row_matches({'applicant': a}, {k: v for k, v in pre.items() if k != 'q'}):
+            continue
         ci = active_checkin(a.student_user_id, term.id)
         if a.application_status == 'Enrolled' and ci is None and _form(a.student_user_id, term.id) is None:
             continue          # enrolled in an earlier term and not (yet) enrolling for this one
+        if f.get('student_type') and student_kind(a, term.id) != f['student_type']:
+            continue
         cl = checklist(a, term.id, role)
-        if search and not matches_search(a, search, cl['control_number']):
+        if f.get('q') and not matches_search(a, f['q'], cl['control_number']):
             continue
         state = 'checked_in' if ci else ('ready' if cl['ready'] else 'pending')
-        if only and state != only:
+        if f.get('checklist_status') and state != f['checklist_status']:
             continue
         rows.append({'applicant': a, 'cl': cl, 'state': state, 'checkin': ci,
                      'done': sum(1 for i in cl['items'] if i['met']), 'total': len(cl['items'])})
@@ -462,6 +591,7 @@ def save_requirement(actor, data, requirement_id=None):
     if req.kind != 'regform' and not roles:
         raise CheckinError('Choose at least one role that approves this item.')
     req.label = label[:150]
+    req.updated_by = actor.name
     req.description = (data.get('description') or '').strip()[:500] or None
     if req.kind != 'regform':
         req.approver_roles = ','.join(roles)
@@ -477,4 +607,66 @@ def save_requirement(actor, data, requirement_id=None):
                                               'after': {'label': req.label, 'roles': req.approver_roles,
                                                         'applies_to': req.applies_to, 'required': req.is_required,
                                                         'active': req.is_active}})
+    return req
+
+
+# ---------------------------------------------------------------------------
+# 2026-11 audit (3.4): delete / archive checklist lines
+# ---------------------------------------------------------------------------
+
+BUILT_IN_CODES = ('regform', 'documents', 'payment', 'dean', 'president')
+
+
+def requirement_usage(req):
+    """How many student approvals reference this line (they are history and are kept)."""
+    return EnrollmentChecklistItem.query.filter_by(requirement_id=req.id).count()
+
+
+def requirement_rows():
+    """Every line with what may be done to it, for the settings page."""
+    out = []
+    for r in requirements(include_inactive=True):
+        used = requirement_usage(r)
+        custom = r.kind == 'manual' and r.code not in BUILT_IN_CODES
+        out.append({'req': r, 'used': used, 'custom': custom,
+                    'can_delete': custom and used == 0, 'can_archive': r.is_active and (used > 0 or not custom)})
+    return out
+
+
+def delete_requirement(actor, requirement_id):
+    """Delete a custom line that no student approval references. A line that was used is
+    archived instead (deleting it would lose the approval history)."""
+    if actor.role != 'admin':
+        raise CheckinError('Only an administrator can change the enrollment checklist.')
+    req = db.session.get(EnrollmentChecklistRequirement, int(requirement_id)) if str(requirement_id).isdigit() else None
+    if req is None:
+        raise CheckinError('Checklist item not found.')
+    if req.kind != 'manual' or req.code in BUILT_IN_CODES:
+        raise CheckinError('"%s" is a built-in line; switch it off (archive) instead of deleting it.' % req.label)
+    used = requirement_usage(req)
+    if used:
+        raise CheckinError('"%s" is referenced by %d student approval(s) and cannot be deleted. Archive it instead; '
+                           'the approvals stay in the history.' % (req.label, used))
+    snapshot = {'id': req.id, 'code': req.code, 'label': req.label, 'roles': req.approver_roles,
+                'applies_to': req.applies_to, 'required': req.is_required, 'active': req.is_active}
+    db.session.delete(req)
+    db.session.flush()
+    _audit('requirement_delete', actor, None, None, {'deleted': snapshot})
+    return snapshot
+
+
+def set_requirement_archived(actor, requirement_id, archived=True):
+    """Archive (deactivate) or restore a line. Approvals already given are kept."""
+    if actor.role != 'admin':
+        raise CheckinError('Only an administrator can change the enrollment checklist.')
+    req = db.session.get(EnrollmentChecklistRequirement, int(requirement_id)) if str(requirement_id).isdigit() else None
+    if req is None:
+        raise CheckinError('Checklist item not found.')
+    before = req.is_active
+    req.is_active = not archived
+    req.updated_by = actor.name
+    db.session.flush()
+    _audit('requirement_archive' if archived else 'requirement_restore', actor, None, None,
+           {'id': req.id, 'code': req.code, 'label': req.label, 'active_before': before, 'active_after': req.is_active,
+            'approvals_kept': requirement_usage(req)})
     return req

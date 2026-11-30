@@ -1,0 +1,12 @@
+{#- 2026-11 audit: institution header for printed documents (receipts, statements, masterlists).
+    Always the complete name: PADRE GARCIA POLYTECHNIC COLLEGE. Optional: doc_title, doc_subtitle. -#}
+{% set b = branding() %}
+<div class="print-header" style="display:flex;align-items:center;justify-content:center;gap:14px;text-align:center;margin-bottom:10px;">
+    <img src="{{ b.logo_url }}" alt="College logo" style="height:64px;width:64px;object-fit:contain;flex:0 0 auto;">
+    <div style="min-width:0;">
+        <div style="font-family:Georgia,'Times New Roman',serif;font-size:17pt;font-weight:bold;letter-spacing:.5px;line-height:1.15;">{{ b.name }}</div>
+        <div style="font-size:9pt;color:#444;">{{ b.address }}</div>
+        {% if doc_title %}<div style="font-size:12pt;font-weight:bold;margin-top:6px;text-transform:uppercase;">{{ doc_title }}</div>{% endif %}
+        {% if doc_subtitle %}<div style="font-size:9.5pt;color:#333;">{{ doc_subtitle }}</div>{% endif %}
+    </div>
+</div>

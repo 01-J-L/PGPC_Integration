@@ -166,6 +166,82 @@ def _create_and_seed_fee_descriptions(cur):
     return _create_model_tables(['fee_descriptions'])(cur) + [FEE_DESCRIPTION_SEED_SQL]
 
 
+_INDEX_EXISTS = ("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+                 "AND TABLE_NAME = %s AND INDEX_NAME = %s")
+
+
+def _audit_2026_build(cur):
+    """2026-11 audit: new tables, safety indexes and the guarded data corrections.
+
+    * down_payment_guards / payment_revisions / form_drafts / document_history (new tables);
+    * one guard row for the EARLIEST valid down payment of each student and term, so the
+      one-down-payment rule also covers existing data (duplicates already in the database
+      are left untouched and listed by scripts/audit_data.py for Accounting to review);
+    * UNIQUE index on payments.receipt_number - only when no duplicate O.R. exists yet;
+    * index on payments.payment_date (collection reports);
+    * existing students that the old code put on 'Passed' automatically (exam_status empty)
+      become 'Eligible for Enrollment', each change written to enrollment_audit_log."""
+    statements = _create_model_tables(['down_payment_guards', 'payment_revisions', 'form_drafts', 'document_history'])(cur)
+    statements.append(
+        "INSERT IGNORE INTO down_payment_guards (student_user_id, academic_term_id, payment_id, created_at) "
+        "SELECT d.student_user_id, d.academic_term_id, MIN(d.payment_id), NOW() FROM down_payments d "
+        "LEFT JOIN payment_reversals r ON r.payment_id = d.payment_id "
+        "WHERE d.status <> 'reversed' AND r.id IS NULL GROUP BY d.student_user_id, d.academic_term_id")
+    cur.execute(_INDEX_EXISTS, ('payments', 'uq_payments_receipt_number'))
+    if not cur.fetchone():
+        cur.execute("SELECT COUNT(*) FROM (SELECT receipt_number FROM payments WHERE receipt_number IS NOT NULL "
+                    "AND receipt_number <> '' GROUP BY receipt_number HAVING COUNT(*) > 1) d")
+        if (cur.fetchone() or [0])[0] == 0:
+            statements.append("UPDATE payments SET receipt_number = NULL WHERE receipt_number = ''")
+            statements.append("CREATE UNIQUE INDEX uq_payments_receipt_number ON payments (receipt_number)")
+    cur.execute(_INDEX_EXISTS, ('payments', 'ix_payments_payment_date'))
+    if not cur.fetchone():
+        statements.append("CREATE INDEX ix_payments_payment_date ON payments (payment_date)")
+    statements.append(
+        "INSERT INTO enrollment_audit_log (action, student_user_id, applicant_id, details, performed_by, performed_role, performed_at) "
+        "SELECT 'status_correction', a.student_user_id, a.applicant_id, "
+        "'{\"before\": \"Passed\", \"after\": \"Eligible for Enrollment\", \"reason\": \"existing student auto-assigned Passed\"}', "
+        "'migration 0012', 'system', NOW() FROM applicants a LEFT JOIN student_users su ON su.id = a.student_user_id "
+        "WHERE a.application_status = 'Passed' AND (a.exam_status IS NULL OR a.exam_status = '') "
+        "AND (a.enrollment_student_type = 'Existing' OR su.student_type = 'old')")
+    statements.append(
+        "UPDATE applicants a LEFT JOIN student_users su ON su.id = a.student_user_id "
+        "SET a.application_status = 'Eligible for Enrollment' "
+        "WHERE a.application_status = 'Passed' AND (a.exam_status IS NULL OR a.exam_status = '') "
+        "AND (a.enrollment_student_type = 'Existing' OR su.student_type = 'old')")
+    return statements
+
+
+# 2026-11 round 2: indexes for the pages that were slow, and the message lifecycle columns.
+_ROUND2_INDEXES = [
+    ('applicants', 'ix_applicants_status', '(application_status)'),
+    ('applicants', 'ix_applicants_name', '(last_name, first_name)'),
+    ('application_messages', 'ix_messages_thread', '(applicant_id, admin_role, created_at)'),
+    ('application_messages', 'ix_messages_unread', '(admin_role, sender_type, is_read)'),
+    ('registration_forms', 'ix_regforms_term_status', '(academic_term_id, status)'),
+    ('sections', 'ix_sections_program_year', '(program_id, year_level, school_year, semester)'),
+]
+
+
+def _round2_build(cur):
+    """Message columns (nullable, no data change) and missing indexes."""
+    statements = []
+    for column, ddl in (('sender_user_id', 'INT NULL'), ('edited_at', 'DATETIME NULL'),
+                        ('deleted_at', 'DATETIME NULL'), ('deleted_by', 'VARCHAR(150) NULL')):
+        cur.execute(_COLUMN_EXISTS, ('application_messages', column))
+        if not cur.fetchone():
+            statements.append(f"ALTER TABLE `application_messages` ADD COLUMN `{column}` {ddl}")
+    for column, ddl in (('category', "VARCHAR(50) NULL"), ('is_important', "TINYINT(1) NOT NULL DEFAULT 0")):
+        cur.execute(_COLUMN_EXISTS, ('announcements', column))
+        if not cur.fetchone():
+            statements.append(f"ALTER TABLE `announcements` ADD COLUMN `{column}` {ddl}")
+    for table, name, cols in _ROUND2_INDEXES:
+        cur.execute(_INDEX_EXISTS, (table, name))
+        if not cur.fetchone():
+            statements.append(f"CREATE INDEX `{name}` ON `{table}` {cols}")
+    return statements
+
+
 MIGRATIONS = [
     {
         'id': '0001_enrollment_shs_document_columns',
@@ -317,6 +393,37 @@ MIGRATIONS = [
         'build': _create_and_seed_fee_descriptions,
         'rollback_guard': "SELECT COUNT(*) FROM fee_descriptions WHERE created_by <> 'migration 0011'",
         'rollback': ["DROP TABLE IF EXISTS `fee_descriptions`"],
+    },
+    {
+        'id': '0012_audit_2026_integrity',
+        'description': ("2026-11 audit: one valid enrollment down payment per student/term (down_payment_guards), "
+                        "payment revisions with previous/revised amount (payment_revisions), server-side form "
+                        "autosave (form_drafts), replaced-document history (document_history), unique O.R. number "
+                        "and payment-date indexes, and existing students auto-set to 'Passed' corrected to "
+                        "'Eligible for Enrollment' (audited). New tables + indexes; no row is deleted."),
+        'build': _audit_2026_build,
+        'rollback_guard': "SELECT (SELECT COUNT(*) FROM payment_revisions) + (SELECT COUNT(*) FROM document_history)",
+        'rollback': [
+            "DROP TABLE IF EXISTS `document_history`",
+            "DROP TABLE IF EXISTS `form_drafts`",
+            "DROP TABLE IF EXISTS `payment_revisions`",
+            "DROP TABLE IF EXISTS `down_payment_guards`",
+        ],
+    },
+    {
+        'id': '0013_round2_messages_indexes',
+        'description': ("2026-11 round 2: application_messages gets sender_user_id, edited_at, deleted_at, "
+                        "deleted_by (15-minute edit, soft delete; history in enrollment_audit_log), "
+                        "announcements.category / is_important, and the "
+                        "indexes behind the registrar lists, sidebar counters and section filters. "
+                        "Nullable columns + indexes only; no row is changed or deleted."),
+        'build': _round2_build,
+        'rollback_guard': "SELECT COUNT(*) FROM application_messages WHERE edited_at IS NOT NULL OR deleted_at IS NOT NULL",
+        'rollback': [
+            "ALTER TABLE `application_messages` DROP COLUMN `deleted_by`, DROP COLUMN `deleted_at`, "
+            "DROP COLUMN `edited_at`, DROP COLUMN `sender_user_id`",
+            "ALTER TABLE `announcements` DROP COLUMN `is_important`, DROP COLUMN `category`",
+        ] + [f"DROP INDEX `{n}` ON `{t}`" for t, n, _ in _ROUND2_INDEXES],
     },
 ]
 

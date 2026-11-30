@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>My Documents - {{ INSTITUTION_NAME }}</title>
+    <link rel="icon" href="{{ url_for('static', filename='logopgpc.png') }}">
+    <script src="https://cdn.tailwindcss.com/3.4.1"></script>
+    <link href="https://cdn.jsdelivr.net/npm/remixicon@4.5.0/fonts/remixicon.css" rel="stylesheet">
+    <style>input[type=file]{font-size:16px}</style>
+    {% include '_csrf.html' %}
+</head>
+<body class="bg-slate-50 min-h-screen">
+<header class="bg-white border-b border-gray-200">
+    <div class="max-w-3xl mx-auto px-4 h-16 flex items-center gap-3">
+        <a href="{{ url_for('views.application_status_page') }}" class="p-2 -ml-2 text-gray-600 hover:text-blue-700" aria-label="Back to dashboard"><i class="ri-arrow-left-line text-xl"></i></a>
+        <img src="{{ url_for('static', filename='logopgpc.png') }}" alt="" class="w-8 h-8 object-contain">
+        <h1 class="font-semibold text-gray-800">My Documents</h1>
+    </div>
+</header>
+<main class="max-w-3xl mx-auto p-4 space-y-4">
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for c, m in messages %}
+    <div class="p-3 rounded-lg text-sm {{ 'bg-green-50 text-green-800' if c == 'success' else ('bg-red-50 text-red-800' if c == 'danger' else 'bg-blue-50 text-blue-800') }}" role="status">{{ m }}</div>
+    {% endfor %}{% endwith %}
+    <p class="text-sm text-gray-600">
+        {% if existing %}As an <strong>existing student</strong>, your documents are optional: a missing optional document does not stop your enrollment.
+        {% else %}Documents marked <strong>Required</strong> must be on file before your application can be processed.{% endif %}
+        {% if not can_upload %}<br><span class="text-orange-700">At your current status ({{ application.application_status }}) documents can only be changed by the Registrar's Office.</span>{% endif %}
+    </p>
+    {% for stage, title in [('application', 'Admission documents'), ('enrollment', 'Enrollment documents')] %}
+    <section class="bg-white rounded-xl border border-gray-200 shadow-sm">
+        <h2 class="px-4 py-3 border-b border-gray-100 font-semibold text-gray-800">{{ title }}</h2>
+        <ul class="divide-y divide-gray-100">
+        {% for d in items if d.stage == stage %}
+            <li class="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div class="flex-1 min-w-0">
+                    <p class="font-medium text-gray-800">{{ d.label }}
+                        {% if d.required %}<span class="ml-1 text-xs font-semibold text-red-700 bg-red-50 px-2 py-0.5 rounded-full">Required</span>
+                        {% else %}<span class="ml-1 text-xs font-semibold text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">Optional</span>{% endif %}</p>
+                    <p class="text-xs mt-1 {{ 'text-green-700' if d.uploaded else ('text-red-700' if d.required else 'text-gray-500') }}">
+                        {% if d.uploaded %}<i class="ri-checkbox-circle-line"></i> On file: {{ d.filename }}
+                        {% else %}<i class="ri-information-line"></i> Not uploaded yet{% endif %}</p>
+                </div>
+                {% if can_upload %}
+                <form method="POST" enctype="multipart/form-data" class="flex flex-col sm:flex-row gap-2 sm:items-center">
+                    <input type="hidden" name="doc_key" value="{{ d.key }}">
+                    <label class="sr-only" for="f-{{ d.key }}">File for {{ d.label }}</label>
+                    <input id="f-{{ d.key }}" type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required class="text-sm max-w-full">
+                    <button class="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg {{ 'bg-white border border-gray-300 text-gray-700' if d.uploaded else 'bg-blue-600 text-white' }}"
+                            {% if d.uploaded %}onclick="return confirm('Replace your current {{ d.label|e }}? The previous file is kept by the Registrar.')"{% endif %}>{{ 'Replace' if d.uploaded else 'Upload' }}</button>
+                </form>
+                {% endif %}
+            </li>
+        {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
+    <p class="text-xs text-gray-500">PDF, JPG, PNG or WEBP, up to 5 MB. The file content is checked; renamed files of another type are refused.</p>
+</main>
+</body>
+</html>

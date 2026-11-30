@@ -13,6 +13,9 @@ from sqlalchemy.dialects import mysql as _mysql
 
 # Uploaded documents/photos: uploads are capped at 5 MB, plain BLOB holds only
 # 64 KB on MySQL/MariaDB (P1-12, migration 0002), so use MEDIUMBLOB (16 MB).
+# 2026-11 audit (round 2, 2.1): Applicant BLOBs are deferred - list pages loaded every
+# student's documents and photo (MBs per row) although they only show names.
+import sqlalchemy.orm as _sa_orm  # noqa: E402
 _DOC_BLOB = db.LargeBinary().with_variant(_mysql.MEDIUMBLOB(), 'mysql', 'mariadb')
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -886,6 +889,77 @@ class DownPayment(db.Model):
 DOWN_PAYMENT_TABLES = ['down_payments']
 
 
+class DownPaymentGuard(db.Model):
+    """2026-11 audit (2.1): at most ONE valid enrollment down payment per student and term,
+    enforced by the primary key. The row is removed when that down payment is reversed
+    (the down_payments / payments rows themselves are never deleted)."""
+    __tablename__ = 'down_payment_guards'
+
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='CASCADE'), primary_key=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='CASCADE'), primary_key=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey('payments.id', ondelete='CASCADE'), nullable=False, unique=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class PaymentRevision(db.Model):
+    """2026-11 audit (2.2): a corrected payment amount. The original payment is kept, a
+    contra entry reverses it (payment_reversals) and the corrected amount is a new payment.
+    This row ties the three together with the previous/revised amount, reason, user, time."""
+    __tablename__ = 'payment_revisions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    original_payment_id = db.Column(db.Integer, db.ForeignKey('payments.id', ondelete='RESTRICT'), nullable=False, unique=True)
+    reversal_payment_id = db.Column(db.Integer, db.ForeignKey('payments.id', ondelete='RESTRICT'), nullable=False, unique=True)
+    new_payment_id = db.Column(db.Integer, db.ForeignKey('payments.id', ondelete='RESTRICT'), nullable=False, unique=True)
+    previous_amount = db.Column(db.Numeric(12, 2), nullable=False)
+    revised_amount = db.Column(db.Numeric(12, 2), nullable=False)
+    reason = db.Column(db.String(255), nullable=False)
+    revised_by = db.Column(db.String(150), nullable=False)
+    revised_role = db.Column(db.String(30))
+    revised_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class FormDraft(db.Model):
+    """2026-11 audit (6.1): server-side autosave of a student's admission/enrollment form.
+    One draft per student account and form; deleted when the form is submitted."""
+    __tablename__ = 'form_drafts'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='CASCADE'), nullable=False)
+    form_key = db.Column(db.String(40), nullable=False)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='CASCADE'), nullable=True)
+    data = db.Column(db.Text, nullable=False)
+    revision = db.Column(db.Integer, nullable=False, default=1, server_default=_sa.text('1'))
+    updated_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.UniqueConstraint('student_user_id', 'form_key', name='uq_form_draft'), _INNODB)
+
+
+class DocumentHistory(db.Model):
+    """2026-11 audit (5): the previous file of a student document column, kept when the
+    document is replaced (the applicants row only holds the current file)."""
+    __tablename__ = 'document_history'
+
+    id = db.Column(db.Integer, primary_key=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='CASCADE'), nullable=False, index=True)
+    column_prefix = db.Column(db.String(60), nullable=False)
+    file_data = db.Column(db.LargeBinary(length=16777215), nullable=False)
+    filename = db.Column(db.String(255))
+    mimetype = db.Column(db.String(100))
+    replaced_by = db.Column(db.String(150), nullable=False)
+    replaced_role = db.Column(db.String(30))
+    replaced_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+AUDIT_2026_TABLES = ['down_payment_guards', 'payment_revisions', 'form_drafts', 'document_history']
+
+
 # =========================================================
 # FEE DESCRIPTIONS (the dropdown of the batch assessment form)
 # =========================================================
@@ -1155,15 +1229,15 @@ class Applicant(db.Model):
     tertiary_course = db.Column(db.Text)
     tertiary_year_from = db.Column(db.String(10))
     tertiary_year_to = db.Column(db.String(10))
-    photo = db.Column(_DOC_BLOB)
+    photo = _sa_orm.deferred(db.Column(_DOC_BLOB))
     photo_mimetype = db.Column(db.String(100))
-    shs_diploma_file = db.Column(_DOC_BLOB)
+    shs_diploma_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     shs_diploma_filename = db.Column(db.String(255))
     shs_diploma_mimetype = db.Column(db.String(100))
-    shs_card_file = db.Column(_DOC_BLOB)
+    shs_card_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     shs_card_filename = db.Column(db.String(255))
     shs_card_mimetype = db.Column(db.String(100))
-    birth_certificate_file = db.Column(_DOC_BLOB)
+    birth_certificate_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     birth_certificate_filename = db.Column(db.String(255))
     birth_certificate_mimetype = db.Column(db.String(100))
     application_status = db.Column(db.String(50), default='Pending', nullable=False)
@@ -1226,25 +1300,25 @@ class Applicant(db.Model):
     inventory_emergency_contact_name = db.Column(db.String(255))
     inventory_emergency_contact_number = db.Column(db.String(255))
     inventory_emergency_contact_relationship = db.Column(db.String(255))
-    enrollment_good_moral_file = db.Column(_DOC_BLOB)
+    enrollment_good_moral_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_good_moral_filename = db.Column(db.String(255))
     enrollment_good_moral_mimetype = db.Column(db.String(100))
-    enrollment_psa_birth_file = db.Column(_DOC_BLOB)
+    enrollment_psa_birth_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_psa_birth_filename = db.Column(db.String(255))
     enrollment_psa_birth_mimetype = db.Column(db.String(100))
-    enrollment_photos_2x2_file = db.Column(_DOC_BLOB)
+    enrollment_photos_2x2_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_photos_2x2_filename = db.Column(db.String(255))
     enrollment_photos_2x2_mimetype = db.Column(db.String(100))
-    enrollment_entrance_fee_proof_file = db.Column(_DOC_BLOB)
+    enrollment_entrance_fee_proof_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_entrance_fee_proof_filename = db.Column(db.String(255))
     enrollment_entrance_fee_proof_mimetype = db.Column(db.String(100))
-    enrollment_voters_id_file = db.Column(_DOC_BLOB)
+    enrollment_voters_id_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_voters_id_filename = db.Column(db.String(255))
     enrollment_voters_id_mimetype = db.Column(db.String(100))
-    enrollment_cbs_file = db.Column(_DOC_BLOB)
+    enrollment_cbs_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_cbs_filename = db.Column(db.String(255))
     enrollment_cbs_mimetype = db.Column(db.String(100))
-    enrollment_brgy_cert_file = db.Column(_DOC_BLOB)
+    enrollment_brgy_cert_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     enrollment_brgy_cert_filename = db.Column(db.String(255))
     enrollment_brgy_cert_mimetype = db.Column(db.String(100))
     # NOTE (P1-03): the columns enrollment_shs_card_{file,filename,mimetype} and
@@ -1260,7 +1334,7 @@ class Applicant(db.Model):
     is_approved_by_dean = db.Column(db.Boolean, default=False, nullable=False)
     dean_approval_date = db.Column(db.DateTime)
     section_id = db.Column(db.Integer, db.ForeignKey('sections.id'))
-    pwd_id_file = db.Column(_DOC_BLOB)
+    pwd_id_file = _sa_orm.deferred(db.Column(_DOC_BLOB))
     pwd_id_filename = db.Column(db.String(255))
     pwd_id_mimetype = db.Column(db.String(100))
     is_section_permanent = db.Column(db.Boolean, default=False)
@@ -1303,6 +1377,11 @@ class ApplicationMessage(db.Model):
     message_text = db.Column(db.Text, nullable=False)
     is_read = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+    # migration 0013: who sent it, 15-minute edit and soft delete (website/messaging.py)
+    sender_user_id = db.Column(db.Integer)          # student_users.id or system_users.id, by sender_type
+    edited_at = db.Column(db.DateTime)
+    deleted_at = db.Column(db.DateTime)
+    deleted_by = db.Column(db.String(150))
 
 
 class StudentGrade(db.Model):
@@ -1413,6 +1492,9 @@ class Announcement(db.Model):
     image_filename = db.Column(db.String(255))
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'))
     timestamp = db.Column(db.DateTime)
+    # migration 0013 (website/announcements.py)
+    category = db.Column(db.String(50))
+    is_important = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
 
     def __repr__(self):
         return f'<Announcement {self.title}>'

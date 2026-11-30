@@ -22,12 +22,24 @@
         
         <div>
             <label for="title" class="block text-sm font-medium text-gray-700">Title</label>
-            <input type="text" name="title" id="title" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm" value="{{ announcement.title if announcement else '' }}" required>
+            <input type="text" name="title" id="title" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm" value="{{ announcement.title if announcement else '' }}" required maxlength="255">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+                <label for="category" class="block text-sm font-medium text-gray-700">Category</label>
+                <select name="category" id="category" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                    {% for c in categories or ['Announcement'] %}<option value="{{ c }}" {% if (announcement.category if announcement and announcement.category else 'Announcement') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="flex items-end pb-2">
+                <label class="inline-flex items-center gap-2 text-sm text-gray-900"><input type="checkbox" name="is_important" value="1" class="h-4 w-4 text-primary border-gray-300 rounded" {% if announcement and announcement.is_important %}checked{% endif %}> Mark as important (highlighted and listed first)</label>
+            </div>
         </div>
 
         <div>
             <label for="content" class="block text-sm font-medium text-gray-700">Content</label>
-            <textarea name="content" id="content" rows="5" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm" required>{{ announcement.content if announcement else '' }}</textarea>
+            <textarea name="content" id="content" rows="8" maxlength="20000" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm" required>{{ announcement.content if announcement else '' }}</textarea>
         </div>
 
         <div>

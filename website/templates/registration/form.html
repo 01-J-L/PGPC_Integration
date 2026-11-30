@@ -40,6 +40,12 @@
         <a href="{{ url_for('auth.admin_enrollment_review_page', applicant_id=a.applicant_id, term_id=f.academic_term_id) }}" class="{{ btn_secondary() }}"><i class="ri-user-search-line mr-2"></i>Enrollment review</a>
         {% if editable %}
         <button type="button" class="{{ btn_secondary() }}" onclick="document.getElementById('class-dialog').showModal()"><i class="ri-exchange-line mr-2"></i>Mark {{ 'Irregular' if f.classification == 'Regular' else 'Regular' }}</button>
+        {% if f.classification == 'Regular' %}
+        <form method="POST" action="{{ url_for('registration.classification', form_id=f.id) }}" onsubmit="return confirm('Replace the subjects with the regular curriculum load of the term? Chosen sections are kept where possible.')">
+            <input type="hidden" name="classification" value="Regular"><input type="hidden" name="reason" value="Rebuild regular load">
+            <button class="{{ btn_secondary() }}" title="Put back exactly the curriculum subjects of the term"><i class="ri-refresh-line mr-2"></i>Rebuild regular load</button>
+        </form>
+        {% endif %}
         <form method="POST" action="{{ url_for('registration.block_section', form_id=f.id) }}" class="flex flex-wrap gap-2">
             <label for="block-sec" class="sr-only">Home section</label>
             <select id="block-sec" name="section_id" class="{{ input_class() }} w-44 max-w-full">

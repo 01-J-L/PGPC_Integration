@@ -519,6 +519,53 @@
         object-fit: cover;
     }
 
+    /* 2026-11 audit (6.2): the courses are a responsive grid - 4 cards per row on large
+       desktops, 3 on laptops, 2 on tablets, 1 (or 2 on wide phones) on mobile. Cards in
+       a row share one height; images keep a 16:10 proportion. */
+    .programs .programs-grid {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 0 16px 50px;
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 24px;
+        align-items: stretch;
+    }
+    /* Round 3: the courses are a carousel on EVERY screen - 1 card per view on phones
+       (swipe), 2 on tablets, 3 on small laptops and 4 on desktops - with prev/next
+       arrows and dots. Native scroll-snap: works on iOS Safari and Android without a library. */
+    .programs .carousel { position: relative; max-width: 1320px; margin: 0 auto; padding: 0 16px; }
+    .programs .programs-grid {
+        display: flex; overflow-x: auto; overflow-y: hidden; gap: 16px; max-width: none; margin: 0;
+        scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+        scroll-behavior: smooth; padding: 6px 2px 18px; scrollbar-width: none;
+    }
+    .programs .programs-grid::-webkit-scrollbar { display: none; }
+    .programs .programs-grid .program-cell { flex: 0 0 85%; scroll-snap-align: start; }
+    .programs .programs-grid .program-cell.reveal-on-scroll { opacity: 1; transform: none; }
+    .programs .programs-grid .empty { flex: 1 0 100%; }
+    @media (max-width: 767.98px) { .programs .programs-grid .program-cell { scroll-snap-align: center; scroll-snap-stop: always; } }
+    @media (min-width: 768px) { .programs .programs-grid { gap: 20px; } .programs .programs-grid .program-cell { flex-basis: calc((100% - 20px) / 2); } }
+    @media (min-width: 992px) { .programs .programs-grid .program-cell { flex-basis: calc((100% - 40px) / 3); } }
+    @media (min-width: 1200px) { .programs .programs-grid { gap: 24px; } .programs .programs-grid .program-cell { flex-basis: calc((100% - 72px) / 4); } }
+    .programs .carousel-btn { display: none; position: absolute; top: 42%; transform: translateY(-50%); z-index: 3; width: 44px; height: 44px;
+        border-radius: 50%; border: 1px solid #dbe3f0; background: #fff; color: #1e3a8a; font-size: 30px; line-height: 1; padding-bottom: 4px; cursor: pointer;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, .12); align-items: center; justify-content: center; }
+    .programs .carousel-btn:hover { background: #1e3a8a; color: #fff; }
+    .programs .carousel-btn[disabled] { opacity: .35; cursor: default; background: #fff; color: #1e3a8a; }
+    .programs .carousel-btn.prev { left: -6px; } .programs .carousel-btn.next { right: -6px; }
+    @media (min-width: 768px) { .programs .carousel.scrollable .carousel-btn { display: inline-flex; } }
+    .programs .program-dots { display: flex; justify-content: center; gap: 8px; padding: 0 16px 40px; }
+    .programs .program-dots button { width: 10px; height: 10px; border-radius: 50%; border: 0; padding: 0; background: #cbd5e1; cursor: pointer; }
+    .programs .program-dots button[aria-current="true"] { background: #1e3a8a; width: 22px; border-radius: 5px; }
+    .programs .program-dots:empty { display: none; }
+    .programs .programs-grid .program-cell { display: flex; min-width: 0; }
+    .programs .programs-grid .card { max-width: none; }
+    .programs .programs-grid .card img { height: auto; aspect-ratio: 16 / 10; }
+    .programs .programs-grid .card-content { padding: 20px; }
+    .programs .programs-grid .card-content p { min-height: 0; }
+    .programs .programs-grid .empty { grid-column: 1 / -1; text-align: center; }
+
     .programs .card-content {
         padding: 24px;
         flex-grow: 1;
@@ -608,6 +655,17 @@
         font-weight: 600;
     }
 
+    /* Round 2 (8.2): important announcements stand out; long text is clamped on the card */
+    .announcements .card.is-important { border: 2px solid #dc2626; border-bottom-width: 4px; }
+    .announcements .announcement-tag.important { background: #fee2e2; color: #b91c1c; }
+    .announcements .announcement-meta { flex-wrap: wrap; gap: 6px; }
+    .announcements .announcement-excerpt { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    .announcements .card-content h3 { overflow-wrap: anywhere; }
+    .announcements .card img { height: auto; aspect-ratio: 16 / 10; }
+    .announcements .card-content { display: flex; flex-direction: column; flex: 1; }
+    .announcements .announcement-more { margin-top: auto; padding-top: 12px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--primary); text-decoration: none; }
+    .announcements .announcement-more:hover { text-decoration: underline; }
+    @media (max-width: 640px) { .announcements .card { max-width: none; } }
     .announcements .announcement-date {
         color: var(--text-light);
         font-size: 0.875rem;
@@ -1330,13 +1388,14 @@
         <p class="section-subtitle">Discover a wide range of programs designed to equip you with the skills for a
             successful future.</p>
     </div>
-    <div class="swiper programs-slider">
-        <div class="swiper-wrapper">
+    <div class="carousel" id="programs-carousel">
+    <button type="button" class="carousel-btn prev" aria-label="Previous programs" aria-controls="programs-track"><span aria-hidden="true">&#8249;</span></button>
+    <div class="programs-grid" id="programs-track" tabindex="0" aria-label="Academic programs" aria-roledescription="carousel">
             {% for program in programs %}
-            <div class="swiper-slide reveal-on-scroll">
+            <div class="program-cell reveal-on-scroll">
                 <div class="card">
                     <img src="{{ url_for('static', filename='images/uploads/' + program.hero_image_filename) if program.hero_image_filename else url_for('static', filename='images/default_program_hero.jpg') }}"
-                        alt="{{ program.title }}">
+                        alt="{{ program.title }}" loading="lazy" width="320" height="200">
                     <div class="card-content">
                         <h3>{{ program.title }}</h3>
                         <p>
@@ -1350,12 +1409,73 @@
                 </div>
             </div>
             {% else %}
-            <p style="text-align: center; width: 100%;">No programs are currently available.</p>
+            <p class="empty">No programs are currently available.</p>
             {% endfor %}
-        </div>
-        <div class="swiper-pagination"></div>
     </div>
+    <button type="button" class="carousel-btn next" aria-label="Next programs" aria-controls="programs-track"><span aria-hidden="true">&#8250;</span></button>
+    </div>
+    {% if programs|length > 1 %}<div class="program-dots" role="tablist" aria-label="Choose a page of programs"></div>{% endif %}
 </div>
+<script>
+// Round 3: one carousel for every screen size. Dots = pages (1 card per page on phones,
+// 2 / 3 / 4 on wider screens); arrows and dots move one page; the swipe updates both.
+(function () {
+    var box = document.getElementById('programs-carousel');
+    var track = document.getElementById('programs-track');
+    var dots = document.querySelector('.programs .program-dots');
+    if (!box || !track) return;
+    var cells = Array.prototype.slice.call(track.querySelectorAll('.program-cell'));
+    var prev = box.querySelector('.carousel-btn.prev'), next = box.querySelector('.carousel-btn.next');
+    function perView() {
+        if (!cells.length) return 1;
+        var w = cells[0].getBoundingClientRect().width || 1;
+        return Math.max(1, Math.round((track.clientWidth + 1) / w - 0.15));
+    }
+    function pages() { return Math.max(1, Math.ceil(cells.length / perView())); }
+    function current() {
+        var pv = perView(), first = 0, best = Infinity;
+        cells.forEach(function (c, i) { var d = Math.abs(c.offsetLeft - track.offsetLeft - track.scrollLeft); if (d < best) { best = d; first = i; } });
+        if (track.scrollLeft + track.clientWidth >= track.scrollWidth - 4) return pages() - 1;
+        return Math.min(pages() - 1, Math.round(first / pv));
+    }
+    function go(page) {
+        var pv = perView(), i = Math.max(0, Math.min(cells.length - 1, page * pv));
+        track.scrollTo({ left: cells[i].offsetLeft - track.offsetLeft, behavior: 'smooth' });
+    }
+    function build() {
+        if (!dots) return;
+        var n = pages();
+        if (dots.children.length !== n) {
+            dots.innerHTML = '';
+            for (var p = 0; p < n && n > 1; p++) {
+                var b = document.createElement('button');
+                b.type = 'button'; b.setAttribute('role', 'tab');
+                b.setAttribute('aria-label', 'Programs page ' + (p + 1) + ' of ' + n);
+                (function (page) { b.addEventListener('click', function () { go(page); }); })(p);
+                dots.appendChild(b);
+            }
+        }
+        update();
+    }
+    function update() {
+        var cur = current(), n = pages();
+        if (dots) Array.prototype.forEach.call(dots.children, function (b, i) { b.setAttribute('aria-current', i === cur ? 'true' : 'false'); });
+        box.classList.toggle('scrollable', n > 1);
+        if (prev) prev.disabled = cur <= 0;
+        if (next) next.disabled = cur >= n - 1;
+    }
+    if (prev) prev.addEventListener('click', function () { go(current() - 1); });
+    if (next) next.addEventListener('click', function () { go(current() + 1); });
+    track.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(current() + 1); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(current() - 1); }
+    });
+    var raf = null;
+    track.addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(function () { raf = null; update(); }); }, { passive: true });
+    window.addEventListener('resize', build);
+    build();
+})();
+</script>
 
 
 <!-- Admission Process Section -->
@@ -1393,19 +1513,24 @@
         <div class="swiper-wrapper">
             {% for announcement in announcements %}
             <div class="swiper-slide reveal-on-scroll">
-                <div class="card">
-                    <img src="{{ url_for('static', filename='images/uploads/' + announcement.image_filename) if announcement.image_filename else url_for('static', filename='images/default_announcement.jpg') }}"
-                        alt="{{ announcement.title }}">
+                <article class="card{{ ' is-important' if announcement.is_important }}">
+                    {% if announcement.image_filename %}
+                    <img src="{{ url_for('static', filename='images/uploads/' + announcement.image_filename) }}"
+                        alt="" loading="lazy" width="350" height="200">
+                    {% endif %}
                     <div class="card-content">
                         <div class="announcement-meta">
-                            <span class="announcement-tag">Announcement</span>
-                            <span class="announcement-date">{{ announcement.created_at.strftime('%B %d, %Y') if
-                                announcement.created_at }}</span>
+                            {% if announcement.is_important %}<span class="announcement-tag important"><i class="ri-alarm-warning-line"></i> Important</span>{% endif %}
+                            <span class="announcement-tag">{{ announcement.category }}</span>
+                            <time class="announcement-date" datetime="{{ announcement.created_at.strftime('%Y-%m-%d') if announcement.created_at }}">{{ announcement.created_at.strftime('%B %d, %Y') if announcement.created_at }}</time>
                         </div>
                         <h3>{{ announcement.title }}</h3>
-                        <p>{{ announcement.content | striptags }}</p>
+                        <p class="announcement-excerpt">{{ announcement.excerpt }}</p>
+                        <a href="{{ url_for('views.announcement_detail', announcement_id=announcement.id) }}" class="program-button-link announcement-more">
+                            {{ 'Read more' if announcement.truncated or announcement.image_filename else 'View details' }} <i class="ri-arrow-right-line icon"></i>
+                        </a>
                     </div>
-                </div>
+                </article>
             </div>
             {% else %}
             <p style="text-align: center; width: 100%;">No announcements are currently available.</p>
@@ -1623,7 +1748,7 @@
                     });
                 }
             };
-            createSlider('.programs-slider');
+            createSlider('.programs-slider');   // the courses are now a grid; kept harmless if absent
             createSlider('.announcements-slider');
         }
 

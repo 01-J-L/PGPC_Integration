@@ -12,6 +12,7 @@ from website.models import AcademicTerm
 from website.curriculum.service import Actor
 from website.checkin import service
 from website.checkin.service import CheckinError
+from website.checkin import filters as cfilters
 
 checkin = Blueprint('checkin', __name__)
 
@@ -39,10 +40,11 @@ def queue():
     if session.get('user_role') not in service.CHECKIN_ROLES:
         return redirect(url_for('auth.admin_login'))
     term = service.active_term()
-    only = request.args.get('state') or None
-    search = (request.args.get('q') or '').strip()
-    rows = service.queue(term, only, search=search) if term else []
-    return render_template('checkin/queue.html', rows=rows, term=term, state=only or '', q=search,
+    f = cfilters.read_filters(request.args)
+    rows = service.queue(term, filters=f) if term else []
+    page = cfilters.paginate(rows, request.args.get('page'), request.args.get('per_page') or 100)
+    return render_template('checkin/queue.html', rows=page['rows'], page=page, term=term, f=f,
+                           state=f['checklist_status'], q=f['q'], opts=cfilters.options(service.filter_option_rows()),
                            active_page='checkin_queue')
 
 
@@ -53,13 +55,22 @@ def approvals():
     if role not in service.ADMISSION_ROLES:
         return redirect(url_for('auth.admin_login'))
     term = service.active_term()
-    show = request.args.get('show') or 'pending'
-    search = (request.args.get('q') or '').strip()
-    rows = service.approvals_for(role, term, search, show) if term else []
+    f = cfilters.read_filters(request.args)
+    if 'approval_status' not in request.args and 'show' not in request.args:
+        f['approval_status'] = 'pending'          # default view: waiting for my approval
+    show = 'pending' if f['approval_status'] == 'pending' else 'all'
+    search = f['q']
+    all_rows = service.approvals_for(role, term, filters=f) if term else []
+    page = cfilters.paginate(all_rows, request.args.get('page'), request.args.get('per_page') or 100)
+    rows = page['rows']
     lines = [r for r in service.requirements() if role in r.roles and r.kind != 'regform']
-    base = {'accounting': 'accounting_base.html', 'cashier': 'cashier_base.html'}.get(role, 'admin_base.html')
-    return render_template('checkin/approvals.html', rows=rows, term=term, show=show, q=search, lines=lines,
-                           role=role, base_template=base, active_page='checklist_approvals')
+    # cashier pages use the finance layout (it has the mobile menu; cashier_base has none)
+    base = {'accounting': 'accounting_base.html', 'cashier': 'accounting_base.html'}.get(role, 'admin_base.html')
+    option_rows = service.filter_option_rows()
+    opts = cfilters.options(option_rows)
+    opts['sections'] = cfilters.section_options(option_rows, f, service.section_label)
+    return render_template('checkin/approvals.html', rows=rows, page=page, f=f, opts=opts, term=term, show=show, q=search,
+                           lines=lines, role=role, base_template=base, active_page='checklist_approvals')
 
 
 @checkin.route('/<int:applicant_id>/items/<code>/approve', methods=['POST'])
@@ -88,6 +99,12 @@ def revoke_item(applicant_id, code):
     return _back(_review_url(applicant_id))
 
 
+def _plain_error(e):
+    """A readable message for an unexpected error (finance / control-number errors carry .messages)."""
+    msgs = getattr(e, 'messages', None)
+    return ' '.join(msgs) if msgs else (str(e) or e.__class__.__name__)
+
+
 @checkin.route('/<int:applicant_id>/check-in', methods=['POST'])
 def do_check_in(applicant_id):
     if session.get('user_role') not in service.CHECKIN_ROLES:
@@ -97,7 +114,14 @@ def do_check_in(applicant_id):
         res = service.check_in(_actor(), applicant_id, term_id, request.form.get('manual_section_id'))
         db.session.commit()
     except CheckinError as e:
+        db.session.rollback()
         _fail(e)
+        return _back(_review_url(applicant_id, term_id))
+    except Exception as e:      # round 3 (QA): never a 500 page; nothing is half-saved
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        flash('The check-in could not be completed and nothing was changed: %s' % _plain_error(e), 'danger')
         return _back(_review_url(applicant_id, term_id))
     notify_enrolled(res)
     flash('%s is checked in and officially enrolled. Control No. %s.%s%s' % (
@@ -135,8 +159,41 @@ def requirements():
             _fail(e)
         return redirect(url_for('checkin.requirements'))
     return render_template('checkin/requirements.html', reqs=service.requirements(include_inactive=True),
+                           rows={r['req'].id: r for r in service.requirement_rows()},
                            roles=service.ADMISSION_ROLES, kinds=service.KINDS, applies=service.APPLIES,
                            active_page='checkin_requirements')
+
+
+@checkin.route('/requirements/<int:requirement_id>/delete', methods=['POST'])
+def delete_requirement(requirement_id):
+    if session.get('user_role') != 'admin':
+        flash('Only an administrator can change the enrollment checklist.', 'danger')
+        return redirect(url_for('auth.admin_login'))
+    try:
+        snap = service.delete_requirement(_actor(), requirement_id)
+        db.session.commit()
+        flash('Checklist item "%s" deleted.' % snap['label'], 'success')
+    except CheckinError as e:
+        _fail(e)
+    return redirect(url_for('checkin.requirements'))
+
+
+@checkin.route('/requirements/<int:requirement_id>/<action>', methods=['POST'])
+def archive_requirement(requirement_id, action):
+    if session.get('user_role') != 'admin':
+        flash('Only an administrator can change the enrollment checklist.', 'danger')
+        return redirect(url_for('auth.admin_login'))
+    if action not in ('archive', 'restore'):
+        flash('Unknown action.', 'danger')
+        return redirect(url_for('checkin.requirements'))
+    try:
+        req = service.set_requirement_archived(_actor(), requirement_id, archived=(action == 'archive'))
+        db.session.commit()
+        flash('Checklist item "%s" %s.' % (req.label, 'archived (switched off); its approvals are kept' if action == 'archive'
+                                           else 'restored'), 'success')
+    except CheckinError as e:
+        _fail(e)
+    return redirect(url_for('checkin.requirements'))
 
 
 def notify_enrolled(res):

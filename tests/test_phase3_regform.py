@@ -255,8 +255,12 @@ def test_unverifiable_requirement_needs_registrar_confirmation(client, dbx, worl
 
 def test_regular_subjects_with_free_text_requirement_are_not_auto_added_for_irregulars(client, dbx, world):
     s = student_in(dbx, world, year_level='2nd Year', section='2A')
+    # 2026-11 audit (3.1): a student is Irregular because of a FAILED subject on record, not
+    # because no grades are encoded (that alone now gives Regular with a note to verify)
+    grade(dbx, world, s, 'A 101', 'Failed', g=5.0)
     login_as(client, 'registrar')
-    fid = create(client, s, world['t1'])          # nothing passed -> irregular
+    fid = create(client, s, world['t1'])
+    assert dbx.one("SELECT classification FROM registration_forms WHERE id=%s", (fid,))['classification'] == 'Irregular'
     assert full(world, 'B 202') not in lines(dbx, fid)
 
 

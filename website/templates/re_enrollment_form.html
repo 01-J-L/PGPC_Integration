@@ -127,5 +127,14 @@
             });
         }
     </script>
+
+<script src="{{ url_for('static', filename='js/form_autosave.js') }}"></script>
+<script>
+  /* 2026-11 audit (6.1): autosave + draft recovery (server-side, per student account) */
+  document.addEventListener('DOMContentLoaded', function () {
+    var f = document.querySelector('form[action*="/submit-re-enrollment/"]');
+    if (f && window.PGPCAutosave) PGPCAutosave.init({ form: f, key: 're_enrollment', url: '{{ url_for('auth.student_form_draft', form_key='re_enrollment') }}', applicantId: {{ application.applicant_id }} });
+  });
+</script>
 </body>
 {% endblock %}

@@ -22,8 +22,8 @@
             <div class="max-w-[70%] p-3 rounded-xl text-sm 
                 {{ 'bg-indigo-600 text-white rounded-tr-none' if msg.sender_type == 'admin' else 'bg-gray-100 text-gray-800 rounded-tl-none' }}">
                 <p class="text-[9px] font-bold mb-1 opacity-75 uppercase">{{ msg.sender_name }}</p>
-                <p>{{ msg.message_text }}</p>
-                <span class="text-[9px] block mt-1 opacity-50">{{ msg.created_at.strftime('%H:%M') }}</span>
+                <p class="whitespace-pre-line break-words">{{ msg.message_text }}</p>
+                <span class="text-[9px] block mt-1 opacity-70">{{ msg.created_at.strftime('%b %d, %H:%M') }}{% include '_message_actions.html' %}</span>
             </div>
         </div>
         {% endfor %}
@@ -31,7 +31,7 @@
 
     <!-- Form -->
     <form method="POST" class="p-4 border-t flex gap-3">
-        <input type="text" name="message" required autocomplete="off" placeholder="Type a reply..." 
+        <input type="text" name="message" required maxlength="5000" autocomplete="off" placeholder="Type a reply..." 
                class="flex-1 border-gray-300 rounded-lg text-sm focus:ring-primary focus:border-primary">
         <button type="submit" class="bg-primary text-white px-6 py-2 rounded-lg font-bold text-sm hover:bg-primary/90 transition-colors">
             Send
@@ -39,6 +39,7 @@
     </form>
 </div>
 
+<script src="{{ url_for('static', filename='js/message_actions.js') }}"></script>
 <script>
     const chatContainer = document.getElementById("chat-container");
     chatContainer.scrollTop = chatContainer.scrollHeight;

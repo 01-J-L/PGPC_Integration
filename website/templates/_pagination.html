@@ -1,0 +1,12 @@
+{#- Expects page (website.checkin.filters.paginate). Keeps the other query parameters. -#}
+{% if page and page.total %}
+{% set args = request.args.to_dict() %}
+<nav class="flex flex-wrap items-center justify-between gap-2 mt-3 text-sm" aria-label="Pages">
+    <span class="text-gray-600">{{ page.first }}&ndash;{{ page.last }} of {{ page.total }}</span>
+    <div class="flex items-center gap-1">
+        {% if page.page > 1 %}{% set _ = args.update({'page': page.page - 1}) %}<a class="px-3 py-2 min-h-[40px] border border-gray-300 rounded-md bg-white hover:bg-gray-50" href="{{ url_for(request.endpoint, **args) }}">&larr; Previous</a>{% endif %}
+        <span class="px-2 text-gray-600">Page {{ page.page }} / {{ page.pages }}</span>
+        {% if page.page < page.pages %}{% set _ = args.update({'page': page.page + 1}) %}<a class="px-3 py-2 min-h-[40px] border border-gray-300 rounded-md bg-white hover:bg-gray-50" href="{{ url_for(request.endpoint, **args) }}">Next &rarr;</a>{% endif %}
+    </div>
+</nav>
+{% endif %}

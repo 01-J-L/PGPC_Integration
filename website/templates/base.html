@@ -2,7 +2,7 @@
 <html lang="en">
     <head>
         <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
         {% set site_base = (config.SITE_URL or request.url_root).rstrip('/') %}
         {% set canonical_url = site_base ~ request.path %}
         <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
@@ -92,6 +92,7 @@
 
         
     {% include '_csrf.html' %}
+    {% include '_responsive.html' %}
     {% block head %}{% endblock%}
     {% block style %}{% endblock%}
 <body>

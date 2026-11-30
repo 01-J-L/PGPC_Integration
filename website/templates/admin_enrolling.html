@@ -88,7 +88,7 @@
                     <option value="all">All Sections</option>
                     <option value="Unassigned">Unassigned</option>
                     {% for section in sections %}
-                    <option value="{{ section.section_name }}">{{ section.section_name }}</option>
+                    <option value="{{ section.id }}" data-program="{{ section.program_title or '' }}" data-year-level="{{ section.year_level }}">{{ section.label }}{% if not section.is_active %} (archived){% endif %}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -212,7 +212,7 @@
                     data-gender="{{ app.sex or '' }}"
                     data-submission-date="{{ (app.submitted_at or app.date_of_application).strftime('%Y-%m-%d') if (app.submitted_at or app.date_of_application) else '' }}"
                     data-program="{{ app.program_choice }}" data-program-id="{{ app.program_id | default('N/A') }}"
-                    data-section="{{ app.section_name or 'Unassigned' }}"
+                    data-section="{{ app.section_name or 'Unassigned' }}" data-section-id="{{ app.section_id or '' }}"
                     data-address="{{ app.permanent_address_city_municipality | lower | e if app.permanent_address_city_municipality else '' }}"
                     data-year-level="{{ app.enrollment_year_level }}" data-semester="{{ app.enrollment_semester }}"
                     data-student-type="{{ app.enrollment_student_type }}"
@@ -421,7 +421,8 @@
 
                 let sectionMatch = true;
                 if (section && section !== 'all') {
-                    if ((row.dataset.section || 'Unassigned') !== section) sectionMatch = false;
+                    // match the section by its id (names repeat across programs); 'Unassigned' = no section
+                    if (section === 'Unassigned' ? !!row.dataset.sectionId : row.dataset.sectionId !== section) sectionMatch = false;
                 }
 
                 let yearLevelMatch = true;
@@ -497,4 +498,5 @@
         sortApplications('name_asc');
     });
 </script>
+<script src="{{ url_for('static', filename='js/section_filter.js') }}"></script>
 {% endblock %}

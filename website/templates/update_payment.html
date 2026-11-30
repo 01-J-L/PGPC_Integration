@@ -121,7 +121,7 @@
                     <select id="assessment_id" name="assessment_id" required class="w-full px-3 py-2 border border-gray-300 bg-white rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary text-sm">
                         <option value="">-- Select Item to Pay --</option>
                         {% if term_summary and term_summary.down_payment_allowed %}
-                        <option value="down">Enrollment down payment &ndash; {{ term_summary.term_label }} (deducted from the Tuition Fee)</option>
+                        <option value="down" {% if term_summary.down_payment_max is not none %}data-balance="{{ term_summary.down_payment_max }}"{% endif %}>Enrollment down payment &ndash; {{ term_summary.term_label }} (deducted from the Tuition Fee{% if term_summary.down_payment_max is not none %}; at most {{ term_summary.down_payment_max|peso }}{% else %}; no Tuition Fee set up yet{% endif %})</option>
                         {% endif %}
                         {% for assessment in assessments if assessment.status != 'paid' %}
                             <option value="{{ assessment.id }}" data-balance="{{ assessment.balance }}">
@@ -136,6 +136,9 @@
                     <label for="amount" class="block text-sm font-medium text-gray-700 mb-1">Amount to Pay (₱)</label>
                     <input type="number" id="amount" name="amount" step="0.01" min="0.01" placeholder="0.00" required class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary">
                     <p class="text-xs text-gray-500 mt-1">Cannot exceed the remaining balance of the selected assessment. A down payment is taken before the fees exist and is deducted from the Tuition Fee once they do.</p>
+                    {% if term_summary and term_summary.existing_down_payment %}{% set edp = term_summary.existing_down_payment %}
+                    <p class="text-xs text-indigo-800 bg-indigo-50 rounded p-2 mt-2"><i class="ri-information-line"></i> The enrollment down payment for {{ term_summary.term_label }} is already recorded ({{ edp.amount|peso }}, payment #{{ edp.payment_id }}{% if edp.status == 'applied' %}, deducted from {{ edp.applied_to }}{% endif %}). Further payments go to the charges.</p>
+                    {% endif %}
                 </div>
 
                 <!-- Official receipt number (Phase 4) -->
@@ -198,7 +201,11 @@
         assessmentSelect.addEventListener('change', function() {
             const selectedOption = this.options[this.selectedIndex];
             const balance = parseFloat(selectedOption.getAttribute('data-balance') || 0);
-            if (balance > 0) {
+            if (balance > 0 && this.value === 'down') {
+                // down payment: capped at the Tuition Fee, but the cashier types the amount
+                amountField.value = '';
+                amountField.max = balance.toFixed(2);
+            } else if (balance > 0) {
                 amountField.value = balance.toFixed(2);
                 amountField.max = balance.toFixed(2);
             } else {
@@ -255,4 +262,4 @@
         });
     }
 </script>
-{% endblock %}
+{% endblock %}

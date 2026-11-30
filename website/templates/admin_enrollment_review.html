@@ -257,6 +257,14 @@
                     {% if not can_checkin %}disabled{% endif %}>
                     <i class="ri-check-double-line mr-2"></i> Check in &amp; Enroll
                 </button>
+                {#- Round 3 (QA): say WHY the button is disabled instead of only in a tooltip -#}
+                {% if not can_checkin and not (cl and cl.checkin) %}
+                <p class="text-xs text-orange-700" id="checkin-disabled-reason">
+                    {% if not is_active_term %}This page shows a term that is not the active term. Check-in is only possible for the active term; choose it in the term selector above.
+                    {% elif not cl %}This application is not linked to a student account.
+                    {% else %}Not ready: {{ cl.blockers|join('; ') }}.{% endif %}
+                </p>
+                {% endif %}
                 <button id="rejectBtn" {% if application.enrollment_student_type=='Existing' %}
                     title="Reject and move to 'Dropped'. Use if student is no longer continuing." {% else %}
                     title="Reject and move to 'Not Enrolled'. Use if a new student fails to complete enrollment." {%

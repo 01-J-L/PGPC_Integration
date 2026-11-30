@@ -1,0 +1,56 @@
+{% extends base_template %}
+{% block title %}Statement of Account{% endblock %}
+{% block breadcrumb %}Statement of Account{% endblock %}
+{% block page_title %}Statement of Account{% endblock %}
+{% block content %}
+<p class="text-sm text-gray-600 mb-4 max-w-4xl">Balances come from the accounting ledger: charges, discounts and <strong>valid</strong> payments (reversed payments and their reversal entries are shown under adjustments and never counted as collections). Verified and unverified payments are shown separately.</p>
+{% include 'finance/_statement_filters.html' %}
+{% set qs = request.query_string.decode() %}
+<div class="flex flex-wrap items-center justify-between gap-2 mt-4 mb-2">
+    <p class="text-sm text-gray-600">{{ rows|length }} student(s){% if rows|length >= 2000 %} (first 2,000 &ndash; narrow the filters){% endif %}</p>
+    <div class="flex gap-2">
+        <a href="?{{ qs ~ ('&' if qs else '') }}print=1" target="_blank" rel="noopener" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm bg-gray-700 text-white rounded-md hover:bg-gray-800"><i class="ri-printer-line mr-1"></i>Print</a>
+        <a href="?{{ qs ~ ('&' if qs else '') }}export=csv" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm bg-green-600 text-white rounded-md hover:bg-green-700"><i class="ri-file-excel-2-line mr-1"></i>Export CSV</a>
+    </div>
+</div>
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 table-scroll">
+<table class="min-w-full text-sm">
+    <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+        <th scope="col" class="px-3 py-2 text-left">Student</th>
+        <th scope="col" class="px-3 py-2 text-left">Program / Year</th>
+        <th scope="col" class="px-3 py-2 text-right">Previous</th>
+        <th scope="col" class="px-3 py-2 text-right">Charges</th>
+        <th scope="col" class="px-3 py-2 text-right">Discounts</th>
+        <th scope="col" class="px-3 py-2 text-right">Payments</th>
+        <th scope="col" class="px-3 py-2 text-right">Adjustments</th>
+        <th scope="col" class="px-3 py-2 text-right">Remaining</th>
+        <th scope="col" class="px-3 py-2 text-left">Status</th>
+        <th scope="col" class="px-3 py-2"><span class="sr-only">Open</span></th></tr></thead>
+    <tbody class="divide-y divide-gray-100">
+    {% for st, t in rows %}
+        <tr class="align-top">
+            <td class="px-3 py-2"><div class="font-medium text-gray-900">{{ st.last_name }}, {{ st.first_name }}</div>
+                {%- set sid = (st.old_student_id or '')|trim -%}{%- set cno = (st.control_number or '')|trim -%}
+                <div class="text-xs text-gray-500">{{ sid or cno or '—' }}{% if sid and cno and cno|upper != sid|upper %} &middot; Control No. {{ cno }}{% endif %}</div></td>
+            <td class="px-3 py-2 text-xs">{{ st.program_choice }}<div class="text-gray-500">{{ st.enrollment_year_level or '' }} &middot; {{ st.enrollment_semester or '' }} &middot; {{ st.academic_year or '' }}</div></td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.previous_balance|peso }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.charges|peso }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.discounts|peso }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.payments|peso }}<div class="text-xs text-gray-500">{{ t.verified_payments|peso }} verified{% if t.unverified_payments %}<br><span class="text-yellow-700">{{ t.unverified_payments|peso }} unverified</span>{% endif %}</div></td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{{ t.adjustments|peso }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap font-semibold {{ 'text-red-600' if t.remaining > 0 else 'text-green-700' }}">{{ t.remaining|peso }}</td>
+            <td class="px-3 py-2 text-xs">{{ t.status }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap"><a class="text-blue-700 hover:underline text-xs font-medium" href="{{ url_for('auth.admin_view_student_statement', applicant_id=st.applicant_id, date_from=f.date_from or None, date_to=f.date_to or None) }}">View</a></td>
+        </tr>
+    {% else %}
+        <tr><td colspan="10" class="px-3 py-8 text-center text-gray-500">No statements match the filters.</td></tr>
+    {% endfor %}
+    </tbody>
+    {% if rows %}<tfoot class="bg-gray-50 font-semibold"><tr>
+        <td class="px-3 py-2" colspan="2">Total</td>
+        <td class="px-3 py-2 text-right">{{ totals.previous_balance|peso }}</td><td class="px-3 py-2 text-right">{{ totals.charges|peso }}</td>
+        <td class="px-3 py-2 text-right">{{ totals.discounts|peso }}</td><td class="px-3 py-2 text-right">{{ totals.payments|peso }}</td>
+        <td class="px-3 py-2 text-right">{{ totals.adjustments|peso }}</td><td class="px-3 py-2 text-right">{{ totals.remaining|peso }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
+</table>
+</div>
+{% endblock %}

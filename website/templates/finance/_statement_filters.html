@@ -1,0 +1,24 @@
+{#- 2026-11 audit (Phase 8): filters of the Statement of Account list. Expects f, opts. -#}
+{% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white' %}
+<form method="GET" class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3 items-end" aria-label="Statement filters">
+    <div><label for="f-from" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Date From</label>
+        <input id="f-from" type="date" name="date_from" value="{{ f.date_from }}" class="{{ ic }}"></div>
+    <div><label for="f-to" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Date To</label>
+        <input id="f-to" type="date" name="date_to" value="{{ f.date_to }}" class="{{ ic }}"></div>
+    <div><label for="f-ay" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic Year</label>
+        <select id="f-ay" name="academic_year" class="{{ ic }}"><option value="">All</option>{% for y in opts.school_years %}<option value="{{ y }}" {% if f.academic_year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></div>
+    <div><label for="f-sem" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Semester</label>
+        <select id="f-sem" name="semester" class="{{ ic }}"><option value="">All</option>{% for s in opts.semesters %}<option value="{{ s }}" {% if f.semester == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label for="f-course" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Course / Program</label>
+        <select id="f-course" name="course" class="{{ ic }}"><option value="">All</option>{% for t in opts.programs %}<option value="{{ t }}" {% if f.course == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div><label for="f-yl" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Year Level</label>
+        <select id="f-yl" name="year_level" class="{{ ic }}"><option value="">All</option>{% for y in opts.year_levels %}<option value="{{ y }}" {% if f.year_level == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></div>
+    <div><label for="f-ps" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Payment Status</label>
+        <select id="f-ps" name="payment_status" class="{{ ic }}"><option value="">All</option>{% for s in opts.statuses %}<option value="{{ s }}" {% if f.payment_status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label for="f-q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Search</label>
+        <input id="f-q" type="search" name="q" value="{{ f.q }}" placeholder="Student no., control no., name, O.R." class="{{ ic }}"></div>
+    <div class="sm:col-span-2 lg:col-span-4 xl:col-span-8 flex flex-wrap gap-2 justify-end">
+        <a href="{{ url_for(request.endpoint, **(request.view_args or {})) }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50">Clear</a>
+        <button class="px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-filter-3-line mr-1"></i>Apply filters</button>
+    </div>
+</form>

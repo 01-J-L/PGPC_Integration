@@ -1,0 +1,20 @@
+{#- 2026-11 audit (9.1): generic mobile / iOS Safari fixes shared by every layout. -#}
+<style>
+    /* iOS Safari: no automatic zoom into form fields, no text inflation */
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    @media (max-width: 767px) {
+        input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { font-size: 16px !important; }
+    }
+    body { overflow-x: hidden; }
+    img, video, canvas { max-width: 100%; height: auto; }
+    /* Wide tables scroll inside their card instead of widening the page */
+    .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+    .table-scroll > table { min-width: 640px; }
+    main table { max-width: none; }
+    /* Modals and dialogs fit small screens */
+    dialog, .modal-panel { max-width: calc(100vw - 1.5rem); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+    /* Notched phones */
+    @supports (padding: env(safe-area-inset-left)) {
+        body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+    }
+</style>

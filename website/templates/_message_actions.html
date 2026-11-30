@@ -1,0 +1,10 @@
+{#- Edit / delete controls and the "Edited" badge for one chat message.
+    The server decides (msg.can_edit / msg.can_delete) and checks again on submit:
+    the 15-minute edit window, ownership and admin rights live in website/messaging.py. -#}
+{%- if msg.edited_at %}<span class="msg-edited text-[9px] italic opacity-70 ml-1" title="Edited {{ msg.edited_at.strftime('%b %d, %Y %I:%M %p') }}">Edited</span>{% endif -%}
+{%- if msg.can_edit or msg.can_delete %}
+<span class="msg-actions inline-flex gap-2 ml-2 text-[10px] opacity-80">
+    {%- if msg.can_edit %}<button type="button" class="underline hover:opacity-100" data-msg-edit="{{ msg.id }}" data-msg-text="{{ msg.message_text }}" title="You can edit a message for 15 minutes after sending">Edit</button>{% endif -%}
+    {%- if msg.can_delete %}<button type="button" class="underline hover:opacity-100" data-msg-delete="{{ msg.id }}">Delete</button>{% endif -%}
+</span>
+{%- endif %}

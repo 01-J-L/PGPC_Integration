@@ -1,0 +1,7 @@
+{#- Logout as POST + CSRF (round 2, 7.2). Use: {% set logout_class = '...' %}{% include '_logout_form.html' %}
+    The CSRF shim (_csrf.html) adds the token; the hidden field is also rendered here for
+    pages whose layout does not include the shim. -#}
+<form method="POST" action="{{ url_for('auth.logout') }}" class="logout-form" style="display:inline;margin:0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="{{ logout_class|default('btnLogin-popup btn-logout') }}">{{ logout_label|default('Logout') }}</button>
+</form>

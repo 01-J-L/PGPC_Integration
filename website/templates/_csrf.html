@@ -7,6 +7,13 @@
         (an "X-CSRFToken" header).
     Flask-WTF's CSRFProtect validates either one on the server. -#}
 <meta name="csrf-token" content="{{ csrf_token() }}">
+{%- if session.get('student_id') or session.get('user_id') %}
+<script>
+// Round 2 (7.2): a signed-in page restored from the back/forward cache is reloaded, so the
+// server decides again (after logout that is the login page, not the old form).
+window.addEventListener('pageshow', function (e) { if (e.persisted) window.location.reload(); });
+</script>
+{%- endif %}
 <script>
 (function () {
     var token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');

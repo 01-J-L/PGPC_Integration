@@ -4,7 +4,7 @@
 {% block page_title %}Enrollment Checklist Settings{% endblock %}
 {% block content %}
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
-<p class="text-sm text-gray-600 mb-4 max-w-3xl">These lines make up the checklist on every enrollment review. A student can be checked in only when every <strong>required</strong> line that applies to them is met. Turning a line off never deletes approvals already given; they are kept in the history.</p>
+<p class="text-sm text-gray-600 mb-4 max-w-3xl">Edit any line and press <strong>Save changes</strong>. A custom line that no student approval uses can be <strong>deleted</strong>; a line already used is <strong>archived</strong> instead so its history is kept. These lines make up the checklist on every enrollment review. A student can be checked in only when every <strong>required</strong> line that applies to them is met. Turning a line off never deletes approvals already given; they are kept in the history.</p>
 <div class="space-y-4">
 {% for r in reqs + [None] %}
     <form method="POST" class="bg-white p-5 rounded-xl shadow-sm border {{ 'border-gray-200' if (r is none or r.is_active) else 'border-dashed border-gray-300 opacity-80' }}" aria-label="{{ r.label if r else 'New checklist item' }}">
@@ -29,10 +29,31 @@
             <div class="md:col-span-2 flex flex-wrap items-center gap-4 text-sm">
                 <label class="flex items-center gap-1.5"><input type="checkbox" name="is_required" value="1" {% if r is none or r.is_required %}checked{% endif %}> Required</label>
                 <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" value="1" {% if r is none or r.is_active %}checked{% endif %}> Active</label>
-                <button class="ml-auto px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">{{ 'Save' if r else 'Add item' }}</button>
+                <button class="ml-auto px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">{{ 'Save changes' if r else 'Add item' }}</button>
             </div>
         </div>
+        {% if r %}{% set info = rows.get(r.id) %}
+        <div class="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-3 text-xs text-gray-500">
+            <span>{% if info and info.used %}Used by {{ info.used }} student approval(s){% else %}Not used yet{% endif %}{% if r.updated_by %} &middot; last changed by {{ r.updated_by }}{% endif %}{% if not r.is_active %} &middot; <strong class="text-gray-700">Archived</strong>{% endif %}</span>
+            <span class="ml-auto flex flex-wrap gap-2">
+            {% if info and info.can_delete %}
+                <button type="submit" form="del-{{ r.id }}" class="px-3 py-1.5 border border-red-300 text-red-700 rounded-md hover:bg-red-50">Delete</button>
+            {% elif r.is_active %}
+                <button type="submit" form="arc-{{ r.id }}" class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50">Archive</button>
+            {% else %}
+                <button type="submit" form="res-{{ r.id }}" class="px-3 py-1.5 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50">Restore</button>
+            {% endif %}
+            </span>
+        </div>
+        {% endif %}
     </form>
+    {% if r %}
+    <form id="del-{{ r.id }}" method="POST" action="{{ url_for('checkin.delete_requirement', requirement_id=r.id) }}" class="hidden"
+          onsubmit="return confirm('Delete the checklist item “{{ r.label|e }}”? This cannot be undone.');"></form>
+    <form id="arc-{{ r.id }}" method="POST" action="{{ url_for('checkin.archive_requirement', requirement_id=r.id, action='archive') }}" class="hidden"
+          onsubmit="return confirm('Archive “{{ r.label|e }}”? It is removed from new checklists; approvals already given are kept in the history.');"></form>
+    <form id="res-{{ r.id }}" method="POST" action="{{ url_for('checkin.archive_requirement', requirement_id=r.id, action='restore') }}" class="hidden"></form>
+    {% endif %}
 {% endfor %}
 </div>
 {% endblock %}

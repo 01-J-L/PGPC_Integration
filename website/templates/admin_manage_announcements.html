@@ -86,7 +86,7 @@
                     <td class="px-6 py-4 whitespace-nowrap">
                         <img src="{{ url_for('static', filename='images/uploads/' + announcement.image_filename) if announcement.image_filename else url_for('static', filename='images/default_announcement.jpg') }}" alt="{{ announcement.title }}" class="w-16 h-10 object-cover rounded">
                     </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{{ announcement.title }}</td>
+                    <td class="px-6 py-4 text-sm text-gray-900">{% if announcement.is_important %}<span class="mr-1 px-2 py-0.5 text-[10px] font-bold rounded bg-red-100 text-red-700 uppercase">Important</span>{% endif %}{{ announcement.title }}<div class="text-[11px] text-gray-500">{{ announcement.category or 'Announcement' }}</div></td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ announcement.created_at.strftime('%Y-%m-%d') if announcement.created_at }}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-center">
                         <div class="flex flex-col items-center">

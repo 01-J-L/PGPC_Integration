@@ -64,40 +64,72 @@ def _fmt_units_filter(v):
 @registration.route('/')
 @registrar_required
 def index():
+    """2026-11 audit round 2 (2.1): the list used to load every Applicant row in full
+    (including all document BLOBs), then lazily the program, applicant and subject lines
+    of each form one by one (N+1), and filtered the search in Python. Now: only the
+    columns shown are loaded, related rows come in two batched queries, the search and
+    program filters run in SQL, subject counts are one GROUP BY, and both lists are paged."""
+    from sqlalchemy import func, or_
+    from sqlalchemy.orm import contains_eager, joinedload, load_only
+    from website.models import RegistrationFormSubject
+    from website.checkin.filters import page_window
     terms = AcademicTerm.query.order_by(AcademicTerm.year_name.desc(), AcademicTerm.semester.desc()).all()
-    active = _active_term()
+    active = next((t for t in terms if t.is_active), None)
     term_id = request.args.get('term_id', type=int) or (active.id if active else (terms[0].id if terms else None))
     status = request.args.get('status') or ''
     program_id = request.args.get('program') or ''
-    q = RegistrationForm.query.filter_by(academic_term_id=term_id) if term_id else RegistrationForm.query.filter(db.false())
-    if status:
-        q = q.filter_by(status=status)
-    if program_id:
-        q = q.filter_by(program_id=program_id)
-    forms = q.join(Applicant, Applicant.applicant_id == RegistrationForm.applicant_id) \
-             .order_by(Applicant.last_name, Applicant.first_name).all()
-    # student no. / control no. / PGPC control no. / name
     search = (request.args.get('q') or '').strip()
-    from website.checkin.service import matches_search
-    if search:
-        forms = [f for f in forms if matches_search(f.applicant, search, f.control_number)]
-    # Enrolling / enrolled students of the term with no form yet
-    missing = []
+    like = '%' + search.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_') + '%' if search else None
+    shown = load_only(Applicant.applicant_id, Applicant.student_user_id, Applicant.first_name, Applicant.last_name,
+                      Applicant.old_student_id, Applicant.control_number, Applicant.program_choice,
+                      Applicant.enrollment_year_level, Applicant.application_status)
+    forms_page = {'rows': [], 'page': 1, 'pages': 1, 'per_page': 100, 'total': 0, 'first': 0, 'last': 0}
+    counts = {}
+    missing_page = dict(forms_page)
     if term_id:
-        have = {f.student_user_id for f in RegistrationForm.query.filter_by(academic_term_id=term_id).all()}
-        cand = Applicant.query.filter(Applicant.application_status.in_(['Enrolling', 'Enrolled'])) \
-                              .order_by(Applicant.last_name, Applicant.first_name).all()
-        latest = {}
-        for a in cand:
-            if a.student_user_id not in latest or a.applicant_id > latest[a.student_user_id].applicant_id:
-                latest[a.student_user_id] = a
-        missing = [a for sid, a in latest.items() if sid not in have]
+        q = RegistrationForm.query.filter(RegistrationForm.academic_term_id == term_id) \
+            .join(Applicant, Applicant.applicant_id == RegistrationForm.applicant_id) \
+            .options(contains_eager(RegistrationForm.applicant).options(shown), joinedload(RegistrationForm.program))
+        if status:
+            q = q.filter(RegistrationForm.status == status)
         if program_id:
-            title = (db.session.get(Program, program_id).title or '').strip() if db.session.get(Program, program_id) else ''
-            missing = [a for a in missing if (a.program_choice or '').strip() == title]
-        if search:
-            missing = [a for a in missing if matches_search(a, search)]
-    return render_template('registration/index.html', forms=forms, missing=missing, terms=terms, term_id=term_id,
+            q = q.filter(RegistrationForm.program_id == program_id)
+        if like:
+            q = q.filter(or_(Applicant.old_student_id.like(like), Applicant.control_number.like(like),
+                             RegistrationForm.control_number.like(like), Applicant.last_name.like(like),
+                             Applicant.first_name.like(like),
+                             func.concat(Applicant.last_name, ', ', Applicant.first_name).like(like),
+                             func.concat(Applicant.first_name, ' ', Applicant.last_name).like(like)))
+        total = q.order_by(None).count()
+        forms_page = page_window(total, request.args.get('page'), request.args.get('per_page') or 100)
+        forms_page['rows'] = q.order_by(Applicant.last_name, Applicant.first_name, RegistrationForm.id) \
+            .offset(forms_page['offset']).limit(forms_page['per_page']).all()
+        ids = [f.id for f in forms_page['rows']]
+        if ids:
+            counts = dict(db.session.query(RegistrationFormSubject.registration_form_id, func.count(RegistrationFormSubject.id))
+                          .filter(RegistrationFormSubject.registration_form_id.in_(ids))
+                          .group_by(RegistrationFormSubject.registration_form_id).all())
+        # Enrolling / enrolled students of the term with no form yet (latest application per student)
+        latest = db.session.query(func.max(Applicant.applicant_id)) \
+            .filter(Applicant.application_status.in_(['Enrolling', 'Enrolled']), Applicant.student_user_id.isnot(None)) \
+            .group_by(Applicant.student_user_id)
+        have = db.session.query(RegistrationForm.student_user_id).filter(RegistrationForm.academic_term_id == term_id)
+        mq = Applicant.query.options(shown).filter(Applicant.applicant_id.in_(latest),
+                                                   ~Applicant.student_user_id.in_(have))
+        if program_id:
+            prog = db.session.get(Program, program_id)
+            mq = mq.filter(func.trim(Applicant.program_choice) == ((prog.title or '').strip() if prog else '__none__'))
+        if like:
+            mq = mq.filter(or_(Applicant.old_student_id.like(like), Applicant.control_number.like(like),
+                               Applicant.last_name.like(like), Applicant.first_name.like(like),
+                               func.concat(Applicant.last_name, ', ', Applicant.first_name).like(like),
+                               func.concat(Applicant.first_name, ' ', Applicant.last_name).like(like)))
+        mtotal = mq.order_by(None).count()
+        missing_page = page_window(mtotal, request.args.get('mpage'), 100)
+        missing_page['rows'] = mq.order_by(Applicant.last_name, Applicant.first_name) \
+            .offset(missing_page['offset']).limit(100).all()
+    return render_template('registration/index.html', forms=forms_page['rows'], forms_page=forms_page, line_counts=counts,
+                           missing=missing_page['rows'], missing_page=missing_page, terms=terms, term_id=term_id,
                            status=status, program_id=program_id, q=search, programs=Program.query.order_by(Program.program_code).all(),
                            years=YEAR_LABELS, semesters=SEMESTER_LABELS, active_page='registration_forms')
 
@@ -161,7 +193,9 @@ def form(form_id):
             errors, warnings = service.validate_for_finalize(f, ctx)
     except RegformError as e:
         ctx_error = ' '.join(e.messages)
-    block_options = Section.query.filter_by(program_id=f.program_id, is_active=True).order_by(Section.year_level, Section.name).all()
+    from website.sections.year_rules import same_year_sections
+    block_options = same_year_sections(Section.query.filter_by(program_id=f.program_id, is_active=True)
+                                       .order_by(Section.year_level, Section.name).all(), f.year_level)
     log = RegistrationFormChange.query.filter_by(registration_form_id=f.id).order_by(RegistrationFormChange.id.desc()).limit(60).all()
     pending_ack = session.pop('regform_ack', None)
     from website.finance import service as finance
@@ -239,7 +273,16 @@ def classification(form_id):
     try:
         f = service.set_classification(form_id, _actor(), request.form.get('classification'), request.form.get('reason'))
         db.session.commit()
-        flash(f'Student marked {f.classification}.', 'success')
+        # 2026-11 audit (3.2): say right away whether the form can be finalized, and why not
+        try:
+            errors, _ = service.validate_for_finalize(f)
+        except RegformError as e:
+            errors = e.messages
+        msg = f'Student marked {f.classification}; {len(f.lines)} subject(s), {service.fmt_units(f.total_units)} units.'
+        if errors:
+            flash(msg + ' Before finalizing: ' + ' '.join(errors), 'warning')
+        else:
+            flash(msg + ' The form is ready to finalize.', 'success')
     except RegformError as e:
         _fail(e)
     return _back(form_id)
@@ -277,9 +320,29 @@ def print_form(form_id):
 
 
 def _render_print(f):
+    """Round 3: the college's official REG. FORM (website/registration/official_form.py)."""
     from datetime import datetime
+    from website.finance import service as finance
+    from website.models import EnrollmentAssessment
+    from website.registration import official_form as official
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=f.student_user_id,
+                                              academic_term_id=f.academic_term_id).first()
+    if ea is not None and ea.items:
+        items, provisional = [(i.description, i.amount) for i in ea.items], False
+    else:
+        # draft (or not yet assessed): the fees Accounting's rules will charge, marked provisional
+        try:
+            items = [(r['description'], r['amount']) for r in finance.matching_fee_rules(f)]
+        except Exception:
+            items = []
+        provisional = True
+    fees, fee_total = official.fee_rows(items)
+    copies = official.COPIES if request.args.get('copies') != 'student' else official.COPIES[:1]
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
-                           section_label=service.section_label, printed_at=datetime.now())
+                           section_label=service.section_label, printed_at=datetime.now(), official=official,
+                           fees=fees, fee_total=fee_total, fees_provisional=provisional, copies=copies,
+                           residency=official.residency_label(finance.residency_of(f.applicant)),
+                           with_permit=request.args.get('permit', '1') != '0')
 
 
 # ---------------------------------------------------------------------------

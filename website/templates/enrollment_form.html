@@ -211,7 +211,7 @@
                         <h3 class="font-semibold text-gray-800 mb-3">5. Enrollment Documents</h3>
                         <div class="space-y-4 p-4 rounded-md bg-gray-50 border">
 
-                            <p class="text-xs text-gray-600 mb-4">Upload the required documents below. Max file size:
+                            <p class="text-xs text-gray-600 mb-4">These documents are optional for enrollment; upload what you have. Missing ones can be uploaded later from <a class="text-primary underline" href="{{ url_for('auth.student_documents') }}">My Documents</a>. Max file size:
                                 5MB. Accepted formats: PDF, JPG, PNG.</p>
 
                             {% set doc_map = {
@@ -226,7 +226,7 @@
                             {% set label, submitted = info %}
                             <div>
                                 <label for="{{ name }}" class="block text-sm font-medium text-gray-700">{{ label
-                                    }}</label>
+                                    }} <span class="text-xs text-gray-500 font-normal">(Optional)</span></label>
                                 <input type="file" name="{{ name }}" id="{{ name }}" accept=".pdf,.jpg,.jpeg,.png"
                                     class="mt-1 block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-primary hover:file:bg-indigo-100">
                             </div>
@@ -642,8 +642,9 @@
                     <div class="mt-10 flex flex-row items-center justify-between gap-2 border-t pt-6">
 
                         <!-- LEFT SIDE: Cancel -->
+                        {# 2026-11 audit (3.6): Back never changes the status; existing students return to their dashboard #}
                         {% if application.enrollment_student_type == 'Existing' or application.old_student_id %}
-                        <a href="{{ url_for('views.new_student') }}"
+                        <a href="{{ url_for('views.application_status_page') }}"
                             class="text-xs sm:text-sm font-bold text-gray-400 hover:text-red-500 transition-colors flex items-center">
                             <i class="ri-arrow-left-s-line text-lg"></i>
                             <span class="hidden xs:inline">Cancel & Go Back</span>
@@ -991,5 +992,14 @@
 
         });
     </script>
+
+<script src="{{ url_for('static', filename='js/form_autosave.js') }}"></script>
+<script>
+  /* 2026-11 audit (6.1): autosave + draft recovery (server-side, per student account) */
+  document.addEventListener('DOMContentLoaded', function () {
+    var f = document.querySelector('#enrollmentForm');
+    if (f && window.PGPCAutosave) PGPCAutosave.init({ form: f, key: 'enrollment', url: '{{ url_for('auth.student_form_draft', form_key='enrollment') }}', applicantId: {{ application.applicant_id }} });
+  });
+</script>
 </body>
 {% endblock %}

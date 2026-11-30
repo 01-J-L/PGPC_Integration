@@ -315,7 +315,15 @@ tailwind.config = {
                                 <div class="mb-6 p-4 rounded-lg border text-sm {{ 'bg-green-50 border-green-200 text-green-800' if enrollment_payment.ok else 'bg-yellow-50 border-yellow-200 text-yellow-900' }}" id="enrollment-payment">
                                     <p class="font-semibold mb-1"><i class="ri-wallet-3-line"></i> Payment for enrollment</p>
                                     <p>{{ enrollment_payment.message }}</p>
-                                    {% if enrollment_payment.required is not none %}<p class="mt-1 text-xs">Required: {{ enrollment_payment.required|peso }} &middot; Paid: {{ enrollment_payment.paid|peso }}</p>{% endif %}
+                                    {% set acc = enrollment_payment.account %}
+                                    {% if acc and acc.stage == 'enrolling' %}
+                                    <dl class="mt-2 grid grid-cols-2 gap-2 text-xs">
+                                        <div><dt class="text-gray-500">Required Enrollment Payment</dt><dd class="font-semibold">{{ acc.required_label }}</dd></div>
+                                        <div><dt class="text-gray-500">Amount Paid</dt><dd class="font-semibold">{{ acc.amount_paid|peso }}</dd></div>
+                                        <div><dt class="text-gray-500">Verification Status</dt><dd class="font-semibold">{{ acc.verification_status }}</dd></div>
+                                        <div><dt class="text-gray-500">Remaining Enrollment Payment</dt><dd class="font-semibold">{{ acc.remaining|peso if acc.remaining is not none else '—' }}</dd></div>
+                                    </dl>
+                                    {% elif enrollment_payment.required is not none %}<p class="mt-1 text-xs">Required: {{ enrollment_payment.required|peso }} &middot; Paid: {{ enrollment_payment.paid|peso }}</p>{% endif %}
                                 </div>
                                 {% endif %}
 
@@ -337,6 +345,7 @@ tailwind.config = {
                                 
                                 <!-- Action Buttons -->
                                 <div class="flex flex-wrap gap-3">
+                                    <a href="{{ url_for('auth.student_documents') }}" class="bg-white border border-gray-300 text-gray-700 px-5 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-2"><i class="ri-folder-upload-line"></i> My Documents</a>
                                     {% if status == 'Eligible for Enrollment' %}
                                     <form action="{{ url_for('auth.student_initiate_enrollment') }}" method="POST">
                                         <button type="submit" class="bg-blue-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2 shadow-sm">
@@ -755,4 +764,4 @@ tailwind.config = {
         }
     });
 </script>
-{% endblock %}
+{% endblock %}

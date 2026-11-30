@@ -77,9 +77,10 @@
                 <!-- Target -->
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Section</label>
-                    <select name="section_id" class="w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary" required>
+                    <select name="section_id" id="ex_section_id" class="w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary" required>
+                        <option value="">Select Program &amp; Year first...</option>
                         {% for sec in sections %}
-                        <option value="{{ sec.id }}">{{ sec.section_name }}</option>
+                        <option value="{{ sec.id }}" data-program-id="{{ sec.program_id }}" data-year-level="{{ sec.year_level }}" hidden disabled>{{ (sec.program_code or sec.program_id)|upper }} {{ sec.section_name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -183,9 +184,10 @@
 
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Section</label>
-                    <select name="section_id" class="w-full border-gray-300 rounded-md shadow-sm" required>
+                    <select name="section_id" id="im_section_id" class="w-full border-gray-300 rounded-md shadow-sm" required>
+                        <option value="">Select Program &amp; Year first...</option>
                         {% for sec in sections %}
-                        <option value="{{ sec.id }}">{{ sec.section_name }}</option>
+                        <option value="{{ sec.id }}" data-program-id="{{ sec.program_id }}" data-year-level="{{ sec.year_level }}" hidden disabled>{{ (sec.program_code or sec.program_id)|upper }} {{ sec.section_name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -240,7 +242,23 @@
     }
 
     // API Call for Subjects
+    // 2026-11 audit round 2 (2.4): only the sections of the chosen program and year level
+    function filterSections(prefix) {
+        const prog = document.getElementById(prefix + '_program_id').value;
+        const year = document.getElementById(prefix + '_year_level').value;
+        const sel = document.getElementById(prefix + '_section_id');
+        if (!sel) return;
+        let keep = false;
+        Array.from(sel.options).forEach(o => {
+            if (!o.value) return;
+            const show = prog && o.dataset.programId === prog && o.dataset.yearLevel === year;
+            o.hidden = !show; o.disabled = !show;
+            if (show && o.selected) keep = true;
+        });
+        if (!keep) sel.value = '';
+    }
     async function fetchSubjects(prefix) {
+        filterSections(prefix);
         const programId = document.getElementById(prefix + '_program_id').value;
         const year = document.getElementById(prefix + '_year_level').value;
         const sem = document.querySelector(`select[name="semester"]`).value; 

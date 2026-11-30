@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{% block title %}Finance Department{% endblock %} - PGPC</title>
     <script src="https://cdn.tailwindcss.com/3.4.1"></script>
     <script>
@@ -22,51 +22,45 @@
     <style>
         body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
         /* Sidebar transition */
-        #sidebar { transition: transform 0.3s ease-in-out; }
+        #sidebar { transition: transform 0.3s ease-in-out, width 0.2s ease-in-out; }
+        /* 5.1: desktop collapse (icons only); the state survives navigation (localStorage) */
+        @media (min-width: 768px) {
+            html.acct-collapsed #sidebar { width: 4.5rem; }
+            html.acct-collapsed #sidebar .sb-label, html.acct-collapsed #sidebar .sb-heading { display: none; }
+            html.acct-collapsed #sidebar nav a, html.acct-collapsed #sidebar .border-t a { justify-content: center; padding-left: 0; padding-right: 0; }
+            html.acct-collapsed #sidebar .h-16 { justify-content: center; padding: 0; }
+        }
         @media print {
             .no-print, header, aside { display: none !important; }
             .main-content { margin-left: 0 !important; width: 100% !important; }
         }
     </style>
     {% include '_csrf.html' %}
+    {% include '_layout_enhancements.html' %}
+    <script>document.documentElement.classList.add('sb-finance');
+        try { if (localStorage.getItem('pgpc-acct-sidebar') === 'collapsed') document.documentElement.classList.add('acct-collapsed'); } catch (e) {}</script>
 </head>
 
-<body class="flex h-screen overflow-hidden">
+<body class="flex h-screen h-[100dvh] overflow-hidden">
 
     <!-- Mobile Sidebar Overlay -->
     <div id="sidebarOverlay" class="fixed inset-0 bg-black/50 z-30 hidden md:hidden"></div>
 
     <!-- Sidebar -->
-    <aside id="sidebar" class="fixed md:static inset-y-0 left-0 w-64 bg-white border-r border-gray-200 z-40 transform -translate-x-full md:translate-x-0 flex flex-col">
+    <aside id="sidebar" data-layout="finance" data-desktop-query="(min-width: 768px)" class="fixed md:static inset-y-0 left-0 w-64 h-full md:h-screen flex-shrink-0 bg-white border-r border-gray-200 z-40 transform -translate-x-full md:translate-x-0 flex flex-col">
         <div class="h-16 flex items-center px-6 border-b border-gray-100 justify-between">
-            <span class="text-xl font-bold text-primary tracking-tight">PGPC Finance</span>
-            <button id="closeSidebar" class="md:hidden text-gray-500"><i class="ri-close-line text-2xl"></i></button>
+            <span class="sb-label text-xl font-bold text-primary tracking-tight">PGPC Finance</span>
+            <button id="closeSidebar" type="button" aria-label="Close menu" class="md:hidden text-gray-500 p-2"><i class="ri-close-line text-2xl"></i></button>
+            <button id="collapseSidebar" type="button" aria-label="Collapse menu" aria-expanded="true" aria-controls="sidebar" class="hidden md:inline-flex text-gray-500 hover:text-primary p-1" title="Collapse / expand menu"><i class="ri-side-bar-line text-xl"></i></button>
         </div>
 
-        <nav class="flex-1 p-4 space-y-1 overflow-y-auto">
-            <div class="px-4 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Operations</div>
-            <a href="{{ url_for('auth.cashier_dashboard') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-dashboard-line"></i> Dashboard</a>
-            <a href="{{ url_for('auth.student_records') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-bank-card-line"></i> Payments</a>
-            <a href="{{ url_for('auth.create_batch_assessment') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-group-line"></i> Assessments</a>
-            <a href="{{ url_for('finance.index') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-shield-check-line"></i> Enrollment Assessments</a>
-            <a href="{{ url_for('checkin.approvals') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-checkbox-multiple-line"></i> Checklist Approvals</a>
-            <a href="{{ url_for('auth.student_discount') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-price-tag-3-line"></i> Discounts</a>
-            <a href="{{ url_for('auth.return_voucher') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-coupon-3-line"></i> Vouchers</a>
-            
-            <div class="px-4 py-2 mt-4 text-xs font-semibold text-gray-400 uppercase tracking-wider">Tools</div>
-            <a href="{{ url_for('auth.receipt_layout_tool') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-indigo-50 hover:text-primary transition-colors"><i class="ri-layout-masonry-line"></i> Receipt Designer</a>
-            <a href="{{ url_for('auth.activity_history') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-history-line"></i> Activity Log</a>
-
-            {% if session.get('user_role') == 'accounting' %}
-            <div class="px-4 py-2 mt-4 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ledger</div>
-            <a href="{{ url_for('auth.journal_entries') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-booklet-line"></i> Journal Entries</a>
-            <a href="{{ url_for('auth.chart_of_accounts') }}" class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors"><i class="ri-list-settings-line"></i> Accounts</a>
-            {% endif %}
+        <nav class="flex-1 p-4 space-y-1 overflow-y-auto" aria-label="Finance menu">
+            {% include '_accounting_nav.html' %}
         </nav>
 
         <div class="p-4 border-t border-gray-100">
-            <a href="{{ url_for('auth.logout') }}" class="flex items-center gap-3 px-4 py-2.5 text-red-600 rounded-btn hover:bg-red-50 transition-colors">
-                <i class="ri-logout-box-line"></i> Sign Out
+            <a href="{{ url_for('auth.logout') }}" {% if request.endpoint == 'auth.logout' %}aria-current="page" {% endif %}class="flex items-center gap-3 px-4 py-2.5 text-red-600 rounded-btn hover:bg-red-50 transition-colors">
+                <i class="ri-logout-box-line"></i> <span class="sb-label">Sign Out</span>
             </a>
         </div>
     </aside>
@@ -74,7 +68,7 @@
     <!-- Main Content -->
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden main-content">
         <header class="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 sm:px-6 z-10">
-            <button id="sidebarToggle" class="md:hidden text-gray-600 text-2xl"><i class="ri-menu-line"></i></button>
+            <button id="sidebarToggle" type="button" aria-label="Open menu" aria-controls="sidebar" class="md:hidden text-gray-600 text-2xl p-2 -ml-2"><i class="ri-menu-line"></i></button>
             <h1 class="text-lg font-bold text-gray-800 truncate px-2">{% block page_title %}{% endblock %}</h1>
             <div class="text-right hidden sm:block">
                 <p class="text-xs font-bold text-gray-800">{{ session.get('user_name', 'Finance') }}</p>
@@ -123,10 +117,22 @@
         }
 
         toggle.addEventListener('click', toggleSidebar);
+        const collapse = document.getElementById('collapseSidebar');
+        function syncCollapse() {
+            const c = document.documentElement.classList.contains('acct-collapsed');
+            collapse.setAttribute('aria-expanded', c ? 'false' : 'true');
+            collapse.setAttribute('aria-label', c ? 'Expand menu' : 'Collapse menu');
+        }
+        collapse.addEventListener('click', function () {
+            const c = document.documentElement.classList.toggle('acct-collapsed');
+            try { localStorage.setItem('pgpc-acct-sidebar', c ? 'collapsed' : 'expanded'); } catch (e) {}
+            syncCollapse();
+        });
+        syncCollapse();
         close.addEventListener('click', toggleSidebar);
         overlay.addEventListener('click', toggleSidebar);
     </script>
     {% include '_live_sync.html' %}
     {% block extra_scripts %}{% endblock %}
 </body>
-</html>
+</html>

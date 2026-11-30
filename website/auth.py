@@ -32,6 +32,10 @@ import tempfile
 import json
 import shutil
 import hashlib
+from decimal import Decimal
+from flask import abort
+from . import messaging
+from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 
 
 # ----------------- BLUEPRINT SETUP -----------------
@@ -123,7 +127,15 @@ def process_uploaded_file(file_storage, file_description_for_error, max_size_mb=
             return None, None, None, f"{file_description_for_error} ('{filename}') is too large (max {max_size_mb}MB)."
 
         file_data = file_storage.read()
-        return file_data, filename, mimetype, None
+        # 2026-11 audit (security): trust the CONTENT, not the browser-sent Content-Type or
+        # the extension. An HTML/script file renamed .png is refused, and the stored type is
+        # always one of the allowed types (it is used again when the file is served).
+        from website.documents import content_type
+        kind, safe_mimetype = content_type(file_data, filename)
+        if kind is None:
+            return None, None, None, (f"{file_description_for_error} ('{filename}') is not a valid PDF, JPG, PNG or WEBP "
+                                      f"file, or its extension does not match its content.")
+        return file_data, filename, safe_mimetype, None
     return None, None, None, None
 
 
@@ -225,56 +237,38 @@ def amount_to_words(n):
 
 @auth.route('/admin/student/statement/<int:applicant_id>')
 def admin_view_student_statement(applicant_id):
-    # Allow multiple roles to view statement
+    """Statement of Account of one student (2026-11 audit, Phase 8): computed from the
+    ledger (finance.statement), with an optional date range, verified/unverified
+    payments apart and reversed entries excluded from the payment total."""
     allowed_roles = ['admin', 'registrar', 'cashier', 'accounting', 'guidance', 'osa']
     if session.get('user_role') not in allowed_roles:
         return redirect(url_for('auth.admin'))
-
+    from website.finance import statement as _st
     conn = None; cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        # 1. Fetch Student Info
         cursor.execute("""
-            SELECT applicant_id, first_name, last_name, old_student_id, control_number, 
-                   program_choice, application_status
-            FROM applicants 
-            WHERE applicant_id = %s
+            SELECT applicant_id, student_user_id, first_name, last_name, middle_name, old_student_id, control_number,
+                   program_choice, enrollment_year_level, enrollment_semester, academic_year, application_status
+            FROM applicants WHERE applicant_id = %s
         """, (applicant_id,))
         student = cursor.fetchone()
-        
-        if not student:
-            flash("Student not found.", "danger")
-            return redirect(request.referrer)
-            
-        student['display_id'] = student['old_student_id'] or student['control_number'] or 'N/A'
-
-        # 2. Fetch Assessments (All, sorted by date)
-        cursor.execute("SELECT * FROM assessments WHERE student_id = %s ORDER BY created_at DESC", (applicant_id,))
-        assessments = cursor.fetchall()
-
-        # 3. Fetch Payments (All, sorted by date)
-        cursor.execute("SELECT * FROM payments WHERE student_id = %s ORDER BY payment_date DESC", (applicant_id,))
-        payments = cursor.fetchall()
-
-        # 4. Calculate Total Balance
-        total_balance = sum(item['balance'] for item in assessments)
-
-        return render_template('admin_view_statement.html',
-                               student=student,
-                               assessments=assessments,
-                               payments=payments,
-                               total_balance=total_balance,
-                               today_date=datetime.date.today().strftime('%B %d, %Y'))
-
-    except Exception as e:
-        print(f"Error viewing statement: {e}")
-        flash("An error occurred.", "danger")
-        return redirect(request.referrer)
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
+    if not student:
+        flash("Student not found.", "danger")
+        return redirect(url_for('auth.admin_dashboard'))
+    student['display_id'] = student['old_student_id'] or student['control_number'] or 'N/A'
+    date_from = _st.parse_date(request.args.get('date_from'))
+    date_to = _st.parse_date(request.args.get('date_to'))
+    t = _st.student_statement(_st.applicant_ids_for(student), date_from, date_to)
+    return render_template('admin_view_statement.html', student=student, t=t, date_from=date_from, date_to=date_to,
+                           total_balance=t['remaining'],
+                           print_mode=request.args.get('print') == '1',
+                           today_date=datetime.date.today().strftime('%B %d, %Y'))
+
 
 # ----------------- BACKUP & RESTORE -----------------
 
@@ -286,141 +280,115 @@ def admin_backup_restore_page():
     _, stats = _get_all_applications_and_stats()
     return render_template('admin_backup_restore.html', stats=stats, active_page='backup_restore')
 
+def _backup_actor():
+    return f"{session.get('user_name')} ({session.get('user_role')}, id {session.get('user_id')})"
+
+
+def _backup_audit_db(action, details):
+    try:
+        from website import db as _db
+        from website.models import EnrollmentAuditLog
+        _db.session.add(EnrollmentAuditLog(action=action, details=json.dumps(details, default=str, ensure_ascii=False),
+                                           performed_by=session.get('user_name') or 'admin',
+                                           performed_role=session.get('user_role'), performed_at=datetime.datetime.now()))
+        _db.session.commit()
+    except Exception as e:
+        print(f"[WARN] backup audit not written: {e}")
+
+
 @auth.route('/admin/system/download-backup', methods=['POST'])
 def admin_download_backup():
+    """2026-11 audit (Phase 7): OPTION 1 'sql' = database only (.sql);
+    OPTION 2 'complete' = database + uploaded files (.zip with checksums)."""
     if session.get('user_role') != 'admin': return redirect(url_for('auth.admin'))
-
-    # Get DB Credentials from Environment
-    db_host = os.getenv('DB_HOST') or 'localhost'
-    db_user = os.getenv('DB_USER') or 'root'
-    db_password = os.getenv('DB_PASSWORD') or ''
-    db_name = os.getenv('DB_NAME') or 'expired'
-    db_port = os.getenv('DB_PORT') or '3306'
-
-    # Create a temporary file to store the dump
-    with tempfile.NamedTemporaryFile(suffix='.sql', delete=False) as temp_file:
-        temp_file_path = temp_file.name
-
+    from website.backup import service as bk
+    kind = request.form.get('kind') or 'sql'
+    if kind not in ('sql', 'complete'):
+        flash("Choose a backup type.", "warning")
+        return redirect(url_for('auth.admin_backup_restore_page'))
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M')
+    tmpdir = tempfile.mkdtemp(prefix='pgpc_dl_')
     try:
-        # 1. Define the full path to mysqldump.exe for MySQL Workbench/Server users
-        # Default path for MySQL Server 8.0 on Windows
-        mysql_dump_exe = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqldump.exe"
-
-        # Check if the file exists at that path. If not, fallback to just 'mysqldump'
-        if not os.path.exists(mysql_dump_exe):
-            if shutil.which('mysqldump'):
-                mysql_dump_exe = 'mysqldump'
-            else:
-                # Fallback for XAMPP users just in case
-                xampp_path = r"C:\xampp\mysql\bin\mysqldump.exe"
-                if os.path.exists(xampp_path):
-                    mysql_dump_exe = xampp_path
-                else:
-                    raise Exception("mysqldump.exe not found. Please add MySQL bin to System PATH or check auth.py paths.")
-
-        # 2. Prepare Environment Variables (Safest way to pass password)
-        env = os.environ.copy()
-        env['MYSQL_PWD'] = db_password
-
-        # 3. Construct Command
-        # We use quotes around the executable path in case of spaces in "Program Files"
-        dump_cmd = f'"{mysql_dump_exe}" -h {db_host} -P {db_port} -u {db_user} {db_name} > "{temp_file_path}"'
-
-        # 4. Run Subprocess
-        # shell=True is required for the '>' redirection to work on Windows
-        subprocess.run(dump_cmd, shell=True, env=env, check=True)
-
-        # 5. Send the file to the user
-        filename = f"backup_pgpc_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M')}.sql"
-        
-        with open(temp_file_path, 'rb') as f:
+        if kind == 'sql':
+            path = os.path.join(tmpdir, f'backup_pgpc_{stamp}.sql')
+            method = bk.dump_sql(path)
+            mimetype, details = 'application/sql', {'kind': 'sql', 'method': method}
+        else:
+            path = os.path.join(tmpdir, f'backup_pgpc_complete_{stamp}.zip')
+            manifest = bk.build_complete_backup(path, current_app.static_folder)
+            mimetype, details = 'application/zip', {'kind': 'complete', 'files': len(manifest['files']),
+                                                    'method': manifest['dump_method']}
+        details['size'] = os.path.getsize(path)
+        bk.audit_file(current_app.instance_path, 'backup_download', _backup_actor(), details)
+        _backup_audit_db('system_backup', details)
+        with open(path, 'rb') as f:
             data = f.read()
-            
-        # Clean up temp file immediately after reading
-        os.remove(temp_file_path)
-
-        return Response(
-            data,
-            mimetype="application/sql",
-            headers={"Content-Disposition": f"attachment;filename={filename}"}
-        )
-
-    except subprocess.CalledProcessError as e:
-        print(f"Backup Error: {e}")
-        flash(f"Error generating backup. Details: {e}", "danger")
-        return redirect(url_for('auth.admin_backup_restore_page'))
+        return Response(data, mimetype=mimetype,
+                        headers={"Content-Disposition": f"attachment; filename={os.path.basename(path)}",
+                                 "Cache-Control": "no-store"})
     except Exception as e:
-        print(f"General Backup Error: {e}")
-        flash(f"An unexpected error occurred: {e}", "danger")
+        print(f"Backup Error: {e}")
+        traceback.print_exc()
+        flash(f"The backup could not be created: {e}", "danger")
         return redirect(url_for('auth.admin_backup_restore_page'))
-    
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 @auth.route('/admin/system/restore-data', methods=['POST'])
 def admin_restore_data():
+    """2026-11 audit (Phase 7): validated restore with automatic pre-restore backup and rollback."""
     if session.get('user_role') != 'admin': return redirect(url_for('auth.admin'))
-
+    from website.backup import service as bk
     file = request.files.get('backup_file')
     if not file or not file.filename:
         flash("No file selected.", "warning")
         return redirect(url_for('auth.admin_backup_restore_page'))
-
-    if not file.filename.endswith('.sql'):
-        flash("Invalid file type. Please upload a .sql file.", "danger")
+    name = file.filename.lower()
+    kind = 'zip' if name.endswith('.zip') else ('sql' if name.endswith('.sql') else None)
+    if kind is None:
+        flash("Upload a .sql (database only) or .zip (complete) backup.", "danger")
         return redirect(url_for('auth.admin_backup_restore_page'))
-
-    # Get DB Credentials
-    db_host = os.getenv('DB_HOST') or 'localhost'
-    db_user = os.getenv('DB_USER') or 'root'
-    db_password = os.getenv('DB_PASSWORD') or ''
-    db_name = os.getenv('DB_NAME') or 'expired'
-    db_port = os.getenv('DB_PORT') or '3306'
-
+    if (request.form.get('confirm_text') or '').strip() != 'RESTORE' or request.form.get('acknowledge') != '1':
+        flash("Type RESTORE and tick the confirmation box: a restore replaces the current data.", "danger")
+        return redirect(url_for('auth.admin_backup_restore_page'))
+    # administrator re-authentication
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
     try:
-        # 1. Define the full path to mysql.exe
-        mysql_exe = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
-
-        # Check path existence
-        if not os.path.exists(mysql_exe):
-            if shutil.which('mysql'):
-                mysql_exe = 'mysql'
-            else:
-                 # Fallback for XAMPP
-                xampp_path = r"C:\xampp\mysql\bin\mysql.exe"
-                if os.path.exists(xampp_path):
-                    mysql_exe = xampp_path
-                else:
-                    raise Exception("mysql.exe not found.")
-
-        # 2. Prepare environment
-        env = os.environ.copy()
-        env['MYSQL_PWD'] = db_password
-
-        # 3. Construct Command List
-        # Note: When using a list with subprocess.Popen, we don't need quotes around paths, Python handles it.
-        restore_cmd = [
-            mysql_exe, 
-            '-h', db_host, 
-            '-P', str(db_port), 
-            '-u', db_user, 
-            db_name
-        ]
-
-        # 4. Run Process
-        # We pipe the file content directly to standard input
-        process = subprocess.Popen(restore_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        stdout, stderr = process.communicate(input=file.read())
-
-        if process.returncode != 0:
-            error_msg = stderr.decode('utf-8')
-            print(f"Restore Error Output: {error_msg}")
-            flash(f"Restore failed: {error_msg}", "danger")
-        else:
-            flash("Database restored successfully! Please log in again if user credentials were changed.", "success")
-
+        cursor.execute("SELECT * FROM users WHERE id = %s", (session.get('user_id'),))
+        me = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
+    if not me or (me.get('role') or '').lower() != 'admin' or not _staff_password_ok(me, request.form.get('admin_password')):
+        bk.audit_file(current_app.instance_path, 'restore_refused', _backup_actor(), {'reason': 'password'})
+        flash("Your administrator password is not correct. Nothing was restored.", "danger")
+        return redirect(url_for('auth.admin_backup_restore_page'))
+    steps = []
+    tmpdir = tempfile.mkdtemp(prefix='pgpc_up_')
+    try:
+        path = os.path.join(tmpdir, 'upload.' + kind)
+        file.save(path)
+        steps.append(f"received {secure_filename(file.filename)} ({os.path.getsize(path):,} bytes)")
+        result = bk.restore(path, kind, current_app.static_folder, current_app.instance_path, steps.append)
+        details = {'kind': kind, 'file': file.filename, 'pre_restore_backup': result['pre_restore_backup'],
+                   'statements': result['statements']}
+        bk.audit_file(current_app.instance_path, 'restore_done', _backup_actor(), details)
+        _backup_audit_db('system_restore', details)
+        ok, message = True, "Restore completed. Please log in again if user accounts changed."
+    except bk.BackupError as e:
+        bk.audit_file(current_app.instance_path, 'restore_failed', _backup_actor(), {'error': str(e), 'steps': steps})
+        ok, message = False, str(e)
     except Exception as e:
-        print(f"General Restore Error: {e}")
-        flash(f"An error occurred during restore: {e}", "danger")
+        traceback.print_exc()
+        bk.audit_file(current_app.instance_path, 'restore_failed', _backup_actor(), {'error': str(e), 'steps': steps})
+        ok, message = False, f"Unexpected error during restore: {e}"
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return render_template('admin_restore_result.html', ok=ok, message=message, steps=steps,
+                           active_page='backup_restore')
 
-    return redirect(url_for('auth.admin_backup_restore_page'))
 
 @auth.route('/admin/users/toggle-permission', methods=['POST'])
 def admin_toggle_user_permission():
@@ -658,31 +626,51 @@ def student_messenger():
     if 'student_id' not in session: return redirect(url_for('auth.student_login_page'))
     
     # Get specific department from URL or default to registrar
-    dept = request.args.get('dept', 'registrar') 
-    
+    dept = request.args.get('dept', 'registrar')
+    if dept not in messaging.STUDENT_DEPARTMENTS:
+        dept = 'registrar'
+
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
-    cursor.execute("SELECT applicant_id, first_name, last_name FROM applicants WHERE student_user_id = %s", (session['student_id'],))
+
+    # latest applicant record of this student (one thread per student and office)
+    cursor.execute("SELECT applicant_id, first_name, last_name, program_choice, last_updated_at FROM applicants "
+                   "WHERE student_user_id = %s ORDER BY applicant_id DESC LIMIT 1", (session['student_id'],))
     app = cursor.fetchone()
-    
+    if not app:
+        cursor.close(); conn.close()
+        flash('Please complete your application before using the messenger.', 'info')
+        return redirect(url_for('views.application_status_page'))
+
     if request.method == 'POST':
-        msg_text = request.form.get('message')
-        if msg_text and app:
+        msg_text, err = messaging.clean_text(request.form.get('message'))
+        if err:
+            flash(err, 'error')
+        elif messaging.has_lifecycle_columns(cursor):
+            cursor.execute("""
+                INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text, sender_user_id)
+                VALUES (%s, 'student', %s, %s, %s, %s)
+            """, (app['applicant_id'], f"{app['first_name']} {app['last_name']}", dept, msg_text, session['student_id']))
+            conn.commit()
+        else:
             cursor.execute("""
                 INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text)
                 VALUES (%s, 'student', %s, %s, %s)
             """, (app['applicant_id'], f"{app['first_name']} {app['last_name']}", dept, msg_text))
             conn.commit()
+        cursor.close(); conn.close()
         return redirect(url_for('auth.student_messenger', dept=dept))
 
-    # Fetch ONLY messages for the selected department (The DM logic)
-    cursor.execute("""
-        SELECT * FROM application_messages 
-        WHERE applicant_id = %s AND admin_role = %s 
-        ORDER BY created_at ASC
-    """, (app['applicant_id'], dept))
+    # Fetch ONLY messages for the selected department (The DM logic); deleted ones are hidden.
+    cursor.execute(
+        "SELECT * FROM application_messages WHERE applicant_id = %s AND admin_role = %s"
+        + messaging.live_filter(cursor) + " ORDER BY created_at ASC", (app['applicant_id'], dept))
     messages = cursor.fetchall()
+    now = messaging.db_now(cursor)
+    actor = messaging.current_actor()
+    for m in messages:
+        m['can_edit'] = messaging.can_edit_now(m, actor, now, session['student_id'])
+        m['can_delete'] = messaging.delete_decision(m, actor, session['student_id'])[0]
     
     # Mark as read
     cursor.execute("UPDATE application_messages SET is_read = TRUE WHERE applicant_id = %s AND sender_type = 'admin' AND admin_role = %s", (app['applicant_id'], dept))
@@ -713,12 +701,12 @@ def admin_messenger_list():
     # ADMINS ONLY SEE MESSAGES TAGGED FOR THEIR ROLE
     cursor.execute("""
         SELECT a.applicant_id, a.first_name, a.last_name,
-        (SELECT message_text FROM application_messages WHERE applicant_id = a.applicant_id AND admin_role = %s ORDER BY created_at DESC LIMIT 1) as last_msg,
-        (SELECT COUNT(*) FROM application_messages WHERE applicant_id = a.applicant_id AND is_read = FALSE AND sender_type = 'student' AND admin_role = %s) as unread_count
+        (SELECT message_text FROM application_messages WHERE applicant_id = a.applicant_id AND admin_role = %s{live} ORDER BY created_at DESC LIMIT 1) as last_msg,
+        (SELECT COUNT(*) FROM application_messages WHERE applicant_id = a.applicant_id AND is_read = FALSE AND sender_type = 'student' AND admin_role = %s{live}) as unread_count
         FROM applicants a
-        WHERE EXISTS (SELECT 1 FROM application_messages WHERE applicant_id = a.applicant_id AND admin_role = %s)
+        WHERE EXISTS (SELECT 1 FROM application_messages WHERE applicant_id = a.applicant_id AND admin_role = %s{live})
         ORDER BY unread_count DESC
-    """, (role, role, role))
+    """.replace('{live}', messaging.live_filter(cursor)), (role, role, role))
     chat_list = cursor.fetchall()
 
     # Students available for a new (specific or bulk) message.
@@ -746,22 +734,40 @@ def admin_chat_view(applicant_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     
+    cursor.execute("SELECT first_name, last_name, student_user_id FROM applicants WHERE applicant_id = %s", (applicant_id,))
+    student = cursor.fetchone()
+    if not student:
+        cursor.close(); conn.close()
+        abort(404)
+
     if request.method == 'POST':
-        msg_text = request.form.get('message')
-        cursor.execute("""
-            INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text)
-            VALUES (%s, 'admin', %s, %s, %s)
-        """, (applicant_id, session.get('user_name'), role, msg_text))
-        conn.commit()
+        msg_text, err = messaging.clean_text(request.form.get('message'))
+        if err:
+            flash(err, 'error')
+        elif messaging.has_lifecycle_columns(cursor):
+            cursor.execute("""
+                INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text, sender_user_id)
+                VALUES (%s, 'admin', %s, %s, %s, %s)
+            """, (applicant_id, session.get('user_name'), role, msg_text, session.get('user_id')))
+            conn.commit()
+        else:
+            cursor.execute("""
+                INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text)
+                VALUES (%s, 'admin', %s, %s, %s)
+            """, (applicant_id, session.get('user_name'), role, msg_text))
+            conn.commit()
+        cursor.close(); conn.close()
         return redirect(url_for('auth.admin_chat_view', applicant_id=applicant_id))
 
-    cursor.execute("SELECT first_name, last_name FROM applicants WHERE applicant_id = %s", (applicant_id,))
-    student = cursor.fetchone()
-    
-    # Each office has its own private thread with the student.
-    cursor.execute("SELECT * FROM application_messages WHERE applicant_id = %s AND admin_role = %s ORDER BY created_at ASC",
-                   (applicant_id, role))
+    # Each office has its own private thread with the student; deleted messages are hidden.
+    cursor.execute("SELECT * FROM application_messages WHERE applicant_id = %s AND admin_role = %s"
+                   + messaging.live_filter(cursor) + " ORDER BY created_at ASC", (applicant_id, role))
     messages = cursor.fetchall()
+    now = messaging.db_now(cursor)
+    actor = messaging.current_actor()
+    for m in messages:
+        m['can_edit'] = messaging.can_edit_now(m, actor, now, student['student_user_id'])
+        m['can_delete'] = messaging.delete_decision(m, actor, student['student_user_id'])[0]
     
     # Mark student messages as read
     cursor.execute("UPDATE application_messages SET is_read = TRUE WHERE applicant_id = %s AND admin_role = %s AND sender_type = 'student'",
@@ -771,6 +777,46 @@ def admin_chat_view(applicant_id):
     cursor.close()
     conn.close()
     return render_template('admin_chat_window.html', messages=messages, student=student, applicant_id=applicant_id)
+
+
+def _message_action(fn, actor):
+    """Run an edit/delete with its own connection: (ok, message, http status)."""
+    if actor is None:
+        return False, "Please log in again.", 401
+    conn = get_db_connection()
+    if not conn:
+        return False, "The database is not available. Nothing was changed.", 503
+    try:
+        return fn(conn)
+    except Exception as e:
+        print(f"Message action failed: {e}")
+        traceback.print_exc()
+        return False, "Could not change the message. Nothing was changed.", 500
+    finally:
+        conn.close()
+
+
+@auth.route('/messages/<int:message_id>/edit', methods=['POST'])
+def message_edit(message_id):
+    """Edit a sent message (sender or administrator, 15 minutes). JSON or form post."""
+    actor = messaging.current_actor()
+    data = request.get_json(silent=True) or request.form
+    ok, msg, status = _message_action(lambda conn: messaging.edit_message(conn, message_id, data.get('message'), actor), actor)
+    if request.is_json or request.accept_mimetypes.best == 'application/json':
+        return jsonify({"success": ok, "message": msg}), status
+    flash(msg, 'success' if ok else 'error')
+    return redirect(request.referrer or url_for('views.home'))
+
+
+@auth.route('/messages/<int:message_id>/delete', methods=['POST'])
+def message_delete(message_id):
+    """Soft-delete a message (sender or administrator); kept in the audit log."""
+    actor = messaging.current_actor()
+    ok, msg, status = _message_action(lambda conn: messaging.delete_message(conn, message_id, actor), actor)
+    if request.is_json or request.accept_mimetypes.best == 'application/json':
+        return jsonify({"success": ok, "message": msg}), status
+    flash(msg, 'success' if ok else 'error')
+    return redirect(request.referrer or url_for('views.home'))
 
 
 @auth.route('/admin/messenger/bulk', methods=['POST'])
@@ -814,10 +860,18 @@ def admin_bulk_message():
         if not valid_ids:
             return jsonify({"success": False, "message": "No valid enrolled students selected."}), 400
 
-        cursor.executemany("""
-            INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text)
-            VALUES (%s, 'admin', %s, %s, %s)
-        """, [(aid, session.get('user_name'), role, message) for aid in valid_ids])
+        if len(message) > messaging.MAX_LENGTH:
+            return jsonify({"success": False, "message": f"A message can have at most {messaging.MAX_LENGTH} characters."}), 400
+        if messaging.has_lifecycle_columns(cursor):
+            cursor.executemany("""
+                INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text, sender_user_id)
+                VALUES (%s, 'admin', %s, %s, %s, %s)
+            """, [(aid, session.get('user_name'), role, message, session.get('user_id')) for aid in valid_ids])
+        else:
+            cursor.executemany("""
+                INSERT INTO application_messages (applicant_id, sender_type, sender_name, admin_role, message_text)
+                VALUES (%s, 'admin', %s, %s, %s)
+            """, [(aid, session.get('user_name'), role, message) for aid in valid_ids])
         conn.commit()
 
         skipped = len(ids) - len(valid_ids)
@@ -1410,6 +1464,7 @@ def _prepare_print_transcript(student_user_id, for_student=False):
     # 2. Fetch All Grades
     cursor.execute("""
         SELECT 
+            sg.id, sg.subject_id, sg.updated_at,
             sg.academic_year, 
             sg.semester, 
             s.subject_code, 
@@ -1426,6 +1481,9 @@ def _prepare_print_transcript(student_user_id, for_student=False):
     
     all_grades = cursor.fetchall()
     conn.close()
+    # 2026-11 audit round 2 (2.6): official curriculum subject, counted once (also in the GWA)
+    from website.grades.subject_identity import dedupe_grade_rows
+    all_grades, _dupes = dedupe_grade_rows(all_grades, student_user_id)
 
     # Phase 7: a student's own class card shows only the terms they may see.
     if for_student:
@@ -1610,9 +1668,18 @@ def _get_all_sections():
         conn = get_db_connection()
         if conn:
             cursor = conn.cursor(dictionary=True)
-            # Fetch distinct section names or all sections
-            cursor.execute("SELECT section_name FROM sections ORDER BY section_name ASC")
+            # 2026-11 audit round 2 (2.4): one entry per REAL section (id), labelled with its
+            # program. The old list was bare section names ("1A" exists in every program), so the
+            # dropdown repeated 1A, 1A, 1A ... and choosing one matched students of every program.
+            cursor.execute("""
+                SELECT s.id, s.section_name, s.program_id, s.year_level, s.school_year, s.semester, s.is_active,
+                       p.program_code, p.title AS program_title
+                FROM sections s LEFT JOIN programs p ON p.program_id = s.program_id
+                ORDER BY p.program_code, s.year_level, s.section_name
+            """)
             sections = cursor.fetchall()
+            for sec in sections:
+                sec['label'] = f"{(sec.get('program_code') or sec.get('program_id') or '').upper()} {sec['section_name']}".strip()
     except Exception as e:
         print(f"Error fetching sections: {e}")
     finally:
@@ -1746,6 +1813,53 @@ def _auto_assign_fees(cursor, applicant_id, student_data):
         # committing a student as Enrolling/Enrolled with a missing fee ledger.
         print(f"Error in _auto_assign_fees: {e}")
         raise
+
+def _audit_enrollment_change(action, applicant_id, details):
+    """2026-11 audit: record a sensitive registrar change in enrollment_audit_log."""
+    try:
+        from website import db as _db
+        from website.models import EnrollmentAuditLog, Applicant
+        a = _db.session.get(Applicant, applicant_id)
+        _db.session.add(EnrollmentAuditLog(action=action, applicant_id=applicant_id,
+                                           student_user_id=a.student_user_id if a else None,
+                                           details=json.dumps(details, default=str, ensure_ascii=False),
+                                           performed_by=session.get('user_name') or 'unknown',
+                                           performed_role=session.get('user_role'), performed_at=datetime.datetime.now()))
+        _db.session.commit()
+    except Exception as e:
+        print(f"[WARN] enrollment audit not written ({action}): {e}")
+
+
+LEGACY_FEES_ON_SUBMIT_KEY = 'legacy_fees_on_enrollment_submit'
+
+
+def _legacy_fees_on_submit(cursor):
+    """2026-11 audit (2.6): True only when an administrator kept the old behaviour of
+    charging the fee rules as soon as a student submits the enrollment form (before the
+    registration form is finalized). Default: off."""
+    try:
+        cursor.execute("SELECT setting_value FROM system_settings WHERE setting_key = %s", (LEGACY_FEES_ON_SUBMIT_KEY,))
+        row = cursor.fetchone()
+    except Exception:
+        return False
+    if not row:
+        return False
+    value = row['setting_value'] if isinstance(row, dict) else row[0]
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _delete_form_drafts(cursor, student_user_id, form_keys):
+    """2026-11 audit (6.1): a submitted form's autosave draft is discarded in the same
+    transaction, so an old draft can never be restored over the submitted record."""
+    if not student_user_id or not form_keys:
+        return
+    try:
+        placeholders = ', '.join(['%s'] * len(form_keys))
+        cursor.execute(f"DELETE FROM form_drafts WHERE student_user_id = %s AND form_key IN ({placeholders})",
+                       (student_user_id, *form_keys))
+    except Exception as e:      # the table exists once migration 0012 ran / create_all created it
+        print(f"[WARN] could not discard form drafts: {e}")
+
 
 def _ensure_enrolled_balance(cursor, applicant_id):
     """
@@ -2193,54 +2307,176 @@ def journal_entries():
     return render_template('journal_entries.html', entries=entries, start_date=start_date, end_date=end_date)
 
 # --- NEW: Save Receipt Layout via AJAX ---
+_LAYOUT_POS_RE = re.compile(r'^-?\d{1,3}(\.\d{1,4})?%$')
+_LAYOUT_FONT_RE = re.compile(r'^\d{1,2}(\.\d{1,2})?px$')
+
+
 @auth.route('/admin/save-receipt-layout', methods=['POST'])
 def save_receipt_layout():
     if session.get('user_role') not in ['admin', 'accounting', 'cashier']:
         return jsonify({"success": False, "message": "Unauthorized"}), 401
 
-    data = request.get_json() # JavaScript sends the 'layout' array here
+    data = request.get_json(silent=True) or {}
+    items = data.get('layout') or []
+    known = {f[0] for f in _RECEIPT_FIELD_DEFAULTS}
+    rows = []
+    for item in items:
+        fid = str(item.get('id') or '')
+        top, left, size = str(item.get('top') or ''), str(item.get('left') or ''), str(item.get('fontSize') or '14px')
+        if fid not in known or not _LAYOUT_POS_RE.match(top) or not _LAYOUT_POS_RE.match(left) or not _LAYOUT_FONT_RE.match(size):
+            return jsonify({"success": False, "message": f"Invalid position for field '{fid}'."}), 400
+        rows.append((fid, top, left, size))
+    if not rows:
+        return jsonify({"success": False, "message": "Nothing to save."}), 400
     conn = get_db_connection()
     cursor = conn.cursor()
-
     try:
-        for item in data['layout']:
-            # This updates each field (dragDate, dragName, etc) with its new position
+        for fid, top, left, size in rows:
+            # 2026-11 audit (2.5): UPSERT. The table starts empty, so the old UPDATE saved nothing.
             cursor.execute("""
-                UPDATE receipt_layout_settings 
-                SET top_pos = %s, left_pos = %s, font_size = %s 
-                WHERE field_id = %s
-            """, (item['top'], item['left'], item['fontSize'], item['id']))
-        
+                INSERT INTO receipt_layout_settings (field_id, top_pos, left_pos, font_size, is_visible)
+                VALUES (%s, %s, %s, %s, 1)
+                ON DUPLICATE KEY UPDATE top_pos = VALUES(top_pos), left_pos = VALUES(left_pos), font_size = VALUES(font_size)
+            """, (fid, top, left, size))
         conn.commit()
         return jsonify({"success": True, "message": "Layout saved permanently!"})
     except Exception as e:
+        conn.rollback()
         print(f"Save Error: {e}")
-        return jsonify({"success": False, "message": str(e)}), 500
+        return jsonify({"success": False, "message": "The layout could not be saved."}), 500
     finally:
         cursor.close()
         conn.close()
 
-# --- NEW: Upload Receipt Background ---
+
+def _set_system_setting(cursor, key, value):
+    cursor.execute("INSERT INTO system_settings (setting_key, setting_value) VALUES (%s, %s) "
+                   "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", (key, value))
+
+
+def _get_system_setting(cursor, key, default=None):
+    cursor.execute("SELECT setting_value FROM system_settings WHERE setting_key = %s", (key,))
+    row = cursor.fetchone()
+    if not row:
+        return default
+    return row['setting_value'] if isinstance(row, dict) else row[0]
+
+
+_RECEIPT_IMAGE_KINDS = {'background': ('receipt_background_file', 'receipt_bg', 'Receipt template image'),
+                        'logo': ('print_logo_file', 'print_logo', 'College logo')}
+
+
+def _receipt_audit(action, details):
+    try:
+        from website.finance import service as _fin
+        from website.curriculum.service import Actor
+        from website import db as _db
+        _fin._audit(action, Actor(session.get('user_name'), session.get('user_role')), details=details)
+        _db.session.commit()
+    except Exception as e:
+        print(f"[WARN] receipt audit not written: {e}")
+
+
+# --- Upload / replace a receipt template image or the college logo ---
 @auth.route('/admin/upload-receipt-bg', methods=['POST'])
 def upload_receipt_bg():
+    """2026-11 audit (2.5). The old version only UPDATEd system_settings, and the
+    'receipt_background_file' row did not exist, so every upload was silently lost."""
     if session.get('user_role') not in ['admin', 'accounting', 'cashier']:
         return redirect(url_for('auth.admin_login'))
-
-    file = request.files.get('receipt_bg')
-    if file and file.filename:
-        # Re-use your existing helper save_image_to_uploads
-        filename, error = save_image_to_uploads(file, prefix='receipt_bg')
-        if not error:
-            conn = get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute("UPDATE system_settings SET setting_value = %s WHERE setting_key = 'receipt_background_file'", (filename,))
-            conn.commit()
-            cursor.close()
-            conn.close()
-            flash("Receipt template background updated!", "success")
-        else:
-            flash(error, "danger")
+    from website.branding import validate_image_upload
+    kind = request.form.get('kind') or 'background'
+    if kind not in _RECEIPT_IMAGE_KINDS:
+        flash("Unknown image type.", "danger")
+        return redirect(url_for('auth.receipt_layout_tool'))
+    key, prefix, label = _RECEIPT_IMAGE_KINDS[kind]
+    file = request.files.get('receipt_bg') or request.files.get('image')
+    error, _ = validate_image_upload(file)
+    if error:
+        flash(error, "danger")
+        return redirect(url_for('auth.receipt_layout_tool'))
+    filename, error = save_image_to_uploads(file, prefix=prefix)
+    if error:
+        flash(error, "danger")
+        return redirect(url_for('auth.receipt_layout_tool'))
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        previous = _get_system_setting(cursor, key)
+        _set_system_setting(cursor, key, filename)
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        delete_image_from_uploads(filename)
+        print(f"Error saving receipt image setting: {e}")
+        flash("The image could not be saved.", "danger")
+        return redirect(url_for('auth.receipt_layout_tool'))
+    finally:
+        cursor.close()
+        conn.close()
+    if previous and previous != filename and os.path.basename(previous).startswith(prefix + '_'):
+        delete_image_from_uploads(os.path.basename(previous))
+    _receipt_audit('receipt_image_upload', {'kind': kind, 'file': filename, 'replaced': previous})
+    flash(f"{label} updated.", "success")
     return redirect(url_for('auth.receipt_layout_tool'))
+
+
+@auth.route('/admin/receipt-image/remove', methods=['POST'])
+def remove_receipt_image():
+    if session.get('user_role') not in ['admin', 'accounting', 'cashier']:
+        return redirect(url_for('auth.admin_login'))
+    kind = request.form.get('kind') or 'background'
+    if kind not in _RECEIPT_IMAGE_KINDS:
+        flash("Unknown image type.", "danger")
+        return redirect(url_for('auth.receipt_layout_tool'))
+    key, prefix, label = _RECEIPT_IMAGE_KINDS[kind]
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        previous = _get_system_setting(cursor, key)
+        cursor.execute("DELETE FROM system_settings WHERE setting_key = %s", (key,))
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+    if previous and os.path.basename(previous).startswith(prefix + '_'):
+        delete_image_from_uploads(os.path.basename(previous))
+    _receipt_audit('receipt_image_remove', {'kind': kind, 'file': previous})
+    flash(f"{label} removed." + (" The default college logo is used." if kind == 'logo' else ""), "success")
+    return redirect(url_for('auth.receipt_layout_tool'))
+
+
+@auth.route('/admin/receipt-print-settings', methods=['POST'])
+def receipt_print_settings():
+    if session.get('user_role') not in ['admin', 'accounting', 'cashier']:
+        return redirect(url_for('auth.admin_login'))
+    from website.branding import RECEIPT_PRINT_BG_KEY, RECEIPT_SHOW_HEADER_KEY
+    print_bg = '1' if request.form.get('print_background') == '1' else '0'
+    header = '1' if request.form.get('show_header') == '1' else '0'
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        _set_system_setting(cursor, RECEIPT_PRINT_BG_KEY, print_bg)
+        _set_system_setting(cursor, RECEIPT_SHOW_HEADER_KEY, header)
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+    _receipt_audit('receipt_print_settings', {'print_background': print_bg, 'show_header': header})
+    flash("Receipt print settings saved.", "success")
+    return redirect(url_for('auth.receipt_layout_tool'))
+
+
+def _receipt_settings(cursor):
+    """Background file (or None), whether it prints, whether the college header prints."""
+    from website.branding import RECEIPT_PRINT_BG_KEY, RECEIPT_SHOW_HEADER_KEY, upload_exists
+    bg = _get_system_setting(cursor, 'receipt_background_file')
+    if bg and not upload_exists(bg):
+        bg = None
+    return {'bg_file': os.path.basename(bg) if bg else None,
+            'print_background': _get_system_setting(cursor, RECEIPT_PRINT_BG_KEY, '0') == '1',
+            'show_header': _get_system_setting(cursor, RECEIPT_SHOW_HEADER_KEY, '1') != '0'}
+
 
 # Receipt fields placed by the layout tool. Until a cashier saves a layout the
 # table is empty, and the templates read layout.<field>.top_pos directly, so
@@ -2248,7 +2484,7 @@ def upload_receipt_bg():
 _RECEIPT_FIELD_DEFAULTS = [
     ('dragDate', '12%', '70%'), ('dragName', '24%', '15%'), ('dragDesc', '36%', '15%'),
     ('dragAmount', '36%', '70%'), ('dragTotal', '60%', '70%'), ('dragWords', '70%', '15%'),
-    ('dragOfficer', '85%', '60%'),
+    ('dragOfficer', '85%', '60%'), ('dragOR', '12%', '15%'),
 ]
 
 
@@ -2275,7 +2511,8 @@ def print_receipt(payment_id):
 
     try:
         # 1. Fetch Payment Data (your existing query)
-        cursor.execute("SELECT p.*, a.first_name, a.last_name, COALESCE(asm.description, p.remark) as fee_description FROM payments p JOIN applicants a ON p.student_id = a.applicant_id LEFT JOIN assessments asm ON p.assessment_id = asm.id WHERE p.id = %s", (payment_id,))
+        cursor.execute("SELECT p.*, a.first_name, a.last_name, COALESCE(NULLIF(a.old_student_id, ''), a.control_number) AS student_number, "
+                       "COALESCE(asm.description, p.remark) as fee_description FROM payments p JOIN applicants a ON p.student_id = a.applicant_id LEFT JOIN assessments asm ON p.assessment_id = asm.id WHERE p.id = %s", (payment_id,))
         payment = cursor.fetchone()
 
         if not payment:
@@ -2285,16 +2522,15 @@ def print_receipt(payment_id):
         # 2. Fetch Layout Settings (defaults for fields never positioned)
         layout = _receipt_layout(cursor)
 
-        # 3. Fetch Background filename
-        cursor.execute("SELECT setting_value FROM system_settings WHERE setting_key = 'receipt_background_file'")
-        bg_row = cursor.fetchone()
-        bg_file = bg_row['setting_value'] if bg_row else 'receipt.jpg'
+        # 3. Template image and print options (2026-11 audit, 2.5)
+        rs = _receipt_settings(cursor)
 
     finally:
         cursor.close()
         conn.close()
 
-    return render_template('print_receipt_movable.html', payment=payment, layout=layout, bg_file=bg_file)
+    return render_template('print_receipt_movable.html', payment=payment, layout=layout, bg_file=rs['bg_file'],
+                           receipt_settings=rs)
 
 
 @auth.route('/cashier/receipt-layout-tool', methods=['GET'])
@@ -2309,10 +2545,9 @@ def receipt_layout_tool():
         # 1. Fetch Layout Settings (Positions and Font Sizes; defaults if unsaved)
         layout = _receipt_layout(cursor)
         
-        # 2. Fetch Background filename from system_settings
-        cursor.execute("SELECT setting_value FROM system_settings WHERE setting_key = 'receipt_background_file'")
-        bg_row = cursor.fetchone()
-        bg_file = bg_row['setting_value'] if bg_row else 'receipt.jpg'
+        # 2. Template image and print options (2026-11 audit, 2.5)
+        rs = _receipt_settings(cursor)
+        bg_file = rs['bg_file']
 
         # 3. Optional: Fetch payment data if a test ID is provided in URL
         payment_id = request.args.get('payment_id')
@@ -2330,6 +2565,7 @@ def receipt_layout_tool():
         return render_template('receipt_layout_tool.html', 
                                layout=layout, 
                                bg_file=bg_file, 
+                               receipt_settings=rs,
                                payment=payment_data)
 
     except Exception as e:
@@ -2794,13 +3030,18 @@ def cashier_dashboard():
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         
-        cursor.execute("SELECT SUM(amount_paid) as total FROM payments WHERE DATE(payment_date) = CURDATE()")
-        today_res = cursor.fetchone()
-        stats['today_collections'] = today_res['total'] if today_res and today_res['total'] else 0
-
-        cursor.execute("SELECT SUM(amount_paid) as total FROM payments WHERE MONTH(payment_date) = MONTH(CURRENT_DATE()) AND YEAR(payment_date) = YEAR(CURRENT_DATE())")
-        month_res = cursor.fetchone()
-        stats['monthly_collections'] = month_res['total'] if month_res and month_res['total'] else 0
+        # 2026-11 audit (2.2): collections count only valid money received (no reversal
+        # contra entries, no reversed payments, no discount/voucher credits), so a revised
+        # payment is counted once at its corrected amount and the total can never go negative.
+        from website.finance import service as _fin
+        _today = datetime.date.today()
+        _t = _fin.collection_totals(_today, _today)
+        _m = _fin.collection_totals(_today.replace(day=1), _today)
+        stats['today_collections'] = _t['total']
+        stats['monthly_collections'] = _m['total']
+        stats['today_verified'] = _t['verified']
+        stats['monthly_verified'] = _m['verified']
+        stats['today_reversed'] = _t['reversed_count']
 
         cursor.execute("SELECT COUNT(*) as count FROM applicants WHERE application_status = 'Enrolled'")
         total_stud_res = cursor.fetchone()
@@ -3157,7 +3398,15 @@ def update_payment(student_id_db):
             term_summary['term_label'] = f"{active['year_name']} {active['semester']}"
             term_summary['requirement'] = finance.enrollment_requirement(student['student_user_id'], active['id'], term_summary)
             from website.checkin.service import is_checked_in as _checked_in
-            term_summary['down_payment_allowed'] = not _checked_in(student['student_user_id'], active['id'])
+            # 2026-11 audit (2.1): offer the down payment only while none is recorded for the term
+            term_summary['existing_down_payment'] = finance.valid_down_payment(student['student_user_id'], active['id'])
+            term_summary['down_payment_allowed'] = (not _checked_in(student['student_user_id'], active['id'])
+                                                    and term_summary['existing_down_payment'] is None)
+            # Round 3: the down payment may not exceed the Tuition Fee (also enforced on save)
+            term_summary['down_payment_max'] = None
+            if term_summary['down_payment_allowed'] and term_summary.get('term') is not None:
+                term_summary['down_payment_max'], _ = finance.tuition_ceiling(
+                    student['student_user_id'], student['applicant_id'], term_summary['term'])
 
     return render_template('update_payment.html',
                            student=student,
@@ -3201,6 +3450,41 @@ def undo_last_payment(student_id_db):
         print(f"Error reversing payment: {e}")
         traceback.print_exc()
         flash("Error reversing payment. Nothing was changed.", "danger")
+    return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
+
+@auth.route('/cashier/payment/<int:student_id_db>/revise/<int:payment_id>', methods=['POST'])
+def revise_payment(student_id_db, payment_id):
+    """2026-11 audit (2.2): correct a payment amount. The original payment is kept and
+    reversed; the corrected amount is a new payment; the revision is recorded with the
+    previous amount, revised amount, reason, user and time (finance.revise_payment)."""
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        return redirect(url_for('auth.admin_login'))
+    from website import db as _db
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
+    actor = Actor(session.get('user_name'), session.get('user_role'))
+    try:
+        p = finance._payment(payment_id, lock=False)
+        if p['student_id'] != student_id_db:
+            flash("That payment does not belong to this student.", "danger")
+            return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
+        token = request.form.get('submission_token')
+        prior = _db.session.get(finance.PaymentSubmission, token) if token else None
+        if prior is not None:
+            flash("This revision was already submitted; it was processed only once.", "info")
+            return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
+        new_id = finance.revise_payment(actor, payment_id, request.form.get('amount'), request.form.get('reason'), token)
+        _db.session.commit()
+        flash(f"Payment #{payment_id} revised from {finance.peso(p['amount_paid'])} to "
+              f"{finance.peso(request.form.get('amount'))} (new payment #{new_id}). The original is kept in the history.", "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "warning")
+    except Exception as e:
+        _db.session.rollback()
+        print(f"Error revising payment: {e}")
+        traceback.print_exc()
+        flash("Error revising the payment. Nothing was changed.", "danger")
     return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
 
 # --- IN auth.py ---
@@ -3539,6 +3823,9 @@ def generate_report():
         query += " AND s.section_name = %s"
         params.append(section)
 
+    # 2026-11 audit (2.2): only valid collections (see finance.VALID_COLLECTION_WHERE)
+    from website.finance.service import VALID_COLLECTION_WHERE as _VALID
+    query += " AND " + _VALID
     query += " ORDER BY p.payment_date DESC, p.id DESC"
 
     try:
@@ -3547,10 +3834,10 @@ def generate_report():
         
         # Re-structure for template consistency (putting student data inside a 'student' dict)
         formatted_reports = []
-        total_amount = 0.0
+        total_amount = Decimal('0.00')
         
         for r in reports:
-            total_amount += float(r['amount_paid'])
+            total_amount += Decimal(str(r['amount_paid']))
             formatted_reports.append({
                 'payment_date': r['payment_date'],
                 'amount_paid': r['amount_paid'],
@@ -3568,7 +3855,7 @@ def generate_report():
     except Exception as e:
         print(f"Error generating report: {e}")
         formatted_reports = []
-        total_amount = 0.0
+        total_amount = Decimal('0.00')
     finally:
         cursor.close()
         conn.close()
@@ -4287,7 +4574,10 @@ def admin_grade_reports():
         cursor.execute("SELECT program_id, title FROM programs ORDER BY title")
         programs = cursor.fetchall()
         
-        cursor.execute("SELECT id, section_name FROM sections WHERE is_active=TRUE ORDER BY section_name")
+        # 2026-11 audit round 2 (2.4): program-labelled sections, listed per chosen program/year
+        cursor.execute("""SELECT s.id, s.section_name, s.program_id, s.year_level, p.program_code
+                          FROM sections s LEFT JOIN programs p ON p.program_id = s.program_id
+                          WHERE s.is_active = TRUE ORDER BY p.program_code, s.year_level, s.section_name""")
         sections = cursor.fetchall()
         
         # Get active term for default selection
@@ -4305,7 +4595,7 @@ def admin_grade_reports():
                            school_years=school_years, 
                            programs=programs, 
                            sections=sections,
-                           active_term=active_term)
+                           active_term=active_term, active_page='grade_reports')
 
 @auth.route('/api/get-program-subjects/<program_id>/<year>/<semester>')
 def api_get_program_subjects(program_id, year, semester):
@@ -4324,18 +4614,12 @@ def api_get_program_subjects(program_id, year, semester):
     elif '3' in year: year_int = 3
     elif '4' in year: year_int = 4
     
-    query = """
-        SELECT id, subject_code, subject_title 
-        FROM subjects 
-        WHERE program_id = %s AND year_level = %s AND semester = %s
-        ORDER BY subject_code
-    """
-    cursor.execute(query, (program_id, year_int, sem_int))
-    subjects = cursor.fetchall()
-    
     cursor.close()
     conn.close()
-    return jsonify(subjects)
+    # 2026-11 audit round 2 (2.6): the curriculum's subjects, one entry each (the legacy
+    # subjects table may hold "PATHFit 1" and "PATHFIT1" for the same subject)
+    from website.grades.subject_identity import program_subject_options
+    return jsonify(program_subject_options(program_id, year_int, sem_int))
 
 
 
@@ -4611,7 +4895,9 @@ def _check_in_json(applicant_id, term_id, manual_section_id=None):
     except Exception as e:
         _db.session.rollback()
         traceback.print_exc()
-        return jsonify({"success": False, "message": f"Server error: {e}"}), 500
+        msgs = getattr(e, 'messages', None)
+        return jsonify({"success": False, "message": "The check-in could not be completed and nothing was changed: "
+                        + (' '.join(msgs) if msgs else str(e))}), 500
     notify_enrolled(res)
     msg = f"{res['name']} is checked in and officially enrolled. Control No. {res['control_number']}."
     if res['new_id']:
@@ -4744,6 +5030,10 @@ def admin_upload_enrollment_doc(applicant_id):
 
     # CORRECTED: This map now points to the correct, prefixed DB columns from your schema.
     doc_map = {
+        # 2026-11 audit (Phase 5): staff can also replace the admission documents
+        'diploma': ('shs_diploma', 'SHS Diploma / Good Moral'),
+        'card': ('shs_card', 'SHS Card / Brgy. Certificate'),
+        'birth_cert': ('birth_certificate', 'PSA Birth Certificate'),
         'shs_card': ('enrollment_shs_card', 'Form 138 (SHS Card)'),
         'shs_diploma': ('enrollment_shs_diploma', 'SHS Diploma'),
         'good_moral': ('enrollment_good_moral', 'Good Moral Cert.'),
@@ -4771,21 +5061,18 @@ def admin_upload_enrollment_doc(applicant_id):
         if not conn:
             return jsonify({"success": False, "message": "Database connection error."}), 500
         
-        cursor = conn.cursor()
-        
-        # Dynamically build the update query
-        update_sql = f"""
-            UPDATE applicants SET 
-                {db_prefix}_file = %s,
-                {db_prefix}_filename = %s,
-                {db_prefix}_mimetype = %s,
-                last_updated_at = NOW()
-            WHERE applicant_id = %s
-        """
-        cursor.execute(update_sql, (file_data, filename, mimetype, applicant_id))
+        cursor = conn.cursor(dictionary=True)
+
+        # 2026-11 audit (Phase 5): the replaced file is kept in document_history
+        from website.documents import DOCUMENTS, replace_document
+        key = next((k for k, v in DOCUMENTS.items() if v[0] == db_prefix), None)
+        replaced = replace_document(cursor, applicant_id, key, file_data, filename, mimetype,
+                                    session.get('user_name'), session.get('user_role'))
         conn.commit()
+        _audit_enrollment_change('document_replace' if replaced else 'document_upload', applicant_id,
+                                 {'document': doc_desc, 'filename': filename, 'previous_kept': replaced})
         
-        return jsonify({"success": True, "message": f"'{doc_desc}' uploaded successfully."})
+        return jsonify({"success": True, "message": f"'{doc_desc}' {'replaced (previous file kept in the history)' if replaced else 'uploaded'} successfully."})
 
     except Exception as e:
         if conn: conn.rollback()
@@ -5091,7 +5378,16 @@ def admin_update_student_level_section(applicant_id):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+
+        # 2026-11 audit (4.2): the section must be of the student's (new) program and year level
+        from website.sections.year_rules import assert_section_allowed, SectionRuleError
+        try:
+            assert_section_allowed(cursor, new_section_id, new_year_level, program_title=new_program)
+        except SectionRuleError as e:
+            return jsonify({"success": False, "message": str(e)}), 400
+        cursor.execute("SELECT enrollment_year_level, section_id, program_choice FROM applicants WHERE applicant_id = %s", (applicant_id,))
+        _before = cursor.fetchone()
 
         # 3. Update Database
         # We update program_choice, year level, section_id, and ensure is_section_permanent is True (since admin set it manually)
@@ -5107,10 +5403,14 @@ def admin_update_student_level_section(applicant_id):
         
         conn.commit()
         
+        _audit_enrollment_change('placement_change', applicant_id,
+                                 {'before': _before, 'after': {'program_choice': new_program, 'year_level': new_year_level,
+                                                               'section_id': new_section_id}})
+
         # Get Section Name for response message
         cursor.execute("SELECT section_name FROM sections WHERE id = %s", (new_section_id,))
         sec_res = cursor.fetchone()
-        sec_name = sec_res[0] if sec_res else "Unknown"
+        sec_name = sec_res['section_name'] if sec_res else "Unknown"
 
         return jsonify({
             "success": True, 
@@ -7713,12 +8013,17 @@ def admin_announcement_form(announcement_id):
             return redirect(url_for('auth.admin_manage_announcements'))
 
         if request.method == 'POST':
-            title = request.form.get('title')
-            content = request.form.get('content')
-            is_active = 'is_active' in request.form
+            from website import announcements as _ann
+            data, errors = _ann.clean_form(request.form)      # round 2 (8.2): server-side validation
+            if errors:
+                for e_msg in errors:
+                    flash(e_msg, "danger")
+                return redirect(request.url)
+            title, content, is_active = data['title'], data['content'], data['is_active']
             image_file = request.files.get('image')
 
             cursor = conn.cursor(dictionary=True)
+            with_extra = _ann.has_extra_columns(cursor)
             new_image_filename = None
             if image_file and image_file.filename:
                 new_image_filename, error = save_image_to_uploads(image_file, prefix='announcement')
@@ -7734,18 +8039,26 @@ def admin_announcement_form(announcement_id):
                         delete_image_from_uploads(old_file['image_filename'])
                 
                 img_sql = ", image_filename = %s" if new_image_filename else ""
+                extra_sql = ", category = %s, is_important = %s" if with_extra else ""
                 params = [title, content, is_active]
+                if with_extra: params += [data['category'], data['is_important']]
                 if new_image_filename: params.append(new_image_filename)
                 params.append(announcement_id)
-                
+
+                # the publication date is kept: editing no longer resets created_at
                 update_cursor = conn.cursor()
-                update_cursor.execute(f"UPDATE announcements SET title=%s, content=%s, is_active=%s, updated_at=NOW(), created_at=NOW(){img_sql} WHERE id=%s", tuple(params))
+                update_cursor.execute(f"UPDATE announcements SET title=%s, content=%s, is_active=%s, updated_at=NOW(){extra_sql}{img_sql} WHERE id=%s", tuple(params))
                 update_cursor.close()
 
             else: # Insert
                 insert_cursor = conn.cursor()
-                insert_cursor.execute("INSERT INTO announcements (title, content, is_active, image_filename) VALUES (%s, %s, %s, %s)",
-                               (title, content, is_active, new_image_filename))
+                if with_extra:
+                    insert_cursor.execute("INSERT INTO announcements (title, content, is_active, image_filename, category, is_important) "
+                                          "VALUES (%s, %s, %s, %s, %s, %s)",
+                                          (title, content, is_active, new_image_filename, data['category'], data['is_important']))
+                else:
+                    insert_cursor.execute("INSERT INTO announcements (title, content, is_active, image_filename) VALUES (%s, %s, %s, %s)",
+                                          (title, content, is_active, new_image_filename))
                 insert_cursor.close()
             
             conn.commit()
@@ -7765,9 +8078,10 @@ def admin_announcement_form(announcement_id):
                     sender_email = current_app.config.get('MAIL_USERNAME')
                     
                     email_subject = f"New Announcement: {title}"
+                    from markupsafe import escape as _esc
                     email_body = f"""
-                    <h2>{title}</h2>
-                    <p>{content}</p>
+                    <h2>{_esc(title)}</h2>
+                    <p>{_esc(_ann.plain_text(content))}</p>
                     <hr>
                     <p>Visit our website for more details.</p>
                     """
@@ -7798,7 +8112,9 @@ def admin_announcement_form(announcement_id):
                 return redirect(url_for('auth.admin_manage_announcements'))
         
         _, stats = _get_all_applications_and_stats()
-        return render_template('admin_announcement_form.html', announcement=announcement, stats=stats, active_page='manage_announcements')
+        from website import announcements as _ann
+        return render_template('admin_announcement_form.html', announcement=announcement, stats=stats, active_page='manage_announcements',
+                               categories=_ann.CATEGORIES)
 
     except Exception as e:
         flash(f"An error occurred: {e}", "danger")
@@ -8111,11 +8427,25 @@ def admin_add_application_by_admin_action():
 def admin():
     return render_template("admin.html")
 
-@auth.route('/logout', methods=['GET'])
+@auth.route('/logout', methods=['GET', 'POST'])
 def logout():
+    """Sign out of the student / staff portal (round 2, 7.2).
+
+    POST (with the CSRF token, checked by CSRFProtect) is what the pages use now; GET
+    still works for old bookmarks and links. The whole session is cleared (student and
+    staff keys alike), the response may not be cached, and the browser is told to drop
+    cached pages so Back does not show the admission form or a dashboard again."""
+    was_student = bool(session.get('student_id'))
+    was_staff = bool(session.get('user_id'))
     session.clear()
     flash("✅ You have been logged out.", "success")
-    return redirect(url_for('views.home'))
+    # students go to the student login; staff keep the previous destination (home page)
+    target = url_for('auth.student_login_page') if (was_student and not was_staff) else url_for('views.home')
+    resp = redirect(target, code=303)
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    resp.headers['Pragma'] = 'no-cache'
+    resp.headers['Clear-Site-Data'] = '"cache"'
+    return resp
 
 # --- IN auth.py ---
 
@@ -8566,8 +8896,8 @@ def admin_change_user_password():
         flash("Missing data for password reset.", "danger")
         return redirect(url_for('auth.admin_manage_users'))
     
-    if len(new_password) < 6:
-        flash("Password must be at least 6 characters.", "warning")
+    if password_error(new_password):
+        flash(password_error(new_password), "warning")
         return redirect(url_for('auth.admin_manage_users'))
 
     conn = None
@@ -8894,7 +9224,8 @@ def create_student_account_page():
                         conn.commit()
             
             if password != confirm_password: flash('Passwords do not match.', 'danger'); return redirect(url_for('auth.create_student_account_page'))
-            if len(password) < 8: flash('Password must be at least 8 characters long.', 'danger'); return redirect(url_for('auth.create_student_account_page'))
+            pw_error = password_error(password)          # round 2 (7.1): server-side rule
+            if pw_error: flash(pw_error, 'danger'); return redirect(url_for('auth.create_student_account_page'))
             
             hashed_password = generate_password_hash(password, method='pbkdf2:sha256')
             otp_code = f"{secrets.randbelow(1000000):06d}" 
@@ -9337,11 +9668,15 @@ def submit_application():
         cursor = conn.cursor(dictionary=True)
 
         # 1. Process Standard Files
+        # 2026-11 audit (Phase 5): the three admission documents are REQUIRED for new students
+        # and OPTIONAL for existing students (normally already on file; they can be uploaded
+        # later from "My Documents" and are not needed to enroll).
+        _is_old = (request.form.get('student_type', 'new') == 'old')
         files_to_upload = {
             'photo': ('2x2 Photo', MAX_PHOTO_SIZE_MB, False), 
-            'shs_diploma_file_input': ('SHS Diploma', MAX_DOC_SIZE_MB, True),
-            'shs_card_file_input': ('SHS Card', MAX_DOC_SIZE_MB, True),
-            'birth_certificate_file_input': ('Birth Certificate', MAX_DOC_SIZE_MB, True)
+            'shs_diploma_file_input': ('SHS Diploma', MAX_DOC_SIZE_MB, not _is_old),
+            'shs_card_file_input': ('SHS Card', MAX_DOC_SIZE_MB, not _is_old),
+            'birth_certificate_file_input': ('Birth Certificate', MAX_DOC_SIZE_MB, not _is_old)
         }
         processed_files = {}
         for key, (desc, max_size, is_required) in files_to_upload.items():
@@ -9454,7 +9789,7 @@ def submit_application():
             flash('An applicant with this full name already exists. Please contact admissions if you believe this is an error.', 'danger')
             return redirect(url_for('views.new_student'))
         
-        cursor.execute("SELECT applicant_id FROM applicants WHERE student_user_id = %s AND application_status IN ('Pending', 'In Review', 'Approved', 'Passed', 'Scheduled', 'Enrolling')", (student_user_id,))
+        cursor.execute("SELECT applicant_id FROM applicants WHERE student_user_id = %s AND application_status IN ('Pending', 'In Review', 'Approved', 'Passed', 'Scheduled', 'Enrolling', 'Eligible for Enrollment')", (student_user_id,))
         if cursor.fetchone(): 
             conn.rollback()
             flash("⚠️ Active/Approved/Passed/Scheduled application exists.", "warning"); 
@@ -9470,7 +9805,12 @@ def submit_application():
             if not new_control_number:
                 raise Exception("Failed to generate admission ID.")
         
-        application_status = 'Pending'
+        # 2026-11 audit (3.6): an existing student never becomes 'Passed' (that status belongs
+        # to the new-student admission/exam workflow). They are 'Eligible for Enrollment'
+        # until they submit the enrollment form, so going Back or leaving the form keeps
+        # them eligible instead of showing them as an admission result.
+        from website.enrollment_status import initial_status_for_application
+        has_inventory = None
         if student_type == 'old':
             cursor.execute("""
                 SELECT 1 FROM applicants 
@@ -9478,11 +9818,7 @@ def submit_application():
                 LIMIT 1
             """, (student_user_id,))
             has_inventory = cursor.fetchone()
-            
-            if has_inventory:
-                application_status = 'Enrolling'
-            else:
-                application_status = 'Passed'
+        application_status = initial_status_for_application(student_type == 'old', bool(has_inventory))
         
         db_cols_app_insert = [
             'student_user_id', 'program_choice', 'last_name', 'first_name', 'middle_name', 'date_of_birth', 'place_of_birth', 'sex', 'civil_status', 
@@ -9534,6 +9870,8 @@ def submit_application():
         insert_cursor.execute(query, tuple(app_insert_vals))
         new_applicant_id = insert_cursor.lastrowid
         insert_cursor.close()
+        # 2026-11 audit (6.1): the autosaved draft is discarded with the submission
+        _delete_form_drafts(cursor, student_user_id, ('admission',))
         
         conn.commit()
 
@@ -9590,14 +9928,19 @@ def _assign_section_automatically(cursor, applicant_id, program_id, year_level):
     Assigns the student to the FIRST section with space (First-Come, First-Served).
     Returns the assigned section_id or None if all sections are full.
     """
-    # 1. Get all active sections for this program and year, ordered by letter (A, B, C)
+    # 1. Get all active sections for this program and year, ordered by letter (A, B, C).
+    # 2026-11 audit (4.2): the year is compared by NUMBER ('3rd Year' == 'Third Year') and a
+    # section whose name disagrees with its year level ('1A' stored as 3rd Year) is skipped.
+    from website.sections.year_rules import same_year_sections
     cursor.execute("""
-        SELECT id, section_name, max_students 
+        SELECT id, section_name, max_students, year_level
         FROM sections 
-        WHERE program_id = %s AND year_level = %s AND is_active = TRUE 
-        ORDER BY section_letter ASC
-    """, (program_id, year_level))
-    sections = cursor.fetchall()
+        WHERE program_id = %s AND is_active = TRUE 
+        ORDER BY section_letter ASC, section_name ASC
+    """, (program_id,))
+    sections = same_year_sections([r if isinstance(r, dict) else
+                                   {'id': r[0], 'section_name': r[1], 'max_students': r[2], 'year_level': r[3]}
+                                   for r in cursor.fetchall()], year_level)
 
     if not sections:
         print(f"No sections found for {program_id} {year_level}")
@@ -9639,6 +9982,46 @@ def _assign_section_automatically(cursor, applicant_id, program_id, year_level):
     
     print(f"All sections full for {program_id} {year_level}")
     return None
+
+@auth.route('/admin/manage-sections/capacity', methods=['POST'])
+def admin_sections_bulk_capacity():
+    """Bulk capacity: {ids, capacity, resolution?, mode: 'preview'|'apply'} -> JSON plan."""
+    if session.get('user_role') not in ['admin', 'registrar']:
+        return jsonify({"success": False, "message": "Unauthorized"}), 403
+    from website.sections import capacity as _cap
+    data = request.get_json(silent=True) or {}
+    mode = data.get('mode', 'preview')
+    resolution = data.get('resolution') or None
+    conn = None
+    try:
+        ids = _cap.parse_ids(data.get('ids'))
+        new_capacity = _cap.parse_capacity(data.get('capacity'))
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({"success": False, "message": "The database is not available. Nothing was changed."}), 503
+        if mode == 'apply':
+            result = _cap.apply(conn, ids, new_capacity, resolution,
+                                session.get('user_name') or str(session.get('user_id')), session.get('user_role'))
+            if result['blocked']:
+                return jsonify({"success": False, "message": (
+                    f"{result['conflicts']} section(s) already hold more students than {new_capacity}. "
+                    "Choose how to handle them, then confirm again."), **result}), 409
+            return jsonify({"success": True, "message": f"Capacity updated for {result['updated']} section(s).", **result})
+        cur = conn.cursor(dictionary=True)
+        try:
+            result = _cap.preview(cur, ids, new_capacity, resolution)
+        finally:
+            cur.close()
+        return jsonify({"success": True, **result})
+    except _cap.CapacityError as e:
+        return jsonify({"success": False, "message": str(e)}), 400
+    except Exception as e:
+        print(f"Error in bulk capacity: {e}")
+        traceback.print_exc()
+        return jsonify({"success": False, "message": "Could not update the capacities. Nothing was changed."}), 500
+    finally:
+        if conn: conn.close()
+
 
 @auth.route('/admin/manage-sections', methods=['GET', 'POST'])
 def admin_manage_sections():
@@ -9686,11 +10069,25 @@ def admin_manage_sections():
 
             # 2. EDIT SECTION
             elif action == 'edit_section':
+                from website.sections import capacity as _cap
                 section_id = request.form.get('section_id')
-                max_students = request.form.get('max_students_edit')
                 is_active = True if request.form.get('is_active_edit') else False
+                try:
+                    max_students = _cap.parse_capacity(request.form.get('max_students_edit'))
+                except _cap.CapacityError as ce:
+                    max_students, cap_error = None, str(ce)
+                else:
+                    cap_error = None
+                    cursor.execute("SELECT COUNT(*) AS n FROM applicants WHERE section_id = %s", (section_id,))
+                    assigned = cursor.fetchone()['n']
+                    if assigned > max_students:
+                        cap_error = (f"This section has {assigned} assigned student(s); the capacity cannot be "
+                                     f"lower than that. Move students first or enter at least {assigned}.")
                 cursor.execute("SELECT 1 FROM section_archives WHERE section_id = %s AND is_archived = 1", (section_id,))
-                if is_active and cursor.fetchone():
+                archived = cursor.fetchone()
+                if cap_error:
+                    flash(cap_error, "danger")
+                elif is_active and archived:
                     flash("This section is archived. Restore it before making it active.", "danger")
                 else:
                     cursor.execute("UPDATE sections SET max_students = %s, is_active = %s WHERE id = %s", (max_students, is_active, section_id))
@@ -9730,8 +10127,10 @@ def admin_manage_sections():
                     flash("Program not found.", "danger")
                 else:
                     program_id = prog_row['program_id']
-                    cursor.execute("SELECT id, max_students FROM sections WHERE program_id = %s AND year_level = %s AND is_active = TRUE ORDER BY section_letter", (program_id, year_str))
-                    sections = cursor.fetchall()
+                    # 2026-11 audit (4.2): only sections of that year (by number; mislabeled sections skipped)
+                    from website.sections.year_rules import same_year_sections
+                    cursor.execute("SELECT id, max_students, section_name, year_level FROM sections WHERE program_id = %s AND is_active = TRUE ORDER BY section_letter, section_name", (program_id,))
+                    sections = same_year_sections(cursor.fetchall(), year_str)
                     # Scope matches the counts on this page: every active enrollee PLUS anyone
                     # already holding a section (their seat is counted either way).
                     cursor.execute("""
@@ -9820,6 +10219,7 @@ def admin_manage_sections():
         return render_template('admin_manage_sections.html', 
                                programs=programs, 
                                sections_by_program_year=sections_by_program_year,
+                               school_years=sorted({s['school_year'] for s in all_sections if s.get('school_year')}, reverse=True),
                                content=content, # <--- Passing the dictionary to the template
                                stats=stats, 
                                active_page='manage_sections')
@@ -9832,6 +10232,50 @@ def admin_manage_sections():
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
+
+@auth.route('/admin/sections/<int:section_id>/masterlist')
+def print_section_masterlist(section_id):
+    """2026-11 audit (4.1): printable A4 masterlist of one section, with the complete
+    institution name, academic year, semester, course, year level and section."""
+    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa', 'secretary']:
+        return redirect(url_for('auth.admin_login'))
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("""SELECT s.*, p.title AS program_title, p.program_code
+                          FROM sections s LEFT JOIN programs p ON p.program_id = s.program_id WHERE s.id = %s""", (section_id,))
+        section = cursor.fetchone()
+        if not section:
+            flash("Section not found.", "danger")
+            return redirect(url_for('auth.admin_manage_sections'))
+        statuses = request.args.getlist('status') or ['Enrolled', 'Enrolling']
+        placeholders = ', '.join(['%s'] * len(statuses))
+        cursor.execute(f"""
+            SELECT a.applicant_id, a.student_user_id, a.old_student_id, a.control_number, a.last_name, a.first_name,
+                   a.middle_name, a.sex, a.application_status, a.enrollment_student_type, a.enrollment_year_level,
+                   a.enrollment_semester, a.academic_year, a.mobile_number,
+                   (SELECT cn.number FROM control_numbers cn JOIN academic_terms t ON t.id = cn.academic_term_id
+                     WHERE cn.student_user_id = a.student_user_id AND t.is_active = 1 LIMIT 1) AS enrollment_control_number
+            FROM applicants a
+            WHERE a.section_id = %s AND a.application_status IN ({placeholders})
+            ORDER BY a.last_name, a.first_name, a.middle_name
+        """, (section_id, *statuses))
+        students = cursor.fetchall()
+    except Exception as e:
+        print(f"Error printing masterlist: {e}")
+        traceback.print_exc()
+        flash("The masterlist could not be prepared.", "danger")
+        return redirect(url_for('auth.admin_manage_sections'))
+    finally:
+        cursor.close()
+        conn.close()
+    term = _get_active_term()
+    semester_label = {1: '1st Semester', 2: '2nd Semester', 3: 'Summer'}.get(section.get('semester')) if section.get('semester') else None
+    return render_template('section_masterlist_print.html', section=section, students=students,
+                           academic_year=section.get('school_year') or (term['year_name'] if term else ''),
+                           semester=semester_label or (term['semester'] if term else ''),
+                           statuses=statuses, printed_at=datetime.datetime.now())
+
 
 @auth.route('/api/get-sections')
 def api_get_sections():
@@ -10005,6 +10449,13 @@ def submit_enrollment(applicant_id):
         is_permanent = False
         
         if manual_section_id and student_type_val == 'old':
+            # 2026-11 audit (4.2): enforced on the server, not only in the dropdown
+            from website.sections.year_rules import assert_section_allowed, SectionRuleError
+            try:
+                assert_section_allowed(cursor, manual_section_id, year_level, program_title=program_choice)
+            except SectionRuleError as e:
+                flash(f"⚠️ {e}", "danger")
+                return redirect(url_for('views.enrollment_form_page', applicant_id=applicant_id))
             section_id_to_update = manual_section_id
             is_permanent = True 
         elif program_choice and year_level:
@@ -10017,9 +10468,11 @@ def submit_enrollment(applicant_id):
                 program_code = prog_res['program_id']
                 keep_existing = False
                 if application.get('section_id'):
-                    cursor.execute("SELECT program_id FROM sections WHERE id = %s", (application['section_id'],))
-                    sec_res = cursor.fetchone()
-                    keep_existing = bool(sec_res and str(sec_res['program_id']) == str(program_code))
+                    # 2026-11 audit (4.2): keep the current section only when it is of the same
+                    # program AND of the student's (possibly new) year level
+                    from website.sections.year_rules import load_section, check_section_for_student
+                    sec_res = load_section(cursor, application['section_id'])
+                    keep_existing = bool(sec_res and check_section_for_student(sec_res, year_level, program_code) is None)
 
                 if not keep_existing:
                     section_id_to_update = _assign_section_automatically(cursor, applicant_id, program_code, year_level)
@@ -10063,13 +10516,19 @@ def submit_enrollment(applicant_id):
         # every matching batch assessment to the student's ledger. Idempotent.
         cursor.execute("SELECT * FROM applicants WHERE applicant_id = %s", (applicant_id,))
         updated_student = cursor.fetchone()
-        fees_added = _auto_assign_fees(cursor, applicant_id, updated_student) if updated_student else 0
+        # 2026-11 audit (2.6): no charges from incomplete enrollment information. Fees are
+        # assessed from the FINALIZED registration form; the old submit-time fee step only
+        # runs if an administrator explicitly keeps it on (system setting).
+        fees_added = (_auto_assign_fees(cursor, applicant_id, updated_student)
+                      if updated_student and _legacy_fees_on_submit(cursor) else 0)
+        _delete_form_drafts(cursor, student_user_id, ('enrollment', 're_enrollment'))
 
         conn.commit()
         update_cursor.close()
 
-        flash(f"✅ Enrollment and Inventory submitted successfully!{generated_id_msg}"
-              f" {fees_added} fee(s) added to your balance.", "success")
+        fee_msg = (f" {fees_added} fee(s) added to your balance." if fees_added else
+                   " Your assessment is prepared when the Registrar finalizes your registration form.")
+        flash(f"✅ Enrollment and Inventory submitted successfully!{generated_id_msg}{fee_msg}", "success")
         return redirect(url_for('views.application_status_page'))
 
     except Exception as e:
@@ -10081,6 +10540,31 @@ def submit_enrollment(applicant_id):
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
+
+def _re_enrollment_plan(app_data, active_term, submitted_program):
+    """(program, year level, mode) for a continuing student's re-enrollment.
+
+    mode 'shift'    : another program, allowed in a 1st semester only -> 1st Year;
+    mode 'keep'     : round 3 (QA) - this is a RE-SUBMIT for the same term, so nothing
+                      advances again (1st Yr 2nd Sem -> 2nd Yr on the first submit used to
+                      become 3rd Yr on the second);
+    mode 'progress' : the next level after the stored one; when the stored level or
+                      semester is missing the current level is kept instead of saving
+                      an empty one (that blocked the registration form and the check-in)."""
+    current_program = app_data.get('program_choice')
+    submitted_program = submitted_program or current_program
+    already = (app_data.get('application_status') == 'Enrolling'
+               and (app_data.get('academic_year') or '') == active_term['year_name']
+               and (app_data.get('enrollment_semester') or '') == active_term['semester'])
+    if already and submitted_program == current_program:
+        return current_program, app_data.get('enrollment_year_level'), 'keep'
+    if active_term['semester'] == '1st Semester' and submitted_program != current_program:
+        return submitted_program, '1st Year', 'shift'
+    if already:
+        return current_program, app_data.get('enrollment_year_level'), 'progress'
+    nxt, _, _ = _calculate_next_term(app_data.get('enrollment_year_level'), app_data.get('enrollment_semester'))
+    return current_program, (nxt or app_data.get('enrollment_year_level')), 'progress'
+
 
 @auth.route('/submit-re-enrollment/<int:applicant_id>', methods=['POST'])
 def submit_re_enrollment(applicant_id):
@@ -10100,25 +10584,33 @@ def submit_re_enrollment(applicant_id):
         if not app_data or not active_term:
             flash("System error: Enrollment is currently unavailable.", "danger")
             return redirect(url_for('views.application_status_page'))
+        # Round 3 (QA): the same gate as the page that shows this form, and never for a
+        # student already checked in for the term (a POST could reset an enrolled student
+        # back to 'Enrolling' and wipe the section).
+        if app_data['application_status'] not in ('Eligible for Enrollment', 'Enrolling'):
+            flash(f"This application is not open for re-enrollment (Status: {app_data['application_status']}).", "warning")
+            return redirect(url_for('views.application_status_page'))
+        cursor.execute("SELECT 1 FROM enrollment_checkins WHERE student_user_id = %s AND academic_term_id = %s AND active = 1",
+                       (student_user_id, active_term['id']))
+        if cursor.fetchone():
+            flash("You are already officially enrolled for this term. Contact the Registrar's Office for changes.", "warning")
+            return redirect(url_for('views.application_status_page'))
 
         # --- SHIFTING & PROGRESSION LOGIC ---
         submitted_program = request.form.get('program_choice')
-        is_first_sem = active_term['semester'] == '1st Semester'
         
         final_program = app_data['program_choice']
         final_year = ""
         final_section_id = None
 
-        # Scenario A: Shifting Program (Allowed only in 1st Semester)
-        if is_first_sem and submitted_program != app_data['program_choice']:
-            final_program = submitted_program
-            final_year = "1st Year" # Shifters reset to 1st Year
+        final_program, final_year, mode = _re_enrollment_plan(app_data, active_term, submitted_program)
+        if mode == 'keep':
+            final_section_id = app_data['section_id']
+        elif mode == 'shift':
             final_section_id = None # Shifters need new section assignment
-        
+
         # Scenario B: Standard Progression
         else:
-            final_program = app_data['program_choice']
-            final_year, _, _ = _calculate_next_term(app_data['enrollment_year_level'], app_data['enrollment_semester'])
             
             # --- SECTION PROGRESSION (e.g., 1A -> 2A) ---
             if app_data['section_id']:
@@ -10131,11 +10623,17 @@ def submit_re_enrollment(applicant_id):
                         WHERE program_id = %s AND year_level = %s AND section_letter = %s AND is_active = TRUE
                     """, (sec_info['program_id'], final_year, sec_info['section_letter']))
                     match = cursor.fetchone()
-                    if match: final_section_id = match['id']
+                    if match:
+                        # 2026-11 audit (4.2): never roll into a section of another year
+                        from website.sections.year_rules import load_section, check_section_for_student
+                        if check_section_for_student(load_section(cursor, match['id']), final_year, sec_info['program_id']) is None:
+                            final_section_id = match['id']
 
         # 1. Update Database (New Level and Status: Enrolling)
         # No section to roll over (shifter, or the next-year section does not exist
         # yet) -> place them straight into the first section that still has space.
+        if final_section_id is None and not final_year:
+            final_section_id = app_data['section_id']          # nothing to progress: keep the section
         if final_section_id is None and final_year:
             cursor.execute("SELECT program_id FROM programs WHERE title = %s", (final_program,))
             prog_row = cursor.fetchone()
@@ -10150,6 +10648,7 @@ def submit_re_enrollment(applicant_id):
                 section_id = %s,
                 academic_year = %s,
                 application_status = 'Enrolling',
+                enrollment_student_type = 'Existing',
                 last_updated_at = NOW()
             WHERE applicant_id = %s
         """, (final_program, final_year, active_term['semester'], final_section_id, active_term['year_name'], applicant_id))
@@ -10158,10 +10657,14 @@ def submit_re_enrollment(applicant_id):
         # Re-fetch data to get the newly updated year/sem for accurate matching
         cursor.execute("SELECT * FROM applicants WHERE applicant_id = %s", (applicant_id,))
         updated_student = cursor.fetchone()
-        fees_added = _auto_assign_fees(cursor, applicant_id, updated_student)
+        # 2026-11 audit (2.6): see submit_enrollment
+        fees_added = _auto_assign_fees(cursor, applicant_id, updated_student) if _legacy_fees_on_submit(cursor) else 0
+        _delete_form_drafts(cursor, student_user_id, ('enrollment', 're_enrollment'))
 
         conn.commit()
-        flash(f"✅ Submission successful. {fees_added} new fees added to your ledger.", "success")
+        flash("✅ Submission successful." + (f" {fees_added} new fees added to your ledger." if fees_added else
+                                             " Your assessment is prepared when the Registrar finalizes your registration form."),
+              "success")
         return redirect(url_for('views.application_status_page'))
 
     except Exception as e:
@@ -10217,8 +10720,11 @@ def student_change_section():
         cursor.execute("SELECT program_id FROM programs WHERE title = %s", (student['program_choice'],))
         prog_data = cursor.fetchone()
         
-        if not prog_data or target_section['program_id'] != prog_data['program_id'] or target_section['year_level'] != student['enrollment_year_level']:
-            flash("Invalid section selection for your course/year.", "danger")
+        from website.sections.year_rules import check_section_for_student
+        _err = check_section_for_student(target_section, student['enrollment_year_level'],
+                                         prog_data['program_id'] if prog_data else '__none__')
+        if not prog_data or _err:
+            flash(_err or "Invalid section selection for your course/year.", "danger")
             return redirect(url_for('views.application_status_page'))
 
         # 4. Capacity Check
@@ -10254,7 +10760,7 @@ def student_change_section():
 def admin_update_application_status(applicant_id):
     if session.get('user_role') not in ['admin', 'registrar']: return jsonify({"success": False, "message": "Unauthorized"}), 401
     new_status = request.form.get('status')
-    valid_statuses = ['Pending', 'In Review', 'Approved', 'Scheduled', 'Rejected', 'Passed', 'Failed', 'Enrolling', 'Dropped', 'Enrolled', 'Not Enrolled']
+    valid_statuses = ['Pending', 'In Review', 'Approved', 'Scheduled', 'Rejected', 'Passed', 'Failed', 'Eligible for Enrollment', 'Enrolling', 'Dropped', 'Enrolled', 'Not Enrolled']
     if not new_status or new_status not in valid_statuses: return jsonify({"success": False, "message": "Invalid status"}), 400
     # Phase 5: 'Enrolled' is only reachable through the registrar check-in (checklist enforced).
     if new_status == 'Enrolled':
@@ -10267,9 +10773,17 @@ def admin_update_application_status(applicant_id):
         
         cursor = conn.cursor(dictionary=True)
         # MODIFIED: Added control_number and academic_year to the query
-        cursor.execute("SELECT a.first_name, a.last_name, a.program_choice, a.exam_status, a.permit_control_no, su.email as student_account_email, a.email_address as application_form_email, a.old_student_id, a.control_number, a.academic_year, a.student_user_id, a.enrollment_student_type FROM applicants a LEFT JOIN student_users su ON a.student_user_id = su.id WHERE a.applicant_id = %s", (applicant_id,))
+        cursor.execute("SELECT a.first_name, a.last_name, a.program_choice, a.exam_status, a.permit_control_no, su.email as student_account_email, a.email_address as application_form_email, a.old_student_id, a.control_number, a.academic_year, a.student_user_id, a.enrollment_student_type, a.application_status, a.original_enrollment_status, su.student_type AS account_student_type FROM applicants a LEFT JOIN student_users su ON a.student_user_id = su.id WHERE a.applicant_id = %s", (applicant_id,))
         app_info = cursor.fetchone()
         if not app_info: return jsonify({"success": False, "message": "App not found"}), 404
+
+        # 2026-11 audit (3.6): validated status transitions (server side)
+        from website.enrollment_status import check_transition, is_existing_student
+        _err = check_transition(app_info.get('application_status'), new_status,
+                                is_existing_student(app_info.get('enrollment_student_type'), app_info.get('account_student_type'),
+                                                    app_info.get('old_student_id'), app_info.get('original_enrollment_status')))
+        if _err:
+            return jsonify({"success": False, "message": _err}), 400
 
         email_to_notify = app_info.get('student_account_email') or app_info.get('application_form_email')
         applicant_name = f"{app_info.get('first_name','')} {app_info.get('last_name','')}".strip()
@@ -10494,6 +11008,10 @@ def admin_bulk_update_status():
             except (checkin_service.CheckinError, ValueError) as e:
                 _db.session.rollback()
                 failed.append({'id': raw_id, 'reason': ' '.join(getattr(e, 'messages', [str(e)]))})
+            except Exception as e:      # round 3 (QA): one failing student must not stop (or 500) the batch
+                _db.session.rollback()
+                traceback.print_exc()
+                failed.append({'id': raw_id, 'reason': ' '.join(getattr(e, 'messages', None) or [str(e) or 'unexpected error'])})
         for res in done:
             notify_enrolled(res)
         msg = f"{len(done)} student(s) checked in and enrolled."
@@ -10529,9 +11047,23 @@ def admin_bulk_update_status():
 
         # --- Perform the database update ---
         if action_type == 'status':
-            valid_statuses = ['Pending', 'In Review', 'Approved', 'Rejected', 'Passed', 'Failed', 'Enrolling', 'Dropped', 'Enrolled', 'Not Enrolled']
+            valid_statuses = ['Pending', 'In Review', 'Approved', 'Rejected', 'Passed', 'Failed', 'Eligible for Enrollment', 'Enrolling', 'Dropped', 'Enrolled', 'Not Enrolled']
             if action not in valid_statuses:
                 return jsonify({"success": False, "message": f"Invalid status action: {action}"}), 400
+            # 2026-11 audit (3.6): the same transition rules as the single update
+            from website.enrollment_status import check_transition, is_existing_student
+            cursor.execute(f"""SELECT a.applicant_id, a.application_status, a.enrollment_student_type, a.old_student_id,
+                                       a.original_enrollment_status, su.student_type AS account_student_type
+                                FROM applicants a LEFT JOIN student_users su ON su.id = a.student_user_id
+                                WHERE a.applicant_id IN ({id_placeholders})""", tuple(ids))
+            refused = []
+            for r in cursor.fetchall():
+                why = check_transition(r['application_status'], action, is_existing_student(
+                    r['enrollment_student_type'], r['account_student_type'], r['old_student_id'], r['original_enrollment_status']))
+                if why:
+                    refused.append(f"#{r['applicant_id']}: {why}")
+            if refused:
+                return jsonify({"success": False, "message": "Nothing was changed. " + ' | '.join(refused[:10])}), 400
             
             sql_parts = ["application_status = %s", "last_updated_at = NOW()"]
             params = [action]
@@ -10852,15 +11384,21 @@ def get_applicant_document(applicant_id, doc_type):
 
         if result and result.get(file_col):
             doc_data = result[file_col]
-            mimetype = result.get(mime_col, 'application/octet-stream')
-            filename = result.get(fname_col, f"{doc_type}_{applicant_id}.bin")
+            # 2026-11 audit (security): never echo a stored, client-supplied Content-Type
+            from website.documents import serve_mimetype
+            mimetype = serve_mimetype(result.get(mime_col), doc_data)
+            filename = secure_filename(result.get(fname_col) or '') or f"{doc_type}_{applicant_id}.bin"
 
-            return send_file(
+            resp = send_file(
                 io.BytesIO(doc_data),
                 mimetype=mimetype,
-                as_attachment=force_download,
+                as_attachment=force_download or mimetype == 'application/octet-stream',
                 download_name=filename
             )
+            resp.headers['X-Content-Type-Options'] = 'nosniff'
+            resp.headers['Cache-Control'] = 'private, no-store'
+            resp.headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+            return resp
         else:
             return "Document not found", 404
     except Exception as e:
@@ -10870,6 +11408,132 @@ def get_applicant_document(applicant_id, doc_type):
     finally:
         if cursor: cursor.close()
         if conn and conn.is_connected(): conn.close()
+
+# ----------------- 2026-11 audit (6.1): FORM AUTOSAVE / DRAFT RECOVERY -----------------
+
+def _draft_context(cursor, student_user_id):
+    cursor.execute("SELECT applicant_id, application_status FROM applicants WHERE student_user_id = %s", (student_user_id,))
+    return cursor.fetchall()
+
+
+@auth.route('/student/form-draft/<form_key>', methods=['GET', 'POST'])
+def student_form_draft(form_key):
+    """GET: the student's saved draft of the form. POST (JSON {data, applicant_id}): save it."""
+    if 'student_id' not in session:
+        return jsonify({"success": False, "message": "Please log in again."}), 401
+    from website import form_drafts as fd
+    if form_key not in fd.FORM_KEYS:
+        return jsonify({"success": False, "message": "Unknown form."}), 404
+    student_user_id = session['student_id']
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        apps = _draft_context(cursor, student_user_id)
+        if request.method == 'GET':
+            applicant_id = request.args.get('applicant_id', type=int)
+            why = fd.can_save(form_key, apps, applicant_id)
+            cursor.execute("SELECT data, revision, updated_at, applicant_id FROM form_drafts "
+                           "WHERE student_user_id = %s AND form_key = %s", (student_user_id, form_key))
+            row = cursor.fetchone()
+            if row is None or why or (form_key != 'admission' and row['applicant_id'] not in (None, applicant_id)):
+                # nothing to restore, or the form was already submitted: never restore an old draft over it
+                return jsonify({"success": True, "data": {}, "locked": bool(why)})
+            try:
+                data = json.loads(row['data'])
+            except ValueError:
+                data = {}
+            return jsonify({"success": True, "data": data, "revision": row['revision'],
+                            "updated_at": row['updated_at'].strftime('%b %d, %Y %I:%M %p') if row['updated_at'] else ''})
+        payload = request.get_json(silent=True) or {}
+        applicant_id = payload.get('applicant_id')
+        try:
+            applicant_id = int(applicant_id) if applicant_id not in (None, '') else None
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "Invalid application."}), 400
+        why = fd.can_save(form_key, apps, applicant_id)
+        if why:
+            return jsonify({"success": False, "message": why}), 409
+        try:
+            _, encoded = fd.clean(payload.get('data'))
+        except fd.DraftError as e:
+            return jsonify({"success": False, "message": e.message}), e.status
+        # one draft per student and form (unique key): never duplicated
+        cursor.execute("""INSERT INTO form_drafts (student_user_id, form_key, applicant_id, data, revision, updated_at)
+                          VALUES (%s, %s, %s, %s, 1, NOW())
+                          ON DUPLICATE KEY UPDATE data = VALUES(data), applicant_id = VALUES(applicant_id),
+                                                  revision = revision + 1, updated_at = NOW()""",
+                       (student_user_id, form_key, applicant_id, encoded))
+        conn.commit()
+        return jsonify({"success": True})
+    except Exception as e:
+        conn.rollback()
+        print(f"Error in form draft ({form_key}): {e}")
+        return jsonify({"success": False, "message": "The draft could not be saved."}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@auth.route('/student/form-draft/<form_key>/discard', methods=['POST'])
+def student_form_draft_discard(form_key):
+    if 'student_id' not in session:
+        return jsonify({"success": False}), 401
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        _delete_form_drafts(cursor, session['student_id'], (form_key,))
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+    return jsonify({"success": True})
+
+
+@auth.route('/student/documents', methods=['GET', 'POST'])
+def student_documents():
+    """2026-11 audit (Phase 5): the student sees which documents are Required / Optional,
+    uploads a missing one later, or replaces one (the previous file is kept)."""
+    if 'student_id' not in session:
+        return redirect(url_for('auth.student_login_page'))
+    from website import documents as docs
+    from website.enrollment_status import is_existing_student
+    student_user_id = session['student_id']
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("""SELECT a.*, su.student_type AS account_student_type FROM applicants a
+                          LEFT JOIN student_users su ON su.id = a.student_user_id
+                          WHERE a.student_user_id = %s ORDER BY a.applicant_id DESC LIMIT 1""", (student_user_id,))
+        app = cursor.fetchone()
+        if not app:
+            flash("No application found for your account.", "info")
+            return redirect(url_for('views.application_status_page'))
+        existing = is_existing_student(app.get('enrollment_student_type'), app.get('account_student_type'),
+                                       app.get('old_student_id'), app.get('original_enrollment_status'))
+        can_upload = app['application_status'] in docs.STUDENT_UPLOAD_STATUSES
+        if request.method == 'POST':
+            key = request.form.get('doc_key')
+            if not can_upload:
+                flash("Documents can no longer be changed online at this status. Please see the Registrar's Office.", "warning")
+            elif key not in docs.DOCUMENTS:
+                flash("Unknown document.", "danger")
+            else:
+                data, fname, mtype, err = process_uploaded_file(request.files.get('file'), docs.DOCUMENTS[key][1], 5)
+                if err or not data:
+                    flash(err or "Choose a file to upload.", "danger")
+                else:
+                    replaced = docs.replace_document(cursor, app['applicant_id'], key, data, fname, mtype,
+                                                     'student:%s' % student_user_id, 'student')
+                    conn.commit()
+                    flash(f"{docs.DOCUMENTS[key][1]} {'replaced' if replaced else 'uploaded'}.", "success")
+            return redirect(url_for('auth.student_documents'))
+        items = docs.checklist(app, existing)
+    finally:
+        cursor.close()
+        conn.close()
+    return render_template('student_documents.html', application=app, items=items, existing=existing,
+                           can_upload=can_upload, student_logged_in=True)
+
 
 @auth.route('/my-grades')
 def view_student_grades():
@@ -10918,4 +11582,4 @@ def view_student_grades():
         return redirect(url_for('views.application_status_page'))
     finally:
         if cursor: cursor.close()
-        if conn and conn.is_connected(): conn.close()
+        if conn and conn.is_connected(): conn.close()

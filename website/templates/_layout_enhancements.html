@@ -1,0 +1,17 @@
+{#- 2026-11 audit (Phase 9): shared responsive + sidebar behaviour for the staff layouts.
+    Include once in <head> (CSS) of admin_base / accounting_base / cashier_base, and call
+    the sidebar script with  {% include '_sidebar_state.html' %}  right after the <aside>. -#}
+{% include '_responsive.html' %}
+<style>
+    /* comfortable touch targets in the staff menus on phones */
+    @media (max-width: 767px) { #sidebar nav a, #sidebar a.sidebar-link, main .btn { min-height: 44px; } }
+    /* No slide animation of the sidebar while a page is loading (it looked like the
+       sidebar "moved back" on every navigation). */
+    html.sb-loading #sidebar, html.sb-loading #mainContentArea { transition: none !important; }
+    @media (min-width: 640px) { html.sb-admin #sidebar { transform: none; } }
+    @media (min-width: 768px) { html.sb-finance #sidebar { transform: none; } }
+    #sidebar nav { overscroll-behavior: contain; }
+    #sidebar a[aria-current="page"] { background-color: #eef2ff; color: #4f46e5; font-weight: 500; }
+    body.sb-drawer-open { overflow: hidden; }
+</style>
+<script>document.documentElement.classList.add('sb-loading');</script>

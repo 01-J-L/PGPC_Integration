@@ -70,6 +70,60 @@
         </form>
     </div>
 
+    <!-- Bulk capacity update (round 2, 4.1): preview -> resolve conflicts -> confirm -->
+    <div class="bg-white p-6 rounded-lg shadow-md border border-gray-100 mb-8" id="bulkCapacity">
+        <h3 class="text-lg font-semibold text-gray-800 mb-1">Update Capacity of Several Sections</h3>
+        <p class="text-xs text-gray-500 mb-4">Filter, tick the sections below (or select all shown), enter the new capacity and preview. Nothing changes until you confirm.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div>
+                <label for="bc_program" class="block text-xs font-medium text-gray-700">Program</label>
+                <select id="bc_program" class="mt-1 block w-full border-gray-300 rounded-md text-sm">
+                    <option value="">All programs</option>
+                    {% for program in programs %}<option value="{{ program.program_id }}">{{ program.title }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="bc_year" class="block text-xs font-medium text-gray-700">Academic Year</label>
+                <select id="bc_year" class="mt-1 block w-full border-gray-300 rounded-md text-sm">
+                    <option value="">All academic years</option>
+                    {% for sy in school_years %}<option value="{{ sy }}">{{ sy }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="bc_level" class="block text-xs font-medium text-gray-700">Year Level</label>
+                <select id="bc_level" class="mt-1 block w-full border-gray-300 rounded-md text-sm">
+                    <option value="">All year levels</option>
+                    {% for y in ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'] %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="bc_capacity" class="block text-xs font-medium text-gray-700">New capacity</label>
+                <input type="number" id="bc_capacity" min="1" max="500" step="1" inputmode="numeric" class="mt-1 block w-full border-gray-300 rounded-md text-sm" placeholder="e.g. 45">
+            </div>
+            <div class="flex gap-2">
+                <button type="button" id="bc_select_all" class="px-3 py-2 text-xs font-semibold rounded-md border border-gray-300 hover:bg-gray-50">Select all shown</button>
+                <button type="button" id="bc_preview" class="px-3 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700">Preview</button>
+            </div>
+        </div>
+        <p class="text-xs text-gray-600 mt-3"><span id="bc_selected">0</span> section(s) selected.</p>
+        <div id="bc_result" class="mt-4 hidden">
+            <div id="bc_msg" class="text-sm mb-2"></div>
+            <div class="overflow-x-auto"><table class="min-w-full text-sm border">
+                <thead class="bg-gray-50"><tr><th class="px-3 py-2 text-left">Section</th><th class="px-3 py-2 text-right">Assigned students</th><th class="px-3 py-2 text-right">Current capacity</th><th class="px-3 py-2 text-right">New capacity</th><th class="px-3 py-2 text-left">Result</th></tr></thead>
+                <tbody id="bc_rows"></tbody>
+            </table></div>
+            <div id="bc_conflict" class="hidden mt-3 p-3 rounded-md bg-amber-50 border border-amber-200 text-sm">
+                <p class="font-semibold text-amber-800 mb-1">Some sections hold more students than the new capacity.</p>
+                <label class="block"><input type="radio" name="bc_resolution" value="skip"> Leave those sections at their current capacity</label>
+                <label class="block"><input type="radio" name="bc_resolution" value="raise_to_fit"> Set those sections to exactly the number of students they hold</label>
+            </div>
+            <div class="mt-3 flex gap-2">
+                <button type="button" id="bc_apply" class="px-4 py-2 text-sm font-semibold rounded-md bg-green-600 text-white hover:bg-green-700 disabled:opacity-50" disabled>Confirm update</button>
+                <button type="button" id="bc_cancel" class="px-4 py-2 text-sm rounded-md bg-gray-200 hover:bg-gray-300">Cancel</button>
+            </div>
+        </div>
+    </div>
+
     <!-- REMOVED: "Distribute Unassigned Students" Form -->
 
     <!-- List of Sections -->
@@ -106,6 +160,7 @@
                     <table class="min-w-full divide-y divide-gray-200">
                         <thead class="bg-gray-50">
                             <tr>
+                                <th scope="col" class="px-3 py-2 w-8"><span class="sr-only">Select</span></th>
                                 <th scope="col"
                                     class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider">Section
                                     Name</th>
@@ -126,6 +181,9 @@
                         <tbody class="bg-white divide-y divide-gray-200">
                             {% for section in sections %}
                             <tr>
+                                <td class="px-3 py-2"><input type="checkbox" class="bc-box h-4 w-4" value="{{ section.id }}"
+                                    aria-label="Select {{ section.section_name }}" data-program="{{ section.program_id }}"
+                                    data-school-year="{{ section.school_year or '' }}" data-year-level="{{ section.year_level }}"></td>
                                 <td class="px-3 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{{
                                     section.section_name }}</td>
                                 <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-700">{{ section.max_students }}
@@ -145,6 +203,8 @@
                                     {% endif %}
                                 </td>
                                 <td class="px-3 py-2 whitespace-nowrap text-right text-sm font-medium">
+                                    <a href="{{ url_for('auth.print_section_masterlist', section_id=section.id) }}" target="_blank" rel="noopener"
+                                        class="text-gray-700 hover:text-gray-900 mx-1" title="Print the section masterlist"><i class="ri-printer-line"></i> Masterlist</a>
                                     <button type="button"
                                         class="text-indigo-600 hover:text-indigo-900 mx-1 edit-section-btn"
                                         data-id="{{ section.id }}" data-max-students="{{ section.max_students }}"
@@ -263,4 +323,71 @@
         });
     });
 </script>
-{% endblock %}
+<script>
+(function () {
+    var url = "{{ url_for('auth.admin_sections_bulk_capacity') }}";
+    var $ = function (id) { return document.getElementById(id); };
+    var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('.bc-box')); };
+    var labels = { update: 'Will change', unchanged: 'No change', conflict: 'Needs a decision', skip: 'Left as is', raise_to_fit: 'Set to students held' };
+
+    function filterRows() {
+        var p = $('bc_program').value, y = $('bc_year').value, l = $('bc_level').value;
+        boxes().forEach(function (b) {
+            var ok = (!p || b.dataset.program === p) && (!y || b.dataset.schoolYear === y) && (!l || b.dataset.yearLevel === l);
+            b.closest('tr').style.display = ok ? '' : 'none';
+            if (!ok) b.checked = false;
+        });
+        count();
+    }
+    function selected() { return boxes().filter(function (b) { return b.checked; }).map(function (b) { return b.value; }); }
+    function count() { $('bc_selected').textContent = selected().length; }
+    function resolution() { var r = document.querySelector('input[name="bc_resolution"]:checked'); return r ? r.value : null; }
+    function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+    function send(mode) {
+        var body = { mode: mode, ids: selected(), capacity: $('bc_capacity').value, resolution: resolution() };
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json(); });
+    }
+    function show(res) {
+        $('bc_result').classList.remove('hidden');
+        $('bc_msg').className = 'text-sm mb-2 ' + (res.success ? 'text-gray-700' : 'text-red-700');
+        $('bc_msg').textContent = res.message || ((res.changes || 0) + ' section(s) will change.');
+        $('bc_rows').innerHTML = (res.items || []).map(function (i) {
+            var warn = i.action === 'conflict' ? ' class="bg-amber-50"' : '';
+            return '<tr' + warn + '><td class="px-3 py-1">' + esc(i.label) + '</td><td class="px-3 py-1 text-right">' + i.assigned +
+                '</td><td class="px-3 py-1 text-right">' + i.old + '</td><td class="px-3 py-1 text-right font-semibold">' + i.new +
+                '</td><td class="px-3 py-1">' + labels[i.action] + '</td></tr>';
+        }).join('');
+        $('bc_conflict').classList.toggle('hidden', !(res.conflicts > 0));
+        $('bc_apply').disabled = !(res.success && !res.blocked && res.changes > 0);
+    }
+
+    ['bc_program', 'bc_year', 'bc_level'].forEach(function (id) { $(id).addEventListener('change', filterRows); });
+    document.addEventListener('change', function (e) {
+        if (e.target.classList && e.target.classList.contains('bc-box')) count();
+        if (e.target.name === 'bc_resolution') send('preview').then(show);
+    });
+    $('bc_select_all').addEventListener('click', function () {
+        var shown = boxes().filter(function (b) { return b.closest('tr').style.display !== 'none'; });
+        var all = shown.every(function (b) { return b.checked; });
+        shown.forEach(function (b) { b.checked = !all; });
+        count();
+    });
+    $('bc_preview').addEventListener('click', function () {
+        document.querySelectorAll('input[name="bc_resolution"]').forEach(function (r) { r.checked = false; });
+        send('preview').then(show);
+    });
+    $('bc_cancel').addEventListener('click', function () { $('bc_result').classList.add('hidden'); });
+    $('bc_apply').addEventListener('click', function () {
+        var n = selected().length;
+        if (!window.confirm('Update the capacity of the listed sections to ' + $('bc_capacity').value + '? (' + n + ' selected)')) return;
+        send('apply').then(function (res) {
+            show(res);
+            if (res.success) { $('bc_apply').disabled = true; setTimeout(function () { window.location.reload(); }, 1500); }
+        });
+    });
+    count();
+})();
+</script>
+{% endblock %}

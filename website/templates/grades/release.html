@@ -13,6 +13,7 @@
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
             <th scope="col" class="px-5 py-2 text-left">Term</th><th scope="col" class="px-3 py-2 text-right">Grades</th>
             <th scope="col" class="px-3 py-2 text-left">All programs</th><th scope="col" class="px-3 py-2 text-left">Program exceptions</th>
+            <th scope="col" class="px-3 py-2 text-left">Students (final status)</th>
             <th scope="col" class="px-5 py-2"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody class="divide-y divide-gray-100">
         {% for t in terms %}
@@ -29,6 +30,19 @@
                 <td class="px-3 py-3 text-xs">
                     {% for o in t.overrides %}<div>{{ o.program_key|upper }}: <span class="{{ 'text-green-700' if o.is_released else 'text-gray-700' }} font-medium">{{ 'released' if o.is_released else 'withheld' }}</span></div>{% else %}<span class="text-gray-400">—</span>{% endfor %}
                 </td>
+                <td class="px-3 py-3 text-xs">
+                    {% if t.status %}
+                    <div class="flex flex-wrap gap-1">
+                        <span class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 font-medium" title="Students who see these grades">Released {{ t.status['Released'] }}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 font-medium" title="Term/program not released, or unpaid-balance rule">Withheld {{ t.status['Withheld'] }}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-medium" title="Individual holds: never released by Release All">Student Hold {{ t.status['Student Hold'] }}</span>
+                    </div>
+                    {% if t.status.programs|length > 1 %}
+                    <details class="mt-1"><summary class="cursor-pointer text-gray-500">By program</summary>
+                        {% for pk, c in t.status.programs|dictsort %}<div>{{ (pk or 'No program')|upper }}: {{ c['Released'] }} released &middot; {{ c['Withheld'] }} withheld &middot; {{ c['Student Hold'] }} on hold</div>{% endfor %}
+                    </details>{% endif %}
+                    {% else %}<span class="text-gray-400">No grades</span>{% endif %}
+                </td>
                 <td class="px-5 py-3 text-right">
                     <form method="POST" action="{{ url_for('grade_release.release') }}" class="flex flex-wrap justify-end items-center gap-2"
                           onsubmit="if (event.submitter && event.submitter.value === 'withhold') { var r = prompt('Reason for withholding these grades:'); if (!r) return false; this.reason.value = r; } return true;">
@@ -37,11 +51,13 @@
                         <select id="prog-{{ loop.index }}" name="program_id" class="text-xs border border-gray-300 rounded-md px-2 py-1 max-w-[11rem]">
                             <option value="">All programs</option>{% for p in programs %}<option value="{{ p.id }}">{{ p.program_code or p.id }}</option>{% endfor %}</select>
                         <button name="action" value="release" class="px-2.5 py-1 text-xs font-medium rounded-md bg-green-600 text-white hover:bg-green-700">Release</button>
+                        <button name="action" value="release_all" formnovalidate class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-800 text-white hover:bg-green-900"
+                                onclick="return confirm('Release ALL grades of {{ t.label }} for every program? Program-specific withholds of this term are lifted. Students with an active Student Hold stay withheld.');">Release All</button>
                         <button name="action" value="withhold" class="px-2.5 py-1 text-xs font-medium rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">Withhold</button>
                     </form>
                 </td>
             </tr>
-        {% else %}<tr><td colspan="5" class="px-5 py-8 text-center text-gray-500">No terms yet.</td></tr>{% endfor %}
+        {% else %}<tr><td colspan="6" class="px-5 py-8 text-center text-gray-500">No terms yet.</td></tr>{% endfor %}
         </tbody>
     </table>
     </div>

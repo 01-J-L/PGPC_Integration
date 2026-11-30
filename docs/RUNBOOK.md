@@ -7,7 +7,7 @@ This runbook is for whoever deploys and runs the system: IT staff or the develop
 
 ## 1. What changes in the database
 
-Nine migrations run in this order. Every migration only adds something; no existing data is deleted.
+Twelve migrations run in this order (0010-0012 were added after phase 9; 0012 by the 2026-11 audit, see `docs/AUDIT_2026-11_REPORT.md`). Every migration only adds something; no existing data is deleted.
 
 | Migration | What it does | Notes |
 |---|---|---|
@@ -20,6 +20,9 @@ Nine migrations run in this order. Every migration only adds something; no exist
 | `0007_control_numbers` | PGPC-YY-NNNN counters and the register of issued numbers. | |
 | `0008_grade_visibility` | Grade releases and holds. Every term that already has grades is recorded as **released**. | Students keep seeing what they see today. |
 | `0009_section_archives` | Section archive state. | |
+| `0010_down_payments` | Enrollment down payments. | |
+| `0011_fee_descriptions` | Fee description dropdown, seeded from the fee rules. | |
+| `0012_audit_2026_integrity` | One valid down payment per student/term (guard table), payment revisions, form drafts (autosave), document history, unique O.R. number and payment-date indexes, existing students auto-set to *Passed* corrected to *Eligible for Enrollment* (audited). | The unique O.R. index is only created when no duplicate O.R. exists; `scripts/audit_data.py` (D20) lists duplicates to clean first. |
 
 The application never migrates by itself. At start-up it only prints `[WARN] … pending migration(s)`.
 
@@ -136,3 +139,43 @@ The checks are on the server, and they also cover direct POSTs to every route. T
   - the checklist;
   - the control-number counter of the new school year.
 - **After grade encoding**: release the term on *Grade Release*.
+
+
+## 9. 2026-11 audit additions
+
+- **Backups**: *System &rarr; Backup & Restore* now offers *SQL only* and *Complete (SQL + files)*. Restores are validated, need the administrator password and the word RESTORE, and take an automatic backup first. Details: `docs/BACKUP_RESTORE.md`.
+- **Submit-time fees are off by default.** Fees are charged from the finalized registration form only. To bring back the old behaviour (charge the fee rules when the student submits the enrollment form) an administrator can set `system_settings.legacy_fees_on_enrollment_submit = '1'`; this is not recommended.
+- **Unit tests without a database**: `python -m pytest tests_unit -q` (70 tests; 120 after round 2). The MySQL suite is unchanged: `DB_NAME=pgpc_test python -m pytest tests -q`.
+- **Data checks**: `python scripts/audit_data.py --details` now also lists duplicate valid down payments (D19), duplicate O.R. numbers (D20), orphan reversal entries (D21), existing students on *Passed* (D22), students in a section of another year level (D23) and sections whose name and year level disagree (D24).
+
+## 10. 2026-11 audit, round 2
+
+**Deploy order** (maintenance window, same as section 3):
+
+1. Take a complete backup (*System → Backup & Restore → Complete*) or `mysqldump --single-transaction --routines`.
+2. Copy the new code.
+3. `python scripts/migrate.py status` – migration **0013_round2_messages_indexes** is pending.
+4. `python scripts/migrate.py apply --backup-done`. It only ADDS nullable columns and indexes (application_messages: sender_user_id, edited_at, deleted_at, deleted_by; announcements: category, is_important; seven indexes). No row is changed or deleted. On a large `applicants` table the two new indexes take a few seconds.
+5. Restart the application (counters are cached for 15 s per worker; a restart clears them).
+6. Optional, Registrar: `python scripts/subject_duplicates.py` lists duplicate subject spellings, unlinked curriculum subjects and duplicate grade rows. It changes nothing. `--link --backup-done` only fills `curriculum_subjects.subject_id` where it is empty and there is exactly one candidate (audited).
+
+The application keeps working before step 4: message edit/delete answer "needs database migration 0013", and announcements show without category/highlight.
+
+**Rollback**: `python scripts/migrate.py rollback 0013_round2_messages_indexes --backup-done`. It refuses while any message was edited or deleted (that history would be lost) – restore the backup instead in that case.
+
+**What staff will notice**
+
+- Registrar sidebar: separate *Registration Forms*, *Enrollment Check-in*, *Control Numbers*, *Grade Release* entries with counters on every page (0 is shown). *Statement of Account* is no longer in the Registrar menu (Accounting and administrators keep it).
+- Section filters list each section once as "PROGRAM 1A" and only for the chosen program/year level.
+- *Manage Sections → Update Capacity of Several Sections*: preview, then confirm. Sections that already hold more students than the new capacity must be resolved (leave as is / set to students held) before anything changes.
+- Messages can be edited for 15 minutes and deleted (soft delete). The old text stays in `enrollment_audit_log` (actions `message_edit`, `message_delete`).
+- Receipts no longer print the college header/logo; the O.R. number is a new field in the Receipt Designer (place it once and save).
+- Students who are still *Enrolling* see only the enrollment payment (required / paid / verification / remaining). After check-in they see the full statement with "Less: Enrollment Payment".
+- New passwords need 8 characters; existing shorter passwords still log in.
+
+## 11. 2026-11 audit, round 3 (no migration)
+
+- Copy the new code and restart. No database change.
+- Registration forms print on **8.5 × 13 in (long bond)** paper, portrait, scale 100%. Student's and Registrar's copies are on one sheet; the Payment / Test Permit back page is the second page (add `?permit=0` to the print link to leave it out).
+- Accounting must have a **Tuition Fee** rule for each program / year / semester / residency: the cashier cannot take an enrollment down payment above it (or when none exists).
+- If a student cannot be checked in, the review page now prints the reason under *Check in & Enroll*.

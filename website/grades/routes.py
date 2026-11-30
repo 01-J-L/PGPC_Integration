@@ -47,8 +47,14 @@ def index():
 def release():
     if not _guard():
         return redirect(url_for('auth.admin_login'))
-    released = request.form.get('action') == 'release'
     f = request.form
+    if f.get('action') == 'release_all':
+        return _run(lambda: visibility.release_all(_actor(), f.get('academic_year'), f.get('semester'), f.get('reason')),
+                    lambda r: 'Release All for %s: %d student(s) released, %d on Student Hold (still withheld)%s%s.' % (
+                        ', '.join(r['terms']), r['result']['Released'], r['result']['Student Hold'],
+                        (', %d withheld (unpaid balance rule)' % r['result']['Withheld']) if r['result']['Withheld'] else '',
+                        ('; program withholds lifted: %s' % ', '.join(p.upper() for p in r['programs'])) if r['programs'] else ''))
+    released = f.get('action') == 'release'
     return _run(lambda: visibility.set_release(_actor(), f.get('academic_year'), f.get('semester'), f.get('program_id'),
                                                released, f.get('reason')),
                 lambda r: 'Grades for %s (%s) are now %s.' % (visibility.term_label(r.academic_year, r.semester),

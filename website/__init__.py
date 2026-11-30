@@ -107,6 +107,26 @@ def create_app():
         back = ref if ref and urlparse(ref).netloc == request.host else '/'
         return redirect(back), 302
 
+    # 2026-11 audit: institution branding (full name + logo) for every printed document
+    from .branding import branding as _branding, INSTITUTION_NAME as _INSTITUTION_NAME
+    app.jinja_env.globals['branding'] = _branding
+    app.jinja_env.globals['INSTITUTION_NAME'] = _INSTITUTION_NAME
+    # 2026-11 audit round 2 (2.2): one source for the sidebar counters on every staff page
+    from .sidebar_counts import init_app as _init_sidebar_counts
+    _init_sidebar_counts(app)
+
+    # Round 2 (7.2): pages shown to a signed-in user are never kept by the browser cache,
+    # so after logout the Back button cannot bring the admission form or a dashboard back.
+    from flask import session as _session
+
+    @app.after_request
+    def _no_store_for_signed_in(resp):
+        if (_session.get('student_id') or _session.get('user_id')) and resp.mimetype == 'text/html':
+            resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+            resp.headers['Pragma'] = 'no-cache'
+            resp.headers['Expires'] = '0'
+        return resp
+
     # Login Manager Setup for Faculty
     login_manager.login_view = 'faculty_auth.login'
     login_manager.login_message_category = 'info'
@@ -223,4 +243,4 @@ def create_app():
     except Exception as e:
         print(f"[WARN] Could not check schema migrations: {e}")
 
-    return app
+    return app

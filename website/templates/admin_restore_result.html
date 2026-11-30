@@ -1,0 +1,16 @@
+{% extends 'admin_base.html' %}
+{% block title %}Restore result{% endblock %}
+{% block page_title %}Restore result{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-4">
+    <div class="p-5 rounded-lg border {{ 'bg-green-50 border-green-200 text-green-900' if ok else 'bg-red-50 border-red-200 text-red-900' }}" role="status">
+        <p class="font-semibold"><i class="{{ 'ri-checkbox-circle-line' if ok else 'ri-error-warning-line' }}"></i> {{ 'Restore completed' if ok else 'Restore not completed' }}</p>
+        <p class="text-sm mt-1">{{ message }}</p>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-5">
+        <h2 class="font-semibold text-gray-800 mb-2">Steps</h2>
+        <ol class="list-decimal ml-5 text-sm text-gray-700 space-y-1">{% for s in steps %}<li>{{ s }}</li>{% else %}<li>No step was started.</li>{% endfor %}</ol>
+    </div>
+    <a href="{{ url_for('auth.admin_backup_restore_page') }}" class="inline-flex items-center px-4 py-2 min-h-[44px] border border-gray-300 rounded-md bg-white text-sm">Back to Backup &amp; Restore</a>
+</div>
+{% endblock %}

@@ -103,8 +103,8 @@
                         <div class="max-w-[85%] rounded-2xl p-3 text-sm shadow-sm
                             {{ 'bg-blue-600 text-white rounded-tr-none' if msg.sender_type == 'student' else 'bg-white text-gray-800 rounded-tl-none border border-gray-200' }}">
                             <p class="text-[10px] font-bold mb-1 opacity-70 uppercase">{{ msg.sender_name }}</p>
-                            <p class="leading-relaxed">{{ msg.message_text }}</p>
-                            <span class="text-[9px] block mt-1 opacity-60 text-right">{{ msg.created_at.strftime('%I:%M %p') }}</span>
+                            <p class="leading-relaxed whitespace-pre-line break-words">{{ msg.message_text }}</p>
+                            <span class="text-[9px] block mt-1 opacity-70 text-right">{{ msg.created_at.strftime('%b %d, %I:%M %p') }}{% include '_message_actions.html' %}</span>
                         </div>
                     </div>
                     {% else %}
@@ -114,7 +114,7 @@
 
                 <form class="p-4 border-t border-gray-200 bg-white" method="POST">
                     <div class="flex gap-2 bg-gray-50 rounded-lg px-4 py-2 focus-within:ring-1 focus-within:ring-blue-500 border border-gray-300">
-                        <input type="text" name="message" required autocomplete="off" placeholder="Message {{ current_dept|title }}..." 
+                        <input type="text" name="message" required maxlength="5000" autocomplete="off" placeholder="Message {{ current_dept|title }}..." 
                                class="flex-1 bg-transparent border-none focus:ring-0 text-sm py-1 outline-none text-gray-700">
                         <button type="submit" class="text-blue-600 hover:text-blue-800">
                             <i class="ri-send-plane-2-fill text-xl"></i>
@@ -126,6 +126,7 @@
         </main>
     </div>
 </div>
+<script src="{{ url_for('static', filename='js/message_actions.js') }}"></script>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const sidebarToggle = document.getElementById('sidebar-toggle');

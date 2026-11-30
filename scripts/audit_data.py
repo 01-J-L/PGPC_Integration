@@ -76,6 +76,26 @@ CHECKS = [
      "WHERE s.prerequisite_subject_id IS NOT NULL AND p.id IS NULL"),
     ('D18', 'low', 'Payments with no receipt number',
      "SELECT COUNT(*) n FROM payments WHERE receipt_number IS NULL OR receipt_number = '' HAVING n > 0"),
+    # --- 2026-11 audit ---
+    ('D19', 'high', 'More than one VALID enrollment down payment for the same student and term (review with Accounting)',
+     "SELECT d.student_user_id, d.academic_term_id, COUNT(*) n, GROUP_CONCAT(d.payment_id) payments FROM down_payments d "
+     "LEFT JOIN payment_reversals r ON r.payment_id = d.payment_id WHERE d.status <> 'reversed' AND r.id IS NULL "
+     "GROUP BY d.student_user_id, d.academic_term_id HAVING n > 1"),
+    ('D20', 'high', 'Same official receipt number on more than one payment',
+     "SELECT receipt_number, COUNT(*) n FROM payments WHERE receipt_number IS NOT NULL AND receipt_number <> '' "
+     "GROUP BY receipt_number HAVING n > 1"),
+    ('D21', 'medium', 'Reversal entries whose original payment is missing or not marked reversed',
+     "SELECT p.id FROM payments p LEFT JOIN payment_reversals r ON r.reversal_payment_id = p.id "
+     "WHERE p.payment_method = 'Reversal' AND r.id IS NULL"),
+    ('D22', 'medium', "Existing students on 'Passed' (the new-student admission status)",
+     "SELECT a.applicant_id, a.application_status, a.exam_status FROM applicants a LEFT JOIN student_users su ON su.id = a.student_user_id "
+     "WHERE a.application_status = 'Passed' AND (a.enrollment_student_type = 'Existing' OR su.student_type = 'old')"),
+    ('D23', 'medium', 'Students placed in a section of another year level',
+     "SELECT a.applicant_id, a.enrollment_year_level, s.section_name, s.year_level FROM applicants a JOIN sections s ON s.id = a.section_id "
+     "WHERE a.application_status IN ('Enrolled', 'Enrolling') AND LEFT(TRIM(a.enrollment_year_level), 1) <> LEFT(TRIM(s.year_level), 1)"),
+    ('D24', 'medium', 'Sections whose name and year level disagree (e.g. 1A stored as 3rd Year)',
+     "SELECT id, program_id, section_name, year_level FROM sections WHERE section_name REGEXP '^[0-9]' "
+     "AND LEFT(section_name, 1) <> LEFT(TRIM(year_level), 1)"),
 ]
 
 

@@ -13,15 +13,8 @@
 {% elif not lines %}
 <p class="p-6 bg-white rounded-xl border text-gray-600">No active checklist line is approved by {{ role|title }}. An administrator assigns lines under Enrollment Checklist.</p>
 {% else %}
-<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
-    <div><label for="f-q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Student ID or name</label>
-        <input id="f-q" name="q" value="{{ q }}" class="{{ ic }} w-64" placeholder="e.g. P202600363 or Dela Cruz"></div>
-    <div><label for="f-show" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Show</label>
-        <select id="f-show" name="show" class="{{ ic }} w-60">
-            <option value="pending" {% if show == 'pending' %}selected{% endif %}>Waiting for my approval</option>
-            <option value="all" {% if show == 'all' %}selected{% endif %}>All (approved too)</option></select></div>
-    <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
-</form>
+{% set fields = ['program', 'year_level', 'section', 'academic_year', 'semester', 'approval_status', 'student_type', 'q'] %}
+{% include 'checkin/_filters.html' %}
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
@@ -55,10 +48,11 @@
                 </td>
             </tr>
         {% endfor %}{% else %}
-            <tr><td colspan="4" class="px-4 py-8 text-center text-gray-500">{{ 'Nothing is waiting for your approval.' if show == 'pending' else 'No students found.' }}</td></tr>
+            <tr><td colspan="4" class="px-4 py-8 text-center text-gray-500">{{ 'Nothing is waiting for your approval.' if show == 'pending' and not (f.program or f.year_level or f.academic_year or f.semester or f.student_type or f.q) else 'No students match the filters.' }}</td></tr>
         {% endfor %}
         </tbody>
     </table>
 </div>
+{% include '_pagination.html' %}
 {% endif %}
 {% endblock %}

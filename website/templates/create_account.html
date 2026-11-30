@@ -435,7 +435,8 @@ header {
                         </div>
                         <div>
                             <label for="password" class="sr-only">Password</label>
-                            <input id="password" name="password" type="password" autocomplete="new-password" required placeholder="Password (min. 8 characters)">
+                            <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" aria-describedby="password-rule" placeholder="Password (min. 8 characters)">
+                            <p id="password-rule" class="password-rule" aria-live="polite" style="font-size:12px;margin:4px 2px 0;color:#6b7280;">Password must contain at least 8 characters.</p>
                         </div>
                         <div>
                             <label for="confirm-password" class="sr-only">Confirm Password</label>
@@ -624,7 +625,16 @@ header {
             // Check if any radio is selected
             const anyChecked = document.querySelector('input[name="student_type"]:checked');
 
+            // round 2 (7.1): live password rule (the server checks it again)
+            const pwRule = document.getElementById('password-rule');
+            const pwLong = passwordInput.value.length >= 8;
+            if (pwRule) {
+                pwRule.style.color = passwordInput.value === '' ? '#6b7280' : (pwLong ? '#15803d' : '#b91c1c');
+                pwRule.textContent = passwordInput.value === '' || pwLong ? 'Password must contain at least 8 characters.'
+                    : 'Password must contain at least 8 characters (' + passwordInput.value.length + '/8).';
+            }
             let allFieldsFilled = emailInput.value.trim() !== '' &&
+                pwLong &&
                 passwordInput.value.trim() !== '' &&
                 confirmPasswordInput.value.trim() !== '';
                 

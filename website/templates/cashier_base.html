@@ -5,7 +5,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{% block title %}Cashier{% endblock %} - PGPC</title>
     <script src="https://cdn.tailwindcss.com/3.4.1"></script>
     <script>
@@ -42,6 +42,7 @@
         }
     </style>
     {% include '_csrf.html' %}
+    {% include '_responsive.html' %}
 </head>
 
 <body class="flex h-screen overflow-hidden">
@@ -53,53 +54,7 @@
         </div>
 
         <nav class="flex-1 p-4 space-y-1 overflow-y-auto">
-            <div class="px-4 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Menu</div>
-
-            <a href="{{ url_for('auth.cashier_dashboard') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-dashboard-line text-lg"></i> <span class="font-medium text-sm">Dashboard</span>
-            </a>
-
-            <a href="{{ url_for('auth.student_records') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-user-search-line text-lg"></i> <span class="font-medium text-sm">Student Payments</span>
-            </a>
-
-            <a href="{{ url_for('auth.create_batch_assessment') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-group-line text-lg"></i> <span class="font-medium text-sm">Batch Assessment</span>
-            </a>
-            <a href="{{ url_for('finance.index') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-shield-check-line text-lg"></i> <span class="font-medium text-sm">Enrollment Assessments</span>
-            </a>
-            <a href="{{ url_for('checkin.approvals') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-checkbox-multiple-line text-lg"></i> <span class="font-medium text-sm">Checklist Approvals</span>
-            </a>
-
-            <a href="{{ url_for('auth.return_voucher') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-coupon-3-line text-lg"></i> <span class="font-medium text-sm">Return Voucher</span>
-            </a>
-
-            <a href="{{ url_for('auth.student_discount') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-price-tag-3-line text-lg"></i> <span class="font-medium text-sm">Student Discounts</span>
-            </a>
-
-            <div class="px-4 py-2 mt-4 text-xs font-semibold text-gray-400 uppercase tracking-wider">Tools & Reports</div>
-
-            <a href="{{ url_for('auth.receipt_layout_tool') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-printer-line text-lg"></i> <span class="font-medium text-sm">Receipt Layout Tool</span>
-            </a>
-
-            <a href="{{ url_for('auth.activity_history') }}"
-                class="flex items-center gap-3 px-4 py-2.5 text-gray-600 rounded-btn hover:bg-blue-50 hover:text-primary transition-colors">
-                <i class="ri-history-line text-lg"></i> <span class="font-medium text-sm">Activity Log</span>
-            </a>
-
+            {% include '_accounting_nav.html' %}
             <div class="px-4 py-2 mt-4 text-xs font-semibold text-gray-400 uppercase tracking-wider">Account</div>
             <a href="{{ url_for('auth.logout') }}"
                 class="flex items-center gap-3 px-4 py-2.5 text-red-600 rounded-btn hover:bg-red-50 transition-colors">
@@ -140,4 +95,4 @@
     {% block extra_scripts %}{% endblock %}
 </body>
 
-</html>
+</html>

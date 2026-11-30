@@ -1,0 +1,22 @@
+{#- Payments of the term in the student's view model (account.payments). -#}
+<h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Payments</h3>
+<div class="overflow-x-auto border border-gray-200 rounded-lg">
+    <table class="min-w-full text-sm text-left">
+        <thead class="bg-gray-50 text-gray-500 uppercase font-semibold text-xs border-b border-gray-200">
+            <tr><th class="px-4 py-3">Date</th><th class="px-4 py-3">O.R. No.</th><th class="px-4 py-3">Method</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Amount</th></tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+            {% for pay in account.payments %}
+            <tr class="{{ 'text-gray-400 line-through' if pay.reversed else '' }}">
+                <td class="px-4 py-3">{{ pay.date.strftime('%b %d, %Y') if pay.date else '' }}</td>
+                <td class="px-4 py-3">{{ pay.receipt_number or '—' }}</td>
+                <td class="px-4 py-3">{{ pay.method or '' }}{% if pay.description %}<span class="block text-[10px] text-gray-400">{{ pay.description }}</span>{% endif %}</td>
+                <td class="px-4 py-3">{{ 'Reversed' if pay.reversed else ('Reversal' if pay.reversal else pay.verification) }}</td>
+                <td class="px-4 py-3 text-right font-semibold">{{ pay.amount|peso }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5" class="px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

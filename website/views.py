@@ -79,8 +79,9 @@ def home():
             cursor.execute("SELECT * FROM news_articles ORDER BY publish_date DESC, id DESC")
             news_articles = cursor.fetchall()
             
-            cursor.execute("SELECT title, content, created_at, image_filename FROM announcements WHERE is_active = TRUE ORDER BY created_at DESC")
-            announcements = cursor.fetchall()
+            from website import announcements as _ann
+            cursor.execute(_ann.public_list_sql(cursor))
+            announcements = [_ann.decorate(r) for r in cursor.fetchall()]
 
             cursor.execute("SELECT * FROM hero_slides WHERE is_active = TRUE ORDER BY sort_order ASC, id DESC")
             hero_slides = cursor.fetchall()
@@ -106,6 +107,26 @@ def home():
                            hero_slides=hero_slides,
                            admission_steps=admission_steps,
                            faqs=faqs)
+
+@views.route('/announcements/<int:announcement_id>')
+def announcement_detail(announcement_id):
+    """Full text of one active announcement (round 2, 8.2)."""
+    from website import announcements as _ann
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        extra = ", category, is_important" if _ann.has_extra_columns(cursor) else ""
+        cursor.execute(f"SELECT id, title, content, created_at, updated_at, image_filename{extra} FROM announcements "
+                       "WHERE id = %s AND is_active = TRUE", (announcement_id,))
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
+    if not row:
+        flash("That announcement is no longer available.", "info")
+        return redirect(url_for('views.home') + '#announcements')
+    return render_template('announcement_detail.html', a=_ann.decorate(row),
+                           student_logged_in='student_id' in session)
 
 # ----------------- SEO -----------------
 @views.route('/robots.txt')
@@ -204,7 +225,8 @@ def view_student_statement():
     payments = []
     student_info = None
     total_balance = 0.0
-    
+    account = None
+
     try:
         conn = get_db_connection()
         if not conn:
@@ -233,32 +255,27 @@ def view_student_statement():
         # Add display_id logic if missing in DB fetch (needed for template)
         student_info['display_id'] = student_info['old_student_id'] or student_info['control_number'] or 'N/A'
 
-        # 2. Fetch Assessments
-        cursor.execute("""
-            SELECT * FROM assessments 
-            WHERE student_id = %s 
-            ORDER BY created_at DESC
-            LIMIT 10
-        """, (applicant_id_db,))
-        assessments = cursor.fetchall()
-
-        # 3. Fetch Payment History
-        cursor.execute("""
-            SELECT * FROM payments 
-            WHERE student_id = %s 
-            ORDER BY payment_date DESC
-            LIMIT 10
-        """, (applicant_id_db,))
-        payments = cursor.fetchall()
-
-        # 4. Calculate Total
-        cursor.execute("""
-            SELECT SUM(balance) as total_bal 
-            FROM assessments 
-            WHERE student_id = %s
-        """, (applicant_id_db,))
-        bal_res = cursor.fetchone()
-        total_balance = float(bal_res['total_bal']) if bal_res['total_bal'] else 0.0
+        # 2026-11 round 2 (item 6): the student's view depends on the enrollment stage and is
+        # built on the server (website/finance/student_view.py). While enrolling, no tuition
+        # assessment or balance is loaded at all; once enrolled, the full statement with
+        # "Less: Enrollment Payment" - from the same summary() Accounting uses.
+        from website.checkin.service import active_term as _active_term
+        from website.finance import student_view as _sv
+        term = _active_term()
+        if term is not None:
+            account = _sv.for_student(student_user_id, term)
+        elif student_info.get('application_status') == 'Enrolled':
+            # no active term: earlier terms' charges, read-only (enrolled students only)
+            cursor.execute("SELECT * FROM assessments WHERE student_id = %s ORDER BY created_at DESC LIMIT 10", (applicant_id_db,))
+            assessments = cursor.fetchall()
+            cursor.execute("SELECT * FROM payments WHERE student_id = %s ORDER BY payment_date DESC LIMIT 10", (applicant_id_db,))
+            payments = cursor.fetchall()
+            cursor.execute("SELECT SUM(balance) as total_bal FROM assessments WHERE student_id = %s", (applicant_id_db,))
+            bal_res = cursor.fetchone()
+            total_balance = float(bal_res['total_bal']) if bal_res['total_bal'] else 0.0
+            account = None
+        else:
+            account = {'stage': 'none'}
 
     except Exception as e:
         print(f"Error fetching statement: {e}")
@@ -275,6 +292,7 @@ def view_student_statement():
                            assessments=assessments, 
                            payments=payments,
                            total_balance=total_balance,
+                           account=account,
                            now=datetime.datetime.now(),
                            student_logged_in=True)
 
@@ -616,6 +634,12 @@ def application_status_page():
             from website.checkin.service import is_checked_in as _checked_in
             if not _checked_in(application_data['student_user_id'], active_term['id']):
                 enrollment_payment = _fin.enrollment_requirement(application_data['student_user_id'], active_term['id'])
+                # round 2 (item 6): same four figures as the statement page, nothing about tuition
+                from website.finance import student_view as _sv
+                from website.models import AcademicTerm as _AT
+                _term = _AT.query.get(active_term['id'])
+                if _term is not None:
+                    enrollment_payment = dict(enrollment_payment, account=_sv.for_student(application_data['student_user_id'], _term))
     except Exception as e_pay:
         print(f"[WARN] enrollment payment requirement unavailable: {e_pay}")
 
@@ -648,7 +672,7 @@ def existing_or_not():
                 cursor.execute("""
                     SELECT applicant_id FROM applicants 
                     WHERE student_user_id = %s 
-                    AND application_status IN ('Pending', 'In Review', 'Approved', 'Passed', 'Scheduled')
+                    AND application_status IN ('Pending', 'In Review', 'Approved', 'Passed', 'Scheduled', 'Eligible for Enrollment', 'Enrolling')
                 """, (student_user_id,))
                 
                 active_application = cursor.fetchone()
@@ -727,6 +751,11 @@ def enrollment_form_page(applicant_id):
             # Calculate next academic level (e.g. 1st Year 2nd Sem -> 2nd Year 1st Sem)
             # Function imported from auth.py
             next_year, next_sem, is_graduating = _calculate_next_term(curr_year, curr_sem)
+            # Round 3 (QA): already submitted for this term -> show the level that was saved
+            if (application.get('application_status') == 'Enrolling' and active_term
+                    and application.get('academic_year') == active_term['year_name']
+                    and application.get('enrollment_semester') == active_term['semester']):
+                next_year, next_sem, is_graduating = curr_year, curr_sem, False
 
             return render_template('re_enrollment_form.html', 
                                    application=application, 
@@ -832,4 +861,4 @@ def redirect_to_faculty_login():
 @views.route('/grading-admin')
 def shortcut_to_grading_admin():
     # Instantly redirects the user to the Grading System's admin page!
-    return redirect('/grading-system/admin')
+    return redirect('/grading-system/admin')

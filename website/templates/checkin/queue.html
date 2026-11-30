@@ -6,16 +6,15 @@
 {% if not term %}
 <p class="p-6 bg-white rounded-xl border text-gray-600">There is no active academic term.</p>
 {% else %}
-<div class="flex flex-wrap items-center gap-2 mb-4" role="tablist">
+<div class="flex flex-wrap items-center gap-2 mb-3" role="tablist">
     {% for key, label in [('', 'All'), ('pending', 'Missing items'), ('ready', 'Ready for check-in'), ('checked_in', 'Checked in')] %}
-    <a href="{{ url_for('checkin.queue', state=key or None, q=q or None) }}" class="px-3 py-1.5 text-sm rounded-full border {{ 'bg-primary text-white border-primary' if state == key else 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50' }}">{{ label }}</a>
+    {% set a = request.args.to_dict() %}{% set _ = a.pop('page', None) %}{% set _ = a.pop('state', None) %}{% set _ = a.update({'checklist_status': key}) if key else a.pop('checklist_status', None) %}
+    <a href="{{ url_for('checkin.queue', **a) }}" class="px-3 py-1.5 text-sm rounded-full border {{ 'bg-primary text-white border-primary' if state == key else 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50' }}">{{ label }}</a>
     {% endfor %}
-    <form method="GET" class="flex items-center gap-2">{% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
-        <label for="q-q" class="sr-only">Student ID or name</label>
-        <input id="q-q" name="q" value="{{ q }}" placeholder="Student ID or name" class="px-3 py-1.5 text-sm border border-gray-300 rounded-md w-56">
-        <button class="px-3 py-1.5 text-sm bg-white border border-gray-300 rounded-md hover:bg-gray-50">Search</button></form>
     {% if session.user_role == 'admin' %}<a href="{{ url_for('checkin.requirements') }}" class="ml-auto text-sm text-primary hover:underline"><i class="ri-settings-3-line"></i> Checklist settings</a>{% endif %}
 </div>
+{% set fields = ['program', 'year_level', 'academic_year', 'semester', 'enrollment_status', 'checklist_status', 'student_type', 'q'] %}
+{% include 'checkin/_filters.html' %}
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
@@ -45,9 +44,10 @@
                     {% endif %}
                 </td>
             </tr>
-        {% else %}<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No students in this list.</td></tr>{% endfor %}
+        {% else %}<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No students match the filters.</td></tr>{% endfor %}
         </tbody>
     </table>
 </div>
+{% include '_pagination.html' %}
 {% endif %}
 {% endblock %}

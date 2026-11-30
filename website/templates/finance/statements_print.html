@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Statement of Account - {{ INSTITUTION_NAME }}</title>
+<style>
+    @page { size: A4 landscape; margin: 12mm; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 9pt; color: #111; margin: 0; padding: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #999; padding: 4px 5px; vertical-align: top; }
+    th { background: #eee; text-transform: uppercase; font-size: 8pt; }
+    td.num, th.num { text-align: right; white-space: nowrap; }
+    tr { page-break-inside: avoid; }
+    thead { display: table-header-group; }
+    .meta { margin: 6px 0 10px; font-size: 8.5pt; }
+    .no-print { margin-bottom: 12px; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+<div class="no-print"><button onclick="window.print()">Print</button></div>
+{% set doc_title = 'Statement of Account' %}
+{% set doc_subtitle = 'As of ' ~ (f.date_to or 'today') %}
+{% include '_print_header.html' %}
+<div class="meta">
+    Filters: {% for k, v in f.items() if v %}{{ k.replace('_', ' ')|title }}: <strong>{{ v }}</strong>{% if not loop.last %} &middot; {% endif %}{% else %}none{% endfor %}
+    &middot; {{ rows|length }} student(s) &middot; Printed by {{ session.user_name }}
+</div>
+<table>
+    <thead><tr><th>Student No.</th><th>Name</th><th>Program / Year</th><th class="num">Previous</th><th class="num">Charges</th>
+        <th class="num">Discounts</th><th class="num">Payments</th><th class="num">Verified</th><th class="num">Adjust.</th><th class="num">Remaining</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for st, t in rows %}
+    <tr><td>{{ st.old_student_id or st.control_number or '' }}</td><td>{{ st.last_name }}, {{ st.first_name }}</td>
+        <td>{{ st.program_choice }} &middot; {{ st.enrollment_year_level or '' }}</td>
+        <td class="num">{{ t.previous_balance|peso }}</td><td class="num">{{ t.charges|peso }}</td><td class="num">{{ t.discounts|peso }}</td>
+        <td class="num">{{ t.payments|peso }}</td><td class="num">{{ t.verified_payments|peso }}</td><td class="num">{{ t.adjustments|peso }}</td>
+        <td class="num"><strong>{{ t.remaining|peso }}</strong></td><td>{{ t.status }}</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><th colspan="3">Total</th><th class="num">{{ totals.previous_balance|peso }}</th><th class="num">{{ totals.charges|peso }}</th>
+        <th class="num">{{ totals.discounts|peso }}</th><th class="num">{{ totals.payments|peso }}</th><th class="num">{{ totals.verified_payments|peso }}</th>
+        <th class="num">{{ totals.adjustments|peso }}</th><th class="num">{{ totals.remaining|peso }}</th><th></th></tr></tfoot>
+</table>
+</body>
+</html>

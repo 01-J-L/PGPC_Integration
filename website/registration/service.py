@@ -146,23 +146,82 @@ class Context:
         return [s for s in self.subjects
                 if term_order(s.year_level, s.semester) < mine and self.history.get(s.code_key, {}).get('status') != 'passed']
 
+    def recorded_terms(self):
+        """Curriculum terms (year, semester) in which the student has ANY record."""
+        if not hasattr(self, '_recorded_terms'):
+            self._recorded_terms = {(s.year_level, s.semester) for s in self.subjects if self.history.get(s.code_key)}
+        return self._recorded_terms
+
+    def prerequisite_state(self, cs):
+        """History status of a prerequisite subject; 'unrecorded' when the student has no
+        record at all for that curriculum term (grades never encoded), 'not_taken' when
+        the term has records but not this subject."""
+        h = self.history.get(cs.code_key)
+        if h:
+            return h['status']
+        return 'not_taken' if (cs.year_level, cs.semester) in self.recorded_terms() else 'unrecorded'
+
+    def classify_back_subjects(self):
+        """2026-11 audit (3.1): split the not-passed earlier subjects by what the record shows.
+
+        * 'deficient'   - failed / incomplete / dropped / taken without a passing grade,
+                          or not taken although the student has grades for that term:
+                          real evidence of an irregular load.
+        * 'in_progress' - on a finalized registration form of an earlier term, grade not
+                          posted yet: NOT a deficiency (the student is simply waiting).
+        * 'unrecorded'  - no record at all for a curriculum term in which the student has
+                          no grades either (typical for existing students whose earlier
+                          grades were never encoded, or a newly assigned curriculum):
+                          unknown, so it must not make the student Irregular by itself.
+        """
+        recorded_terms = self.recorded_terms()
+        out = {'deficient': [], 'in_progress': [], 'unrecorded': []}
+        for s in self.back_subjects():
+            h = self.history.get(s.code_key)
+            if h is None:
+                out['deficient' if (s.year_level, s.semester) in recorded_terms else 'unrecorded'].append(s)
+            elif h['status'] == 'in_progress':
+                out['in_progress'].append(s)
+            else:
+                out['deficient'].append(s)
+        return out
+
     def suggested_classification(self):
-        reasons = []
-        back = self.back_subjects()
-        if back:
-            reasons.append('Back subject(s) from earlier terms: ' + ', '.join(s.subject_code for s in back[:12])
-                           + (' ...' if len(back) > 12 else ''))
-        back_keys = {s.code_key for s in back}
+        """Regular unless the ACTUAL academic record and load justify Irregular
+        (2026-11 audit, 3.1). Missing records and grades not yet posted are reported as
+        notes for the registrar, never turned into an Irregular classification."""
+        reasons, notes = [], []
+        groups = self.classify_back_subjects()
+        deficient = groups['deficient']
+        if deficient:
+            reasons.append('Back subject(s) from earlier terms: ' + ', '.join(s.subject_code for s in deficient[:12])
+                           + (' ...' if len(deficient) > 12 else ''))
+        back_keys = {s.code_key for s in self.back_subjects()}
         unresolved = [h['code'] for k, h in self.history.items()
-                      if h['status'] in ('failed', 'incomplete', 'dropped') and k not in back_keys]
+                      if h['status'] in ('failed', 'incomplete', 'dropped') and k not in back_keys
+                      and k in self.by_key]
         if unresolved:
             reasons.append('Failed/incomplete/dropped: ' + ', '.join(unresolved[:12]))
         if not self.regular_subjects:
             reasons.append(f'The curriculum has no subjects for {term_label(self.year_level, self.semester)}.')
+        blocked = [cs.subject_code for cs in self.regular_subjects
+                   if self.history.get(cs.code_key, {}).get('status') != 'passed'
+                   and any(p.kind == 'subject' and p.prerequisite is not None
+                           and self.history.get(p.prerequisite.code_key, {}).get('status') in ('failed', 'incomplete', 'dropped')
+                           for p in cs.prerequisites)]
+        if blocked:
+            reasons.append('Prerequisite failed for: ' + ', '.join(blocked[:12]))
+        if groups['in_progress']:
+            notes.append('%d earlier subject(s) have no grade posted yet' % len(groups['in_progress']))
+        if groups['unrecorded']:
+            notes.append('%d earlier subject(s) have no record in the system; verify the student\'s grades'
+                         % len(groups['unrecorded']))
         if reasons:
-            return 'Irregular', '; '.join(reasons)
+            return 'Irregular', '; '.join(reasons + notes)
         if not any(term_order(s.year_level, s.semester) < term_order(self.year_level, self.semester) for s in self.subjects):
-            return 'Regular', 'First term of the curriculum.'
+            return 'Regular', '; '.join(['First term of the curriculum.'] + notes)
+        if notes:
+            return 'Regular', 'No failed or missing subject on record (' + '; '.join(notes) + ').'
         return 'Regular', 'Has passed every earlier curriculum subject.'
 
 
@@ -229,7 +288,26 @@ def _course_semesters():
 
 
 def _sections_by_label():
-    return {section_label(s).upper(): s for s in Section.query.all() if s.program is not None}
+    # 2026-11 audit round 2 (2.1): the program of every section was lazy-loaded one by one
+    from sqlalchemy.orm import joinedload
+    return {section_label(s).upper(): s for s in Section.query.options(joinedload(Section.program)).all()
+            if s.program is not None}
+
+
+def offerings_for(ctx):
+    """The term's class offerings, built once per request (the form page, validation and
+    the section lists used to rebuild it - all teaching loads and sections - several times)."""
+    try:
+        from flask import g, has_app_context
+        if has_app_context():
+            cache = g.setdefault('_regform_offerings', {})
+            key = (getattr(ctx.term, 'id', None), ctx.semester)
+            if key not in cache:
+                cache[key] = Offerings(ctx.term, ctx.semester)
+            return cache[key]
+    except RuntimeError:
+        pass
+    return Offerings(ctx.term, ctx.semester)
 
 
 class Offerings:
@@ -325,10 +403,15 @@ def evaluate_subject(ctx, cs, form=None, offerings=None):
         errors.append('Already on this registration form.')
     for p in cs.prerequisites:
         if p.kind == 'subject' and p.prerequisite is not None:
-            ph = ctx.history.get(p.prerequisite.code_key)
-            if not ph or ph['status'] != 'passed':
-                state = ph['status'].replace('_', ' ') if ph else 'not taken'
-                errors.append(f"Prerequisite {p.prerequisite.subject_code} not passed ({state}).")
+            pstate = ctx.prerequisite_state(p.prerequisite)
+            if pstate == 'in_progress':
+                # 2026-11 audit (3.2): taken last term, grade not posted yet - confirm, do not block
+                acks.append(f"Prerequisite {p.prerequisite.subject_code} is in progress (no grade posted yet).")
+            elif pstate == 'unrecorded':
+                # 2026-11 audit (3.1): no grades of that term are in the system at all
+                acks.append(f"Prerequisite {p.prerequisite.subject_code} has no record in the system; verify the student's grades.")
+            elif pstate != 'passed':
+                errors.append(f"Prerequisite {p.prerequisite.subject_code} not passed ({pstate.replace('_', ' ')}).")
         elif p.kind == 'standing' and p.min_year_level:
             if ctx.year_level < p.min_year_level:
                 errors.append(f"Requires {YEAR_LABELS.get(p.min_year_level)} standing (student is {YEAR_LABELS.get(ctx.year_level)}).")
@@ -411,6 +494,13 @@ def create_form(applicant_id, term_id, actor):
         return existing, ctx, False
     classification, reason = ctx.suggested_classification()
     block = db.session.get(Section, ctx.applicant.section_id) if ctx.applicant.section_id else None
+    if block is not None:
+        # Round 3 (QA): a continuing student still carries LAST term's section (e.g. 1A while
+        # now 2nd Year). It must not become the new form's home section: that form then
+        # finalized fine but the check-in refused it.
+        from website.sections.year_rules import check_section_for_student
+        if check_section_for_student(block, ctx.year_level, ctx.program.program_id):
+            block = None
     form = RegistrationForm(
         student_user_id=ctx.student_user_id, applicant_id=ctx.applicant.applicant_id, academic_term_id=term_id,
         curriculum_version_id=ctx.curriculum.id, program_id=ctx.program.program_id, year_level=ctx.year_level,
@@ -423,7 +513,7 @@ def create_form(applicant_id, term_id, actor):
     except IntegrityError:
         db.session.rollback()   # another registrar created it a moment ago
         return get_form(ctx.student_user_id, term_id), Context(applicant_id, term_id), False
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     added = []
     if classification == 'Regular':
         for cs in ctx.regular_subjects:
@@ -458,26 +548,50 @@ def set_classification(form_id, actor, classification, reason):
     if not reason:
         raise RegformError('Give a reason for the classification change.')
     if classification == form.classification:
+        if classification == 'Regular':
+            rebuild_regular_load(form, actor)      # "Rebuild regular load" on a Regular form
+            db.session.flush()
         return form
     before = form.classification
     if classification == 'Regular':
-        # Back to the plain curriculum load: rebuild the lines.
-        ctx = context_for(form)
-        offerings = Offerings(ctx.term, ctx.semester)
-        old = _snapshot(form)
-        for ln in list(form.lines):
-            form.lines.remove(ln)
-            db.session.delete(ln)
-        db.session.flush()
-        block = form.section
-        for cs in ctx.regular_subjects:
-            if ctx.history.get(cs.code_key, {}).get('status') == 'passed':
-                continue
-            _new_line(form, cs, actor, 'curriculum', _default_section(ctx, offerings, cs, block), offerings)
-        _recalc(form)
-        _log(form.id, 'rebuild_regular', actor, details={'before': old, 'after': _snapshot(form)})
+        rebuild_regular_load(form, actor)
     form.classification, form.classification_reason = classification, reason[:255]
     _log(form.id, 'classification', actor, details={'before': before, 'after': classification, 'reason': reason})
+    db.session.flush()
+    return form
+
+
+def rebuild_regular_load(form, actor):
+    """Replace the lines by the curriculum subjects of the term (not yet passed).
+
+    2026-11 audit (3.2): switching Irregular -> Regular used to drop every section the
+    registrar had chosen, so Finalize stayed disabled ('... has no section') although the
+    classification change itself was valid. A subject keeps the section it already had on
+    the form when that section still offers it; otherwise the home/block section, the
+    student's own section, or the only valid section is used."""
+    ctx = context_for(form)
+    offerings = offerings_for(ctx)
+    old = _snapshot(form)
+    kept_sections = {ln.code_key: ln.section for ln in form.lines if ln.section_id}
+    for ln in list(form.lines):
+        form.lines.remove(ln)
+        db.session.delete(ln)
+    db.session.flush()
+    block = form.section or (db.session.get(Section, ctx.applicant.section_id) if ctx.applicant.section_id else None)
+    for cs in ctx.regular_subjects:
+        if ctx.history.get(cs.code_key, {}).get('status') == 'passed':
+            continue
+        prior = kept_sections.get(cs.code_key)
+        options = valid_sections(ctx, offerings, cs)
+        section = prior if prior is not None and any(o.id == prior.id for o in options) else \
+            _default_section(ctx, offerings, cs, block)
+        _new_line(form, cs, actor, 'curriculum', section, offerings)
+    _recalc(form)
+    # the unit limit follows the regular load of the term
+    regular_load = sum((Decimal(s.units) for s in ctx.regular_subjects), Decimal('0'))
+    if Decimal(form.max_units or 0) < regular_load:
+        form.max_units = regular_load
+    _log(form.id, 'rebuild_regular', actor, details={'before': old, 'after': _snapshot(form)})
     return form
 
 
@@ -491,7 +605,7 @@ def add_subject(form_id, actor, curriculum_subject_id, section_id=None, acknowle
     if cs is None or cs.curriculum_version_id != form.curriculum_version_id:
         raise RegformError("That subject is not part of the student's curriculum.")
     ctx = context_for(form)
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     ev = evaluate_subject(ctx, cs, form, offerings)
     if ev['errors']:
         raise RegformError(f'{cs.subject_code} cannot be added:', *ev['errors'])
@@ -554,7 +668,7 @@ def assign_section(form_id, actor, line_id, section_id):
     if ln is None:
         raise RegformError('Subject not on this form.')
     ctx = context_for(form)
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     before = section_label(ln.section) if ln.section else None
     if section_id in (None, ''):
         ln.section_id, ln.schedule_text = None, None
@@ -575,10 +689,15 @@ def assign_block_section(form_id, actor, section_id):
     form = _lock_form(form_id)
     _require_draft(form)
     ctx = context_for(form)
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     sec = Section.query.filter_by(id=int(section_id), program_id=form.program_id).with_for_update().first() if section_id else None
     if sec is None or not sec.is_active:
         raise RegformError("Choose an active section of the student's program.")
+    # 2026-11 audit (4.2): the home section must be of the student's year level
+    from website.sections.year_rules import check_section_for_student
+    err = check_section_for_student(sec, form.year_level, form.program_id)
+    if err:
+        raise RegformError(err)
     before = _snapshot(form)
     moved = []
     for ln in form.lines:
@@ -602,10 +721,16 @@ def assign_block_section(form_id, actor, section_id):
 
 def validate_for_finalize(form, ctx=None):
     ctx = ctx or context_for(form)
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     errors, warnings = [], []
     if not form.lines:
         errors.append('The form has no subjects.')
+    if form.section_id:
+        # Round 3 (QA): the home section is checked here as well as at check-in
+        from website.sections.year_rules import check_section_for_student
+        err = check_section_for_student(db.session.get(Section, form.section_id), form.year_level, form.program_id)
+        if err:
+            errors.append('Home section: ' + err)
     if Decimal(form.total_units or 0) > Decimal(form.max_units):
         errors.append(f'Total units {fmt_units(form.total_units)} exceed the limit of {fmt_units(Decimal(form.max_units))}.')
     for ln in form.lines:
@@ -614,7 +739,15 @@ def validate_for_finalize(form, ctx=None):
         if h and h['status'] == 'passed':
             errors.append(f'{ln.subject_code} is already passed.')
         for p in cs.prerequisites:
-            if p.kind == 'subject' and p.prerequisite is not None and ctx.history.get(p.prerequisite.code_key, {}).get('status') != 'passed':
+            if p.kind != 'subject' or p.prerequisite is None:
+                continue
+            pstatus = ctx.prerequisite_state(p.prerequisite)
+            if pstatus == 'in_progress':
+                warnings.append(f'{ln.subject_code}: prerequisite {p.prerequisite.subject_code} has no grade posted yet.')
+            elif pstatus == 'unrecorded':
+                warnings.append(f'{ln.subject_code}: prerequisite {p.prerequisite.subject_code} has no record in the system '
+                                f'(verify the student\'s grades).')
+            elif pstatus != 'passed':
                 errors.append(f'{ln.subject_code}: prerequisite {p.prerequisite.subject_code} is not passed.')
         if not ln.section_id:
             errors.append(f'{ln.subject_code} has no section.')
@@ -623,9 +756,15 @@ def validate_for_finalize(form, ctx=None):
     for a, b, d in find_conflicts(form.lines, offerings):
         errors.append(f'Schedule conflict: {a} and {b} on {d}.')
     if form.classification == 'Regular':
-        expected = {s.code_key for s in ctx.regular_subjects if ctx.history.get(s.code_key, {}).get('status') != 'passed'}
-        if {l.code_key for l in form.lines} != expected:
-            errors.append('A regular form must list exactly the curriculum subjects of the term.')
+        expected = {s.code_key: s for s in ctx.regular_subjects if ctx.history.get(s.code_key, {}).get('status') != 'passed'}
+        listed = {l.code_key: l for l in form.lines}
+        missing = [expected[k].subject_code for k in expected if k not in listed]
+        extra = [listed[k].subject_code for k in listed if k not in expected]
+        if missing or extra:
+            errors.append('A regular form must list exactly the curriculum subjects of the term'
+                          + (f' (missing: {", ".join(missing)})' if missing else '')
+                          + (f' (not in this term\'s curriculum load: {", ".join(extra)})' if extra else '')
+                          + '. Use "Rebuild regular load" or mark the student Irregular.')
     return errors, warnings
 
 
@@ -637,7 +776,7 @@ def finalize(form_id, actor):
     if errors:
         raise RegformError('The form cannot be finalized yet:', *errors)
     # Refresh schedule snapshots so the printed form shows the current timetable.
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     for ln in form.lines:
         ln.schedule_text = offerings.schedule_text(ln.code_key, ln.section_id) or None
     form.status, form.finalized_by, form.finalized_at = 'finalized', actor.name, datetime.now()
@@ -679,7 +818,7 @@ def reopen(form_id, actor, reason):
 
 def available_subjects(ctx, form):
     """Every curriculum subject not on the form, with its eligibility."""
-    offerings = Offerings(ctx.term, ctx.semester)
+    offerings = offerings_for(ctx)
     on_form = {l.code_key for l in form.lines}
     rows = []
     for cs in ctx.subjects:

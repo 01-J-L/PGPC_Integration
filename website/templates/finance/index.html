@@ -5,6 +5,14 @@
 
 {% block content %}
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+{# 2026-11 audit (2.6): how assessment, payment, verification and clearance fit together #}
+<ol class="mb-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 text-xs" aria-label="Enrollment finance steps">
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">1. Registration form finalized</span><br><span class="text-gray-600">by the Registrar. Before this the student shows <em>Assessment Not Yet Generated</em> and owes nothing new.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">2. Enrollment assessment</span><br><span class="text-gray-600">computed from the fee rules for the program, year level, semester and residency; payments already received are deducted.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">3. Payment recorded</span><br><span class="text-gray-600">by the Cashier with an O.R. number (one enrollment down payment at most per term).</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">4. Payment verification</span><br><span class="text-gray-600">by another Accounting staff member (never the person who recorded it). Corrections are reversals or revisions.</span></li>
+    <li class="bg-white border border-gray-200 rounded-lg p-3"><span class="font-semibold text-gray-800">5. Enrollment clearance</span><br><span class="text-gray-600">the policy below is met &rarr; the checklist line turns green &rarr; the Registrar can check the student in.</span></li>
+</ol>
 <div class="grid grid-cols-1 2xl:grid-cols-4 gap-6">
     <section class="2xl:col-span-1 bg-white p-5 rounded-xl shadow-sm border border-gray-200 self-start">
         <h2 class="font-semibold text-gray-800 mb-1">Enrollment payment policy</h2>
