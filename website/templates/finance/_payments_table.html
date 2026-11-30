@@ -20,13 +20,13 @@
             <td class="px-3 py-2 text-xs">
                 {% if p.is_reversal %}<span class="text-gray-600">Reversal entry</span>
                 {% elif p.is_reversed %}<span class="text-red-700 font-medium">{{ 'Revised' if p.revised_to else 'Reversed' }}</span>{% if p.revised_to %}<div>Corrected to {{ p.revised_to|peso }} (payment #{{ p.revised_by_payment }})</div>{% endif %}{% if p.reversal_reason %}<div>{{ p.reversal_reason }} ({{ p.reversed_by }})</div>{% endif %}
-                {% elif p.category_method in ['Discount', 'Voucher'] %}<span class="text-indigo-700">Credit</span>
+                {% elif p.category_method in ['Discount', 'Voucher', 'Waiver'] %}<span class="text-indigo-700">Credit</span>
                 {% elif p.verification == 'verified' %}<span class="text-green-700 font-medium"><i class="ri-shield-check-line"></i> Verified</span><div>{{ p.verified_by }}{% if p.verified_at %}, {{ p.verified_at.strftime('%b %d %I:%M %p') }}{% endif %}</div>
                 {% else %}<span class="text-yellow-700 font-medium">For verification</span>{% endif %}
                 {% if p.revision_of %}<div class="text-gray-600 mt-1">Revision of #{{ p.revision_of }}: {{ p.revision_previous_amount|peso }} &rarr; {{ p.amount_paid|peso }}<br>{{ p.revision_reason }} ({{ p.revision_user }}{% if p.revision_at %}, {{ p.revision_at.strftime('%b %d %I:%M %p') }}{% endif %})</div>{% endif %}
             </td>
             <td class="px-3 py-2 whitespace-nowrap text-right">
-                {% set reversible = p.amount_paid > 0 and not p.is_reversed and not p.is_reversal and p.category_method not in ['Discount', 'Voucher'] %}
+                {% set reversible = p.amount_paid > 0 and not p.is_reversed and not p.is_reversal and p.category_method not in ['Discount', 'Voucher', 'Waiver'] %}
                 {% if reversible and not p.verification and user_role == 'accounting' and p.cashier_username != user_name %}
                 <form method="POST" action="{{ url_for('finance.verify', payment_id=p.id) }}" class="inline">
                     <button class="text-green-700 text-xs font-medium hover:underline">Verify</button></form>

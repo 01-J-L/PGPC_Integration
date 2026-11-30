@@ -28,10 +28,12 @@ STAGE_ENROLLING = 'enrolling'
 STAGE_ENROLLED = 'enrolled'
 
 ENROLLING_KEYS = ('stage', 'term_label', 'required', 'required_label', 'amount_paid', 'verification_status',
-                  'remaining', 'met', 'message', 'payments')
+                  'remaining', 'met', 'message', 'payments', 'down_payment', 'previous_balance', 'previous_by_term',
+                  'unapplied_credit')
 ENROLLED_KEYS = ('stage', 'term_label', 'total_assessment', 'previous_balance', 'enrollment_payment',
                  'other_payments', 'discounts', 'remaining', 'payment_status', 'verification_status', 'lines',
-                 'payments', 'assessment_generated', 'unapplied_credit')
+                 'payments', 'assessment_generated', 'unapplied_credit', 'down_payment', 'previous_by_term',
+                 'allocated_payments', 'waivers')
 
 ZERO = Decimal('0.00')
 
@@ -42,7 +44,7 @@ def _verification(s, has_payment):
     return s['verification_status'] or 'For Verification'
 
 
-def enrolling_view(s, req, payments, term_label=''):
+def enrolling_view(s, req, payments, term_label='', down_payment=None):
     """Pure: build the enrolling view from summary `s`, enrollment_requirement `req`."""
     required = req.get('required')
     # 2026-12: the held down payment is not part of s['payments'] before the assessment
@@ -64,11 +66,16 @@ def enrolling_view(s, req, payments, term_label=''):
         'met': bool(req.get('ok')),
         'message': req.get('message'),
         'payments': [_public_payment(p) for p in payments],
+        # 2026-12: the down payment (advance payment) and what is owed from earlier terms
+        'down_payment': down_payment,
+        'previous_balance': service.money(s.get('previous_balance')),
+        'previous_by_term': s.get('previous_by_term') or [],
+        'unapplied_credit': service.money(s.get('unapplied_credit')),
     }
     return {k: view[k] for k in ENROLLING_KEYS}
 
 
-def enrolled_view(s, down_payment, payments, term_label=''):
+def enrolled_view(s, down_payment, payments, term_label='', dp_status=None):
     """Pure: build the full statement from summary `s` and the valid down payment (or None)."""
     paid = service.money(s['payments'])
     dp = service.money(down_payment['amount']) if down_payment else ZERO
@@ -79,11 +86,13 @@ def enrolled_view(s, down_payment, payments, term_label=''):
         lines.append(('Previous Balance', service.money(s['previous_balance']), False))
     if s.get('provisional_charges'):
         lines.append(('Other Charges', service.money(s['provisional_charges']), False))
-    lines.append(('Less: Enrollment Payment', dp, True))
+    lines.append(('Less: %s' % (dp_status['description'] if dp_status else 'Enrollment Down Payment'), dp, True))
     if other:
         lines.append(('Less: Other Payments', other, True))
     if s['discounts']:
         lines.append(('Less: Discounts', service.money(s['discounts']), True))
+    if s.get('waivers'):
+        lines.append(('Less: Waived (not a payment)', service.money(s['waivers']), True))
     view = {
         'stage': STAGE_ENROLLED,
         'term_label': term_label,
@@ -99,17 +108,22 @@ def enrolled_view(s, down_payment, payments, term_label=''):
         'payments': [_public_payment(p) for p in payments],
         'assessment_generated': bool(s.get('assessment_generated')),
         'unapplied_credit': service.money(s.get('unapplied_credit')),
+        'down_payment': dp_status,
+        'previous_by_term': s.get('previous_by_term') or [],
+        'allocated_payments': service.money(s.get('allocated_payments')),
+        'waivers': service.money(s.get('waivers')),
     }
     return {k: view[k] for k in ENROLLED_KEYS}
 
 
 def _public_payment(p):
     """Only what the student needs of one payment row."""
-    return {'date': p.get('payment_date'), 'receipt_number': p.get('receipt_number'),
+    return {'id': p.get('id'), 'date': p.get('payment_date'), 'receipt_number': p.get('receipt_number'),
             'method': p.get('payment_method'), 'amount': service.money(p.get('amount_paid')),
             'verification': 'Verified' if p.get('verification') == 'verified' else 'For Verification',
             'reversed': bool(p.get('is_reversed')), 'reversal': bool(p.get('is_reversal')),
-            'description': p.get('remark')}
+            'description': p.get('description') or service.payment_description(p),
+            'dp_status': p.get('dp_status_label')}
 
 
 def _term_payments(student_user_id, term_id, s, enrolled):
@@ -134,8 +148,10 @@ def for_student(student_user_id, term):
     from website.checkin.service import is_checked_in
     s = service.summary(student_user_id, term.id)
     label = '%s %s' % (term.year_name or '', term.semester or '')
+    aid = (service._student_applicant_ids(student_user_id) or [None])[-1]
+    dps = service.down_payment_status(student_user_id, aid, term)
     if is_checked_in(student_user_id, term.id):
         return enrolled_view(s, service.valid_down_payment(student_user_id, term.id),
-                             _term_payments(student_user_id, term.id, s, True), label.strip())
+                             _term_payments(student_user_id, term.id, s, True), label.strip(), dps)
     req = service.enrollment_requirement(student_user_id, term.id, s)
-    return enrolling_view(s, req, _term_payments(student_user_id, term.id, s, False), label.strip())
+    return enrolling_view(s, req, _term_payments(student_user_id, term.id, s, False), label.strip(), dps)

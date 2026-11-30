@@ -211,6 +211,20 @@ def about():
                            faculty_data=faculty_by_category,
                            content=page_content)
 
+@views.route('/my-receipts/<int:payment_id>')
+def my_receipt(payment_id):
+    """2026-12 (phase 16): a student views/prints the receipt of THEIR OWN payment only."""
+    if 'student_id' not in session:
+        return redirect(url_for('auth.student_login_page'))
+    from website.finance import service as _fin
+    r = _fin.receipt_data(payment_id)
+    if r is None or r['student_user_id'] != session['student_id'] or r['payment']['is_reversal'] \
+            or r['payment'].get('category_method') in _fin.CREDIT_METHODS:
+        flash('Receipt not found.', 'warning')
+        return redirect(url_for('views.view_student_statement'))
+    return render_template('finance/receipt.html', r=r, back_url=url_for('views.view_student_statement'))
+
+
 # --- OPEN FILE: views.py ---
 @views.route('/my-statement')
 def view_student_statement():

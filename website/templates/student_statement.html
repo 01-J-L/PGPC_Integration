@@ -136,7 +136,25 @@ tailwind.config = {
                         <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Verification Status</dt><dd class="text-base font-bold mt-1 {{ 'text-green-700' if account.verification_status == 'Payment Verified' else 'text-amber-700' }}">{{ account.verification_status }}</dd></div>
                         <div class="p-4 rounded-lg border border-gray-200"><dt class="text-xs text-gray-500 uppercase font-semibold">Remaining Enrollment Payment</dt><dd class="text-xl font-bold mt-1 {{ 'text-green-700' if account.met else 'text-red-600' }}">{{ account.remaining|peso if account.remaining is not none else ('—' if not account.met else '₱0.00') }}</dd></div>
                     </dl>
-                    <p class="text-xs text-gray-500 mb-6">Your full Statement of Account (tuition and other fees) appears here once you are officially enrolled. Your enrollment payment will be deducted from your total assessment.</p>
+                    {% if account.down_payment %}{% set dp = account.down_payment %}
+                    <div class="mb-6 p-4 rounded-lg border border-indigo-200 bg-indigo-50 text-sm" id="student-down-payment">
+                        <p class="font-semibold text-indigo-900">{{ dp.description }}</p>
+                        <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-2 text-indigo-900">
+                            <div><dt class="text-xs uppercase text-indigo-700">Required</dt><dd class="font-semibold">{{ dp.required|peso if dp.required is not none else 'Not configured' }}</dd></div>
+                            <div><dt class="text-xs uppercase text-indigo-700">Paid</dt><dd class="font-semibold">{{ dp.paid|peso }}</dd></div>
+                            <div><dt class="text-xs uppercase text-indigo-700">Status</dt><dd class="font-semibold">{{ dp.status }}</dd></div>
+                            <div><dt class="text-xs uppercase text-indigo-700">Official Tuition Balance</dt><dd class="font-semibold">Not Yet Generated</dd></div>
+                        </dl>
+                        <p class="text-xs text-indigo-800 mt-2">{{ dp.note }}</p>
+                    </div>
+                    {% endif %}
+                    {% if account.previous_balance %}
+                    <div class="mb-6 p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm" id="student-previous-balance">
+                        <p class="font-semibold text-amber-900">Previous balance: {{ account.previous_balance|peso }}</p>
+                        <ul class="text-xs text-amber-900 mt-1">{% for label, amt in account.previous_by_term %}<li>{{ label }}: {{ amt|peso }}</li>{% endfor %}</ul>
+                    </div>
+                    {% endif %}
+                    <p class="text-xs text-gray-500 mb-6">Total Assessment: <strong>Assessment Not Yet Generated</strong>. Your full Statement of Account (tuition and other fees) appears here once you are officially enrolled. Your down payment is then deducted from your Tuition Fee, once.</p>
                     {% include '_student_payments_table.html' %}
                     {% elif account and account.stage == 'enrolled' %}
                     <div class="balance-card p-6 rounded-lg shadow-md mb-8 relative overflow-hidden">
@@ -153,6 +171,7 @@ tailwind.config = {
                             <td class="py-2 text-right {{ 'text-green-700' if line.deduction else 'text-gray-900 font-semibold' }}">{{ ('(' ~ (line.amount|peso) ~ ')') if line.deduction else line.amount|peso }}</td></tr>
                         {% endfor %}
                         <tr><td class="py-2 font-bold text-gray-900">Remaining Balance</td><td class="py-2 text-right font-bold text-gray-900">{{ account.remaining|peso }}</td></tr>
+                        {% for label, amt in account.previous_by_term %}<tr class="text-xs text-gray-500"><td class="py-1 pl-4">Previous balance &middot; {{ label }}</td><td class="py-1 text-right">{{ amt|peso }}</td></tr>{% endfor %}
                         {% if account.unapplied_credit %}<tr id="soa-unapplied-credit"><td class="py-2 text-green-800">Unapplied Credit (advance payment)</td><td class="py-2 text-right text-green-800">{{ account.unapplied_credit|peso }}</td></tr>{% endif %}
                         </tbody>
                     </table>

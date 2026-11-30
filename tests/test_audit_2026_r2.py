@@ -90,14 +90,16 @@ def test_6_enrolling_student_sees_only_enrollment_payment_then_full_soa(app, cli
     login_student(client, s['student_user_id'])
     page = client.get('/my-statement').get_data(as_text=True)
     assert 'Required Enrollment Payment' in page and 'Remaining Enrollment Payment' in page
-    assert 'Total Assessment' not in page and 'Total Outstanding Balance' not in page
+    # 2026-12 (phase 9): it says the assessment is not generated; no tuition figure is shown
+    assert 'Total Assessment: <strong>Assessment Not Yet Generated</strong>' in page and 'Total Outstanding Balance' not in page
+    assert 'Tuition test' not in page
     finalize(client, dbx, s, world)
     # check the student in (registrar) the way the suite does elsewhere
     login_as(client, 'registrar', name='Reg One')
     client.post('/admin/enrollment-checkin/%d/check-in' % s['applicant_id'])
     login_student(client, s['student_user_id'])
     page = client.get('/my-statement').get_data(as_text=True)
-    if 'Less: Enrollment Payment' in page:              # checked in: full statement
+    if 'Less: Enrollment Down Payment' in page:              # checked in: full statement
         assert '(₱1,500.00)' in page and 'Total Assessment' in page
 
 

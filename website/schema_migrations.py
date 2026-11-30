@@ -449,6 +449,17 @@ MIGRATIONS = [
         'rollback': ["ALTER TABLE `batch_assessments_log` DROP COLUMN `deactivated_at`, DROP COLUMN `deactivated_by`, "
                      "DROP COLUMN `updated_by`, DROP COLUMN `is_active`"],
     },
+    {
+        'id': '0016_dp_requirements_exceptions_reconciliation',
+        'description': ("2026-12 master prompt: down_payment_requirements (per term / program / student), "
+                        "financial_exceptions (deferred payment, payment arrangement, waiver, adjustment) and "
+                        "cash_reconciliations (cashier day count). New tables only; no existing row is changed."),
+        'build': _create_model_tables(['down_payment_requirements', 'financial_exceptions', 'cash_reconciliations']),
+        'rollback_guard': ("SELECT (SELECT COUNT(*) FROM down_payment_requirements) + (SELECT COUNT(*) FROM financial_exceptions) "
+                           "+ (SELECT COUNT(*) FROM cash_reconciliations)"),
+        'rollback': ["DROP TABLE IF EXISTS `cash_reconciliations`", "DROP TABLE IF EXISTS `financial_exceptions`",
+                     "DROP TABLE IF EXISTS `down_payment_requirements`"],
+    },
 ]
 
 _LEDGER_DDL = """

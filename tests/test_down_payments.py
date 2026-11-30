@@ -56,7 +56,7 @@ def test_down_payment_before_fees_is_deducted_from_tuition(app, client, dbx, wor
     data = pay_down(client, s, '1,500.00')
     dp = dp_row(dbx, s)
     assert dp['status'] == 'held' and dp['pay_assessment'] is None and dp['amount'] == Decimal('1500.00')
-    assert dbx.one("SELECT remark FROM payments WHERE id=%s", (dp['payment_id'],))['remark'].startswith('Enrollment down payment')
+    assert dbx.one("SELECT remark FROM payments WHERE id=%s", (dp['payment_id'],))['remark'] == 'Enrollment Down Payment - 2026-2027 1st Semester'
     sm = summ(app, s, world)
     # the root cause of the negative balance: the held down payment used to be subtracted from 0
     assert sm['assessment'] is None and sm['payments'] == 0 and sm['held_down_payments'] == Decimal('1500.00')
@@ -193,4 +193,5 @@ def test_receipt_names_the_down_payment(app, client, dbx, world, fees):
     login_as(client, 'cashier')
     r = client.get('/cashier/print-receipt/%d' % pid)
     assert r.status_code == 200
-    assert 'Enrollment down payment' in r.get_data(as_text=True)
+    page = r.get_data(as_text=True)
+    assert 'Enrollment Down Payment - 2026-2027 1st Semester' in page and 'Deductible from Tuition Fee.' in page

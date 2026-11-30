@@ -192,6 +192,21 @@ def adjust_charge(assessment_id):
     return _back(url_for('finance.index'))
 
 
+@finance.route('/receipts/<int:payment_id>')
+def receipt(payment_id):
+    """2026-12 (phase 16): complete official receipt; reprinting never creates a payment."""
+    if session.get('user_role') not in ('cashier', 'accounting'):
+        return redirect(url_for('auth.admin_login'))
+    r = service.receipt_data(payment_id)
+    if r is None:
+        flash('Payment record not found.', 'warning')
+        return redirect(url_for('auth.cashier_dashboard'))
+    service.log_receipt_print(_actor(), payment_id, 'reprint' if r['is_reprint'] else 'print')
+    db.session.commit()
+    return render_template('finance/receipt.html', r=r,
+                           back_url=url_for('auth.update_payment', student_id_db=r['payment']['student_id']))
+
+
 def _statement_filters():
     keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q')
     return {k: (request.args.get(k) or '').strip() for k in keys}

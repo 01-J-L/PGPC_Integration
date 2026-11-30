@@ -278,7 +278,7 @@ def test_enrolled_view_less_enrollment_payment_20000_minus_3000():
                 assessment_generated=True)
     v = SV.enrolled_view(s, {'amount': D('3000'), 'status': 'applied'}, [])
     lines = {l['label']: l['amount'] for l in v['lines']}
-    assert lines['Total Assessment'] == D('20000') and lines['Less: Enrollment Payment'] == D('3000')
+    assert lines['Total Assessment'] == D('20000') and lines['Less: Enrollment Down Payment'] == D('3000')
     assert 'Less: Other Payments' not in lines                       # no double counting
     assert v['remaining'] == D('17000')
     assert v['total_assessment'] - v['enrollment_payment'] - v['other_payments'] - v['discounts'] == v['remaining']

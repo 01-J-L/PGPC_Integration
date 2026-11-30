@@ -35,7 +35,7 @@ from website.models import (AcademicTerm, DownPayment, DownPaymentGuard, Enrollm
                             RegistrationForm, YEAR_LABELS)
 
 CENT = Decimal('0.01')
-CREDIT_METHODS = ('Discount', 'Voucher')
+CREDIT_METHODS = ('Discount', 'Voucher', 'Waiver')   # credits, never money received
 PAYMENT_METHODS = ('Cash', 'GCash', 'Bank Transfer', 'Check')
 POLICY_MODES = {
     'clearance': 'Accounting clearance (the Accounting item of the approval checklist)',
@@ -312,7 +312,7 @@ def _term_key(term):
 def payment_rows(applicant_ids):
     if not applicant_ids:
         return []
-    return [dict(r) for r in _q("""
+    rows = [dict(r) for r in _q("""
         SELECT p.id, p.student_id, p.assessment_id, p.amount_paid, p.payment_method, p.payment_date, p.receipt_number,
                p.remark, p.cashier_username, p.created_at,
                COALESCE(orig.payment_method, p.payment_method) AS category_method,
@@ -323,7 +323,8 @@ def payment_rows(applicant_ids):
                rv_out.revised_amount AS revised_to, rv_out.new_payment_id AS revised_by_payment,
                rv_in.original_payment_id AS revision_of, rv_in.previous_amount AS revision_previous_amount,
                rv_in.reason AS revision_reason, rv_in.revised_by AS revision_user, rv_in.revised_at AS revision_at,
-               ch.description AS charge_description, pt.year_name AS term_year, pt.semester AS term_semester
+               ch.description AS charge_description, pt.year_name AS term_year, pt.semester AS term_semester,
+               dpt.year_name AS dp_year, dpt.semester AS dp_semester
         FROM payments p
         LEFT JOIN payment_reversals pr_in ON pr_in.reversal_payment_id = p.id
         LEFT JOIN payments orig ON orig.id = pr_in.payment_id
@@ -337,9 +338,14 @@ def payment_rows(applicant_ids):
         LEFT JOIN enrollment_assessment_items ei ON ei.assessment_id = p.assessment_id
         LEFT JOIN enrollment_assessments ee ON ee.id = ei.enrollment_assessment_id
         LEFT JOIN academic_terms pt ON pt.id = COALESCE(ee.academic_term_id, dp.academic_term_id)
+        LEFT JOIN academic_terms dpt ON dpt.id = dp.academic_term_id
         WHERE p.student_id IN :aids
         ORDER BY p.payment_date, p.id
     """, aids=applicant_ids).mappings()]
+    for r in rows:
+        r['description'] = payment_description(r)
+        r['dp_status_label'] = DOWN_PAYMENT_STATUS.get(r['dp_status']) if r.get('dp_term_id') else None
+    return rows
 
 
 ASSESSMENT_NOT_GENERATED = 'Assessment Not Yet Generated'
@@ -391,16 +397,22 @@ def split_balance(gross):
 def summary(student_user_id, term_id):
     """Balance and statuses of one student for one term (dict of Decimals).
 
-    2026-12 fix (negative balance). Rules:
-    * Before the official assessment exists, the term's held enrollment down payment is
-      NOT deducted from anything: there is no tuition to deduct it from yet. It is reported
-      separately in `held_down_payments` (and counts toward the enrollment payment policy
-      via `enrollment_paid`). Before this fix it was subtracted from 0 and produced a
-      negative "Remaining Balance" (e.g. -P2,000.00 for a P2,000 down payment).
-    * A credit on earlier charges (overpayment, unlinked legacy payment) is never netted
-      against this term: `previous_balance` is only what is still OWED (>= 0); the credit is
-      part of `unapplied_credit`.
-    * `remaining` is never negative; any excess is `unapplied_credit`.
+    Per-charge allocation (2026-12, master prompt phase 9). For every charge:
+        net = amount - discounts/waivers on it - payments on it
+    what is still owed is max(net, 0); a negative net is money received beyond the charge
+    (e.g. a down payment larger than the Tuition Fee) and is reported as UNAPPLIED CREDIT,
+    never subtracted from another charge or term:
+
+        Remaining = sum(owed on this term's charges) + Previous Balance (owed on earlier
+                    terms' charges)                                        (never negative)
+        Total Allocated Payments = payments actually absorbed by the charges
+
+    * Before the official assessment exists the term's held enrollment down payment is NOT
+      deducted from anything; it is reported in `held_down_payments` (an advance payment)
+      and counts for the enrollment payment policy through `enrollment_paid`.
+    * Credits on other terms' charges, unlinked legacy payments and unused down payments of
+      earlier terms are part of `unapplied_credit`; they are not moved to this term.
+    * A waiver (financial exception) reduces what is owed but is not a payment.
     """
     term = db.session.get(AcademicTerm, term_id)
     aids = _student_applicant_ids(student_user_id)
@@ -419,16 +431,20 @@ def summary(student_user_id, term_id):
     # provisional: never an unexplained "previous balance", and payments on them count here.
     provisional = provisional_charge_ids(student_user_id, term, aids) if (ea is None and newest) else set()
     charges = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE student_id IN :aids", aids=aids)} if aids else {}
-    total = sum((v for k, v in charges.items() if k in current), Decimal('0.00'))
-    provisional_total = sum((v for k, v in charges.items() if k in provisional), Decimal('0.00'))
-    prev_charges = sum((v for k, v in charges.items() if k not in current and k not in later and k not in provisional),
-                       Decimal('0.00'))
-    discounts = payments = prev_credits = verified_paid = Decimal('0.00')
+    this_term = current | provisional
+    previous_ids = {k for k in charges if k not in this_term and k not in later}
+    total = sum((charges[k] for k in current), Decimal('0.00'))
+    provisional_total = sum((charges[k] for k in provisional), Decimal('0.00'))
+
+    zero = Decimal('0.00')
+    paid_on = {}            # charge id -> payments (net of reversals)
+    credit_on = {}          # charge id -> discounts / vouchers / waivers
+    discounts = waivers = payments = verified_paid = zero
+    loose_credit = zero     # payments not linked to any charge (legacy) - never this term's
     unverified = verified = 0
     latest = None
+    held = other_term_held = zero
     rows = payment_rows(aids)
-    held = Decimal('0.00')
-    other_term_held = Decimal('0.00')
     for p in rows:
         amt = money(p['amount_paid'])
         aid = p['assessment_id']
@@ -437,17 +453,26 @@ def summary(student_user_id, term_id):
         down_payment_here = aid is None and p['dp_term_id'] is not None
         if down_payment_here and p['dp_term_id'] != term_id:
             # a down payment of another term that was never applied: it is NOT moved to
-            # this term. If that term is an earlier one, the money is reported as an
-            # unapplied credit so it is not silently lost from view.
+            # this term. If that term is an earlier one, it is reported as unapplied credit.
             other = db.session.get(AcademicTerm, p['dp_term_id'])
             if term is not None and other is not None and _term_key(other) < _term_key(term) and not p['is_reversed']:
-                other_term_held += amt if not p['is_reversal'] else Decimal('0.00')
+                other_term_held += amt if not p['is_reversal'] else zero
             continue
         if down_payment_here:
             held += amt
-        if aid in current or aid in provisional or down_payment_here:
-            if p['category_method'] in CREDIT_METHODS:
-                discounts += amt
+        is_credit = p['category_method'] in CREDIT_METHODS
+        if aid is not None and aid in charges:
+            bucket = credit_on if is_credit else paid_on
+            bucket[aid] = bucket.get(aid, zero) + amt
+        elif aid is None and not down_payment_here:
+            loose_credit += amt
+            continue
+        if aid in this_term or down_payment_here:
+            if is_credit:
+                if p['category_method'] == 'Waiver':
+                    waivers += amt
+                else:
+                    discounts += amt
             else:
                 if not (down_payment_here and ea is None):
                     payments += amt          # a held down payment is deducted only once an assessment exists
@@ -459,19 +484,42 @@ def summary(student_user_id, term_id):
                         unverified += 1
                     if latest is None or (p['payment_date'], p['id']) > (latest['payment_date'], latest['id']):
                         latest = p
-        else:
-            prev_credits += amt
-    # a reversed payment and its contra entry cancel out in `payments`; the verified figure
-    # only ever counts payments that were not reversed
-    previous, previous_credit = split_balance(prev_charges - prev_credits)
-    held_pending = held if ea is None else Decimal('0.00')      # shown apart, not deducted
-    remaining, excess = split_balance(total + provisional_total + previous - discounts - payments)
-    unapplied_credit = excess + previous_credit + other_term_held
+
+    def owed(ids):
+        due = excess = allocated = zero
+        for k in ids:
+            credit = credit_on.get(k, zero)
+            paid = paid_on.get(k, zero)
+            after_credit = max(charges[k] - credit, zero)
+            excess += max(credit - charges[k], zero)
+            allocated += min(max(paid, zero), after_credit)
+            net = after_credit - paid
+            if net >= 0:
+                due += net
+            else:
+                excess += -net
+        return due, excess, allocated
+
+    term_due, term_excess, allocated = owed(this_term)
+    previous, previous_credit, _ = owed(previous_ids)
+    previous_credit += loose_credit if loose_credit > 0 else zero
+    # previous balance kept identifiable by its original term
+    labels = charge_term_labels(previous_ids)
+    by_term = {}
+    for k in previous_ids:
+        d, _, _ = owed([k])
+        if d > 0:
+            key = labels.get(k) or 'Earlier charges (no term recorded)'
+            by_term[key] = by_term.get(key, zero) + d
+    held_pending = held if ea is None else zero      # advance payment: shown apart, not deducted
+    held_unapplied = held if ea is not None else zero  # assessment exists but the DP fits nowhere
+    remaining = money(term_due + previous)
+    unapplied_credit = money(term_excess + previous_credit + other_term_held + max(held_unapplied, zero))
     if ea is None:
         pay_status = ASSESSMENT_NOT_GENERATED
     elif remaining <= 0 and total > 0:
         pay_status = 'Fully Paid'
-    elif payments + discounts > 0:
+    elif payments + discounts + waivers > 0:
         pay_status = 'Partially Paid'
     elif total == 0:
         pay_status = 'No Fees Assessed'
@@ -480,23 +528,31 @@ def summary(student_user_id, term_id):
     ver_status = 'For Verification' if unverified else ('Payment Verified' if verified else None)
     return {
         'assessment': ea, 'total_assessment': total, 'previous_balance': previous, 'discounts': discounts,
-        'payments': payments, 'remaining': remaining, 'payment_status': pay_status,
+        'waivers': waivers, 'payments': payments, 'allocated_payments': allocated,
+        'remaining': remaining, 'payment_status': pay_status,
         'verification_status': ver_status, 'unverified_count': unverified, 'verified_count': verified,
         'verified_payments': verified_paid, 'latest_payment': latest, 'term': term,
         'held_down_payments': held_pending, 'provisional_charges': provisional_total,
         'assessment_generated': ea is not None,
-        # 2026-12: never-negative balance and where the excess went
         'unapplied_credit': unapplied_credit, 'previous_credit': previous_credit,
         'other_term_held_down_payments': other_term_held,
+        'previous_by_term': sorted(by_term.items()),
         # what counts for the enrollment payment policy: payments toward this term,
         # including the held down payment (which is not yet deducted from anything)
         'enrollment_paid': payments + held_pending,
+        'exceptions': active_exceptions(student_user_id, term_id),
     }
 
 
 def check_policy(student_user_id, term_id, s=None):
     """Does the student meet the configured enrollment payment policy?
-    Returns (satisfied: bool, explanation: str)."""
+    Returns (satisfied: bool, explanation: str).
+
+    2026-12: in 'minimum' mode the amount is the down payment Accounting requires of THIS
+    enrollment (student > program > term requirement, else the policy minimum). An active
+    deferred payment / payment arrangement (financial exception) satisfies the payment
+    requirement without being a payment. In 'clearance' mode the line is an approval and
+    only Accounting's clearance (or the Registrar's approval override) applies."""
     s = s or summary(student_user_id, term_id)
     pol = get_policy()
     if pol['mode'] == 'clearance':
@@ -505,22 +561,29 @@ def check_policy(student_user_id, term_id, s=None):
                  s=student_user_id, t=term_id).fetchone()
         ok = bool(row and row[0])
         return ok, ('Accounting has cleared the student.' if ok else 'Waiting for accounting clearance.')
-    if s['assessment'] is None and pol['mode'] == 'full':
-        return False, (ASSESSMENT_NOT_GENERATED + ': the official assessment is generated at enrollment, so the '
-                       '"Full payment" policy cannot be met before it. Accounting should switch the enrollment '
-                       'payment policy to "Minimum down payment".')
     counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
     note = ' (verified payments only)' if pol['require_verification'] else ''
+    deferral = active_deferral(student_user_id, term_id)
+
+    def deferred(why):
+        if deferral is None:
+            return False, why
+        return True, '%s: %s #%s authorized by %s (not a payment).' % (why.rstrip('.'), deferral['label'], deferral['id'], deferral['by'])
+    if s['assessment'] is None and pol['mode'] == 'full':
+        return deferred(ASSESSMENT_NOT_GENERATED + ': the official assessment is generated at enrollment, so the '
+                        '"Full payment" policy cannot be met before it. Accounting should switch the enrollment '
+                        'payment policy to "Minimum down payment".')
     if pol['mode'] == 'full':
         left = max(s['total_assessment'] + s['previous_balance'] - s['discounts'] - counted, money(0))
-        return left <= 0, (f'Fully paid{note}.' if left <= 0 else f'{peso(left)} still to pay{note}.')
+        return (True, f'Fully paid{note}.') if left <= 0 else deferred(f'{peso(left)} still to pay{note}.')
     if pol['mode'] == 'partial':
-        return counted > 0, (f'Payment received{note}.' if counted > 0 else f'No payment yet{note}.')
-    minimum = pol['min_down_payment']
-    if minimum is None:
-        return False, 'The minimum down payment is not configured.'
-    ok = counted + s['discounts'] >= minimum
-    return ok, (f'{peso(counted + s["discounts"])} paid of the {peso(minimum)} down payment{note}.')
+        return (True, f'Payment received{note}.') if counted > 0 else deferred(f'No payment yet{note}.')
+    req = required_down_payment(student_user_id, term_id)
+    if req is None:
+        return deferred('The required down payment is not configured for this term.')
+    ok = counted + s['discounts'] >= req['amount']
+    why = f'{peso(counted + s["discounts"])} paid of the {peso(req["amount"])} down payment{note}.'
+    return (True, why) if ok else deferred(why)
 
 
 def enrollment_requirement(student_user_id, term_id, s=None):
@@ -528,35 +591,42 @@ def enrollment_requirement(student_user_id, term_id, s=None):
     check them in, in plain words (for the cashier's page and the student's dashboard).
 
     Returns {'mode', 'ok', 'why', 'required' (Decimal or None), 'paid', 'still_to_pay' (Decimal or None),
-             'message' (for the student)}."""
+             'message' (for the student), 'deferral'}."""
     s = s or summary(student_user_id, term_id)
     pol = get_policy()
     ok, why = check_policy(student_user_id, term_id, s)
     counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
     paid = counted + s['discounts']
     required = still = None
-    if pol['mode'] == 'minimum' and pol['min_down_payment'] is not None:
-        required = pol['min_down_payment']
-        still = max(required - paid, money(0))
-        msg = ('Down payment of %s is complete.' % peso(required) if ok else
-               'Pay at least %s at the Cashier before you can be enrolled (still to pay: %s).' % (peso(required), peso(still)))
+    deferral = active_deferral(student_user_id, term_id)
+    if pol['mode'] == 'minimum':
+        req = required_down_payment(student_user_id, term_id)
+        if req is not None:
+            required = req['amount']
+            still = max(required - paid, money(0))
+            msg = ('Down payment of %s is complete.' % peso(required) if still == 0 else
+                   'Pay at least %s at the Cashier before you can be enrolled (still to pay: %s).' % (peso(required), peso(still)))
+        else:
+            msg = 'The required down payment for this term is not configured yet. Please check with Accounting.'
     elif pol['mode'] == 'full':
         if s['assessment'] is not None:
             required = s['total_assessment'] + s['previous_balance'] - s['discounts']
             still = max(required - counted, money(0))
         msg = ('Your assessment is fully paid.' if ok else
                ('Pay your full assessment at the Cashier before you can be enrolled (still to pay: %s).' % peso(still)
-                if still is not None else ASSESSMENT_NOT_GENERATED + '. Your assessment is prepared when the Registrar '
-                                          'finalizes your registration form.'))
+                if still is not None else ASSESSMENT_NOT_GENERATED + '. Your assessment is prepared when you are enrolled.'))
     elif pol['mode'] == 'partial':
-        msg = ('Your payment has been received.' if ok else
+        msg = ('Your payment has been received.' if counted > 0 else
                'Make a payment toward your assessment at the Cashier before you can be enrolled.')
     else:
         msg = 'Accounting has cleared your account.' if ok else 'Accounting must clear your account before you can be enrolled.'
+    if deferral is not None and pol['mode'] != 'clearance' and still:
+        msg += ' Your payment requirement is deferred (%s), so it does not stop your enrollment.' % deferral['label'].lower()
     if pol['require_verification'] and not ok and s['unverified_count']:
         msg += ' Payments are counted once Accounting has verified them.'
     return {'mode': pol['mode'], 'label': pol['label'], 'ok': ok, 'why': why, 'required': required,
-            'paid': paid, 'still_to_pay': still, 'message': msg, 'verified_only': pol['require_verification']}
+            'paid': paid, 'still_to_pay': still, 'message': msg, 'verified_only': pol['require_verification'],
+            'deferral': deferral if pol['mode'] != 'clearance' else None}
 
 
 # ---------------------------------------------------------------------------
@@ -769,7 +839,7 @@ def revise_payment(actor, payment_id, new_amount, reason, token=None, receipt_nu
 # positive, not a discount/voucher credit, not a reversal contra entry, and not itself
 # reversed. Summing these can never go negative and never subtracts a payment twice.
 VALID_COLLECTION_WHERE = (
-    "p.amount_paid > 0 AND COALESCE(p.payment_method, '') NOT IN ('Discount', 'Voucher', 'Reversal') "
+    "p.amount_paid > 0 AND COALESCE(p.payment_method, '') NOT IN ('Discount', 'Voucher', 'Waiver', 'Reversal') "
     "AND NOT EXISTS (SELECT 1 FROM payment_reversals rv WHERE rv.payment_id = p.id) "
     "AND NOT EXISTS (SELECT 1 FROM payment_reversals rc WHERE rc.reversal_payment_id = p.id)")
 
@@ -803,7 +873,35 @@ def collection_totals(date_from=None, date_to=None, cashier=None):
 # enrollment down payments
 # ---------------------------------------------------------------------------
 
-DOWN_PAYMENT_REMARK = 'Enrollment down payment'
+DOWN_PAYMENT_REMARK = 'Enrollment Down Payment'
+DOWN_PAYMENT_DEDUCTIBLE = 'Deductible from Tuition Fee.'
+TUITION_NOT_SET = 'Tuition Fee Not Yet Set.'
+DOWN_PAYMENT_STATUS = {'held': 'Advance Payment Recorded', 'applied': 'Applied to Tuition Fee', 'reversed': 'Reversed'}
+
+
+def down_payment_description(year_name, semester):
+    """'Enrollment Down Payment - 2026-2027 1st Semester' - from the enrollment's own term."""
+    return ('%s - %s %s' % (DOWN_PAYMENT_REMARK, (year_name or '').strip(), (semester or '').strip())).strip()
+
+
+def payment_description(row):
+    """One consistent description for a payment row of payment_rows() (pages, receipts, reports)."""
+    if row.get('dp_term_id') and row.get('dp_year'):
+        return down_payment_description(row['dp_year'], row['dp_semester'])
+    if row.get('category_method') == 'Waiver':
+        return 'Waiver - %s' % (row.get('charge_description') or 'charge')
+    return row.get('charge_description') or row.get('remark') or row.get('payment_method') or 'Payment'
+
+
+def down_payment_note(student_user_id, applicant_id, term, status=None):
+    """Supporting line: 'Deductible from Tuition Fee.' / 'Tuition Fee Not Yet Set.' /
+    'Deducted from Tuition Fee.'"""
+    if status == 'applied':
+        return 'Deducted from Tuition Fee.'
+    if term is None:
+        return DOWN_PAYMENT_DEDUCTIBLE
+    ceiling, _ = tuition_ceiling(student_user_id, applicant_id, term)
+    return DOWN_PAYMENT_DEDUCTIBLE if ceiling is not None else TUITION_NOT_SET
 
 
 def record_down_payment(actor, applicant_id, term_id, amount, payment_date, method, remark=None, receipt_number=None, token=None):
@@ -834,11 +932,13 @@ def record_down_payment(actor, applicant_id, term_id, amount, payment_date, meth
                            'Record any further payment against the student\'s charges instead.'
                            % (peso(existing['amount']), existing['payment_id'], where, term.year_name, term.semester))
     # Round 3: the enrollment down payment may not exceed the Tuition Fee it is deducted from.
+    # 2026-12: when no Tuition Fee is set up yet the payment is still accepted and kept as an
+    # unapplied advance payment ("Tuition Fee Not Yet Set") until a valid assessment exists.
     check_down_payment_amount(amt, *tuition_ceiling(app['student_user_id'], applicant_id, term))
     note = (remark or '').strip()
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
              "VALUES (:s, NULL, :amt, :d, :m, :r, :o, :c)", s=applicant_id, amt=amt, d=pdate, m=method,
-             r=(DOWN_PAYMENT_REMARK + (' - ' + note if note else ''))[:100], o=receipt_number, c=actor.name)
+             r=down_payment_description(term.year_name, term.semester)[:100], o=receipt_number, c=actor.name)
     pid = res.lastrowid
     db.session.get(PaymentSubmission, token).payment_id = pid
     db.session.add(DownPayment(payment_id=pid, student_user_id=app['student_user_id'], applicant_id=applicant_id,
@@ -855,7 +955,8 @@ def record_down_payment(actor, applicant_id, term_id, amount, payment_date, meth
     db.session.flush()
     _audit('record_down_payment', actor, applicant_id=applicant_id, payment_id=pid,
            details={'term': '%s %s' % (term.year_name, term.semester), 'amount': amt, 'method': method,
-                    'receipt_number': receipt_number})
+                    'receipt_number': receipt_number, 'note': note or None,
+                    'description': down_payment_description(term.year_name, term.semester)})
     apply_down_payments(actor, app['student_user_id'], term.id)       # at once if the tuition fee already exists
     return pid, False
 
@@ -900,9 +1001,7 @@ def check_down_payment_amount(amount, ceiling, source=None):
     if amt <= 0:
         raise FinanceError('Payment amount must be greater than zero.')
     if ceiling is None:
-        raise FinanceError('No Tuition Fee is set up for this student\'s program, year level and semester, so the '
-                           'down payment cannot be checked against it. Accounting must add the Tuition Fee in '
-                           'Assessments first.')
+        return amt              # Tuition Fee Not Yet Set: kept as an unapplied advance payment
     if amt > money(ceiling):
         raise FinanceError('The enrollment down payment of %s exceeds the %s of %s. Enter at most %s.'
                            % (peso(amt), 'unpaid Tuition Fee' if source == 'assessment' else 'Tuition Fee',
@@ -930,42 +1029,49 @@ def held_down_payments(student_user_id, term_id):
 
 
 def _tuition_targets(ea):
-    """Charges of the term assessment in the order a down payment goes to them:
-    the Tuition Fee first, then the other charges, largest first."""
+    """Tuition Fee charges of the term assessment with what is still unpaid, largest first."""
     out = []
     for item in ea.items:
+        if not is_tuition(item.description):
+            continue
         row = _q("SELECT a.id, a.description, a.total_amount, COALESCE(SUM(p.amount_paid), 0) AS paid FROM assessments a "
                  "LEFT JOIN payments p ON p.assessment_id = a.id WHERE a.id = :a GROUP BY a.id, a.description, a.total_amount FOR UPDATE",
                  a=item.assessment_id).mappings().first()
         if row:
             out.append({'id': row['id'], 'description': row['description'],
                         'remaining': money(row['total_amount']) - money(row['paid'])})
-    return sorted(out, key=lambda c: ('tuition' not in (c['description'] or '').lower(), -c['remaining']))
+    return sorted(out, key=lambda c: -c['remaining'])
 
 
 def apply_down_payments(actor, student_user_id, term_id):
-    """Put every held down payment of the term on the Tuition Fee (or, if it does not fit
-    there, on another charge of the term that can take it whole). The payment keeps its
-    amount, receipt and verification; only the charge it belongs to is filled in.
-    Returns [(amount, charge description)] applied; a payment that fits nowhere stays held
-    (it still counts as a credit in the term balance)."""
+    """Allocate every held down payment of the term to the Tuition Fee, exactly once.
+
+    2026-12 rules: the down payment goes to the Tuition Fee only. If the term assessment has
+    no Tuition Fee (not configured yet) it stays an unapplied advance payment until a valid
+    assessment exists (re-applying fees runs this again). If the Tuition Fee still owed is
+    lower than the down payment, the payment is linked to the Tuition Fee and only the amount
+    due is allocated; the excess is reported as unapplied credit (summary()). The payment row
+    keeps its amount, receipt and verification; only the charge it belongs to is filled in.
+    Returns [(amount allocated, charge description)]."""
     ea = EnrollmentAssessment.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id).first()
     if ea is None:
         return []
     applied = []
     for dp in held_down_payments(student_user_id, term_id):
         amt = money(dp.amount)
-        target = next((c for c in _tuition_targets(ea) if c['remaining'] >= amt), None)
+        target = next((c for c in _tuition_targets(ea) if c['remaining'] > 0), None)
         if target is None:
             continue
         n = _q("UPDATE payments SET assessment_id = :a WHERE id = :p AND assessment_id IS NULL", a=target['id'], p=dp.payment_id).rowcount
         if not n:
             continue
+        allocated = min(amt, target['remaining'])
         dp.status, dp.applied_assessment_id, dp.applied_by, dp.applied_at = 'applied', target['id'], actor.name, datetime.now()
         resync_assessment(target['id'])
         _audit('apply_down_payment', actor, applicant_id=dp.applicant_id, payment_id=dp.payment_id,
-               details={'amount': amt, 'charge': target['description'], 'assessment_id': target['id']})
-        applied.append((amt, target['description']))
+               details={'amount': amt, 'allocated': allocated, 'unapplied_credit': amt - allocated,
+                        'charge': target['description'], 'assessment_id': target['id']})
+        applied.append((allocated, target['description']))
     db.session.flush()
     return applied
 
@@ -1033,7 +1139,7 @@ def last_reversible_payment(applicant_id):
                 LEFT JOIN payment_reversals r1 ON r1.payment_id = p.id
                 LEFT JOIN payment_reversals r2 ON r2.reversal_payment_id = p.id
                 WHERE p.student_id = :s AND p.amount_paid > 0 AND r1.id IS NULL AND r2.id IS NULL
-                  AND p.payment_method NOT IN ('Discount', 'Voucher')
+                  AND p.payment_method NOT IN ('Discount', 'Voucher', 'Waiver')
                 ORDER BY p.id DESC LIMIT 1""", s=applicant_id).fetchone()
     return row[0] if row else None
 
@@ -1237,3 +1343,468 @@ def adjust_charge(actor, assessment_id, new_amount, reason, description=None):
                     'amount_before': before, 'amount_after': new, 'paid': paid, 'reason': reason})
     db.session.flush()
     return before, new
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 (master prompt phase 6): down payment requirements per term / program / student
+# ---------------------------------------------------------------------------
+
+DP_SCOPES = {'term': 'Every student of the term', 'program': 'Students of one program', 'student': 'One student'}
+
+
+def _scope_key(scope, program_id=None, student_user_id=None):
+    if scope == 'term':
+        return 'term'
+    if scope == 'program':
+        return 'program:%s' % program_id
+    return 'student:%s' % student_user_id
+
+
+def student_program_id(student_user_id, term_id):
+    """The program of the student's enrollment for the term (registration form, else application)."""
+    form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id).first()
+    if form is not None:
+        return form.program_id
+    return _q("SELECT p.program_id FROM applicants a JOIN programs p ON TRIM(p.title) = TRIM(a.program_choice) "
+              "WHERE a.student_user_id = :s ORDER BY a.applicant_id DESC LIMIT 1", s=student_user_id).scalar()
+
+
+def required_down_payment(student_user_id, term_id):
+    """The down payment required of this student for the term: the most specific ACTIVE
+    requirement (student > program > term), else the policy's minimum. Returns
+    {'amount', 'source', 'requirement_id'} or None when nothing is configured."""
+    from website.models import DownPaymentRequirement as R
+    rows = {r.scope_key: r for r in R.query.filter_by(academic_term_id=term_id, is_active=True).all()}
+    prog = student_program_id(student_user_id, term_id)
+    for key, label in (('student:%s' % student_user_id, 'student'), ('program:%s' % prog, 'program'), ('term', 'term')):
+        r = rows.get(key)
+        if r is not None:
+            return {'amount': money(r.amount), 'source': label, 'requirement_id': r.id}
+    pol = get_policy()
+    if pol['min_down_payment'] is not None:
+        return {'amount': pol['min_down_payment'], 'source': 'policy', 'requirement_id': None}
+    return None
+
+
+def _covered_paid_count(term_id, scope, program_id=None, student_user_id=None):
+    """How many students covered by a requirement already have a valid down payment for the term."""
+    sql = ("SELECT COUNT(*) FROM down_payments d LEFT JOIN payment_reversals r ON r.payment_id = d.payment_id "
+           "WHERE d.academic_term_id = :t AND d.status <> 'reversed' AND r.id IS NULL")
+    params = {'t': term_id}
+    if scope == 'student':
+        sql += " AND d.student_user_id = :s"
+        params['s'] = student_user_id
+    elif scope == 'program':
+        ids = [sid for (sid,) in _q("SELECT DISTINCT d.student_user_id FROM down_payments d WHERE d.academic_term_id = :t", t=term_id)
+               if student_program_id(sid, term_id) == program_id]
+        if not ids:
+            return 0
+        sql += " AND d.student_user_id IN :ids"
+        params['ids'] = ids
+    return int(_q(sql, **params).scalar() or 0)
+
+
+def save_dp_requirement(actor, term_id, scope, amount, program_id=None, student_user_id=None, reason=None, notes=None):
+    """Create or change the down payment required for a term / program / student.
+    One row per target (unique). Changing it after a covered student paid needs a reason."""
+    from website.models import DownPaymentRequirement as R, Program, StudentUser
+    _require_accounting(actor, 'configure down payment requirements')
+    term = db.session.get(AcademicTerm, int(term_id)) if term_id else None
+    if term is None:
+        raise FinanceError('Choose the academic year and semester.')
+    if scope not in DP_SCOPES:
+        raise FinanceError('Choose who the requirement applies to.')
+    amt = money(amount)
+    if amt <= 0:
+        raise FinanceError('The required down payment must be greater than zero.')
+    if scope == 'program':
+        if not program_id or db.session.get(Program, program_id) is None:
+            raise FinanceError('Choose the program.')
+    else:
+        program_id = None
+    if scope == 'student':
+        if not student_user_id or db.session.get(StudentUser, int(student_user_id)) is None:
+            raise FinanceError('Choose the student.')
+        student_user_id = int(student_user_id)
+    else:
+        student_user_id = None
+    key = _scope_key(scope, program_id, student_user_id)
+    row = R.query.filter_by(academic_term_id=term.id, scope_key=key).with_for_update().first()
+    reason = (reason or '').strip()
+    paid = _covered_paid_count(term.id, scope, program_id, student_user_id)
+    if row is not None:
+        before = {'amount': money(row.amount), 'is_active': bool(row.is_active)}
+        if paid and money(row.amount) != amt and not reason:
+            raise FinanceError('%d student(s) covered by this requirement already paid their down payment. '
+                               'Give the reason for changing it (recorded in the audit log).' % paid)
+        row.amount, row.is_active, row.updated_by, row.updated_at = amt, True, actor.name, datetime.now()
+        if notes is not None:
+            row.notes = (notes or '').strip()[:255] or None
+        _audit('dp_requirement_update', actor, details={'id': row.id, 'term_id': term.id, 'scope_key': key, 'before': before,
+                                                        'after': {'amount': amt}, 'paid_students': paid, 'reason': reason or None})
+    else:
+        row = R(academic_term_id=term.id, scope=scope, scope_key=key, program_id=program_id, student_user_id=student_user_id,
+                amount=amt, is_active=True, notes=(notes or '').strip()[:255] or None, created_by=actor.name,
+                created_at=datetime.now())
+        db.session.add(row)
+        db.session.flush()
+        _audit('dp_requirement_create', actor, details={'id': row.id, 'term_id': term.id, 'scope_key': key, 'amount': amt})
+    db.session.flush()
+    return row
+
+
+def set_dp_requirement_active(actor, requirement_id, active, reason=None):
+    from website.models import DownPaymentRequirement as R
+    _require_accounting(actor, 'configure down payment requirements')
+    row = db.session.get(R, int(requirement_id))
+    if row is None:
+        raise FinanceError('Requirement not found.')
+    reason = (reason or '').strip()
+    paid = _covered_paid_count(row.academic_term_id, row.scope, row.program_id, row.student_user_id)
+    if not active and paid and not reason:
+        raise FinanceError('Students already paid under this requirement; give the reason for removing it.')
+    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, datetime.now()
+    _audit('dp_requirement_activate' if active else 'dp_requirement_deactivate', actor,
+           details={'id': row.id, 'scope_key': row.scope_key, 'amount': row.amount, 'reason': reason or None, 'paid_students': paid})
+    return row
+
+
+def down_payment_status(student_user_id, applicant_id, term):
+    """Everything the pages show about the term's enrollment down payment."""
+    req = required_down_payment(student_user_id, term.id)
+    dp = valid_down_payment(student_user_id, term.id)
+    paid = money(dp['amount']) if dp else money(0)
+    row = DownPayment.query.filter_by(payment_id=dp['payment_id']).first() if dp else None
+    return {
+        'description': down_payment_description(term.year_name, term.semester),
+        'required': req['amount'] if req else None, 'required_source': req['source'] if req else None,
+        'paid': paid, 'payment': dp,
+        'status': DOWN_PAYMENT_STATUS.get(dp['status']) if dp else ('Not yet paid' if req else 'No down payment required'),
+        'note': down_payment_note(student_user_id, applicant_id, term, dp['status'] if dp else None),
+        'still_to_pay': max(req['amount'] - paid, money(0)) if req else None,
+        'verified': bool(row and db.session.query(PaymentVerification).filter_by(payment_id=row.payment_id).first()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 (master prompt phase 11): financial exceptions
+# ---------------------------------------------------------------------------
+
+EXCEPTION_TYPES = {'deferred_payment': 'Deferred payment', 'payment_arrangement': 'Payment arrangement',
+                   'waiver': 'Authorized waiver', 'adjustment': 'Financial adjustment'}
+DEFERRAL_TYPES = ('deferred_payment', 'payment_arrangement')
+EXCEPTION_REASON_MIN = 10
+
+
+def active_exceptions(student_user_id, term_id):
+    from website.models import FinancialException as F
+    if not student_user_id or not term_id:
+        return []
+    return [{'id': e.id, 'type': e.exception_type, 'label': EXCEPTION_TYPES.get(e.exception_type, e.exception_type),
+             'amount': money(e.amount), 'by': e.authorized_by, 'role': e.authorized_role, 'at': e.approved_at,
+             'period_end': e.period_end, 'reason': e.reason}
+            for e in F.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id, status='active')
+                            .order_by(F.id).all()]
+
+
+def active_deferral(student_user_id, term_id):
+    return next((e for e in active_exceptions(student_user_id, term_id) if e['type'] in DEFERRAL_TYPES), None)
+
+
+def _charge_owed(assessment_id):
+    row = _q("SELECT total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id).scalar()
+    paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
+    return max(money(row) - paid, money(0))
+
+
+def create_financial_exception(actor, applicant_id, term_id, exception_type, amount, reason, period_start=None,
+                               period_end=None, assessment_id=None, user_id=None, override_id=None, via_override=False):
+    """Record an authorized exception. Accounting may record every type; a Registrar only a
+    deferred payment, and only as part of an enrollment override (override_id).
+    A deferral is NOT a payment (the balance does not change); a waiver is a 'Waiver' credit
+    (not a payment, not a collection); an adjustment changes the charge amount (audited)."""
+    from website.models import FinancialException as F
+    if exception_type not in EXCEPTION_TYPES:
+        raise FinanceError('Choose the type of exception.')
+    if actor.role == 'registrar':
+        if exception_type != 'deferred_payment' or not via_override:
+            raise FinanceError('A Registrar can only defer the enrollment payment, through the enrollment override.')
+    elif actor.role != 'accounting':
+        raise FinanceError('Only accounting personnel can approve financial exceptions.')
+    reason = (reason or '').strip()
+    if len(reason) < EXCEPTION_REASON_MIN:
+        raise FinanceError('Give the reason for the exception (at least %d characters).' % EXCEPTION_REASON_MIN)
+    app = _q("SELECT applicant_id, student_user_id FROM applicants WHERE applicant_id = :a FOR UPDATE", a=applicant_id).mappings().first()
+    if not app or not app['student_user_id']:
+        raise FinanceError('Student not found or not linked to a student account.')
+    term = db.session.get(AcademicTerm, int(term_id)) if term_id else None
+    if term is None:
+        raise FinanceError('Choose the academic year and semester.')
+    amt = money(amount)
+    if amt < 0 or (amt == 0 and exception_type in ('waiver',)):
+        raise FinanceError('Enter a valid amount.')
+
+    def _date(v):
+        if not v:
+            return None
+        if isinstance(v, date):
+            return v
+        try:
+            return datetime.strptime(str(v), '%Y-%m-%d').date()
+        except ValueError:
+            raise FinanceError('Enter valid dates.')
+    ps, pe = _date(period_start), _date(period_end)
+    if ps and pe and pe < ps:
+        raise FinanceError('The end of the period is before its start.')
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=app['student_user_id'], academic_term_id=term.id).first()
+    if exception_type in DEFERRAL_TYPES and active_deferral(app['student_user_id'], term.id):
+        raise FinanceError('An active deferred payment / payment arrangement already exists for this enrollment.')
+    if exception_type in ('waiver', 'adjustment'):
+        if not assessment_id:
+            raise FinanceError('Choose the charge.')
+        owner = _q("SELECT student_id FROM assessments WHERE id = :a", a=assessment_id).scalar()
+        if owner not in _student_applicant_ids(app['student_user_id']):
+            raise FinanceError('That charge does not belong to this student.')
+    exc = F(exception_type=exception_type, student_user_id=app['student_user_id'], applicant_id=applicant_id,
+            academic_term_id=term.id, enrollment_assessment_id=ea.id if ea else None,
+            assessment_id=int(assessment_id) if assessment_id else None, amount=amt, reason=reason[:1000],
+            period_start=ps, period_end=pe, status='active', authorized_by=actor.name, authorized_role=actor.role,
+            authorized_user_id=user_id, approved_at=datetime.now(), override_id=override_id)
+    db.session.add(exc)
+    db.session.flush()
+    if exception_type == 'waiver':
+        owed = _charge_owed(assessment_id)
+        if amt > owed:
+            raise FinanceError('The waiver (%s) is more than what is still owed on the charge (%s).' % (peso(amt), peso(owed)))
+        res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
+                 "VALUES (:s, :a, :amt, :d, 'Waiver', :r, :c)", s=_q("SELECT student_id FROM assessments WHERE id = :a", a=assessment_id).scalar(),
+                 a=assessment_id, amt=amt, d=date.today(), r=('Waiver #%s' % exc.id)[:100], c=actor.name)
+        exc.credit_payment_id = res.lastrowid
+        resync_assessment(assessment_id)
+    elif exception_type == 'adjustment':
+        before, _ = adjust_charge(actor, assessment_id, amt, 'Financial exception #%s: %s' % (exc.id, reason))
+        exc.status = 'fulfilled'
+    _audit('financial_exception_create', actor, applicant_id=applicant_id, ea_id=exc.enrollment_assessment_id,
+           details={'id': exc.id, 'type': exception_type, 'amount': amt, 'reason': reason, 'term_id': term.id,
+                    'charge': assessment_id, 'period': [ps, pe], 'override_id': override_id})
+    db.session.flush()
+    return exc
+
+
+def close_financial_exception(actor, exception_id, status, reason):
+    """Cancel (or mark fulfilled) an exception. A cancelled waiver gets a contra entry, so the
+    charge is owed again; nothing is deleted. Adjustments are corrected by a new adjustment."""
+    from website.models import FinancialException as F
+    _require_accounting(actor, 'close financial exceptions')
+    exc = db.session.get(F, int(exception_id))
+    if exc is None:
+        raise FinanceError('Exception not found.')
+    if exc.status != 'active':
+        raise FinanceError('This exception is already %s.' % exc.status)
+    if status not in ('cancelled', 'fulfilled'):
+        raise FinanceError('Choose cancelled or fulfilled.')
+    reason = (reason or '').strip()
+    if not reason:
+        raise FinanceError('Give the reason.')
+    if exc.exception_type == 'waiver' and status == 'cancelled' and exc.credit_payment_id:
+        p = _payment(exc.credit_payment_id)
+        res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
+                 "VALUES (:s, :a, :amt, :d, 'Reversal', :r, NULL, :c)", s=p['student_id'], a=p['assessment_id'],
+                 amt=-money(p['amount_paid']), d=date.today(), r=('Reversal of waiver #%s' % exc.id)[:100], c=actor.name)
+        db.session.add(PaymentReversal(payment_id=p['id'], reversal_payment_id=res.lastrowid, reason=('Waiver cancelled: ' + reason)[:255],
+                                       reversed_by=actor.name, reversed_role=actor.role, reversed_at=datetime.now()))
+        resync_assessment(p['assessment_id'])
+    exc.status, exc.closed_by, exc.closed_at, exc.close_reason = status, actor.name, datetime.now(), reason[:500]
+    _audit('financial_exception_' + status, actor, applicant_id=exc.applicant_id, details={'id': exc.id, 'reason': reason})
+    return exc
+
+
+def exception_rows(term_id=None, status=None, exception_type=None):
+    from website.models import FinancialException as F, Applicant
+    q = F.query
+    if term_id:
+        q = q.filter_by(academic_term_id=term_id)
+    if status:
+        q = q.filter_by(status=status)
+    if exception_type:
+        q = q.filter_by(exception_type=exception_type)
+    return [{'e': e, 'label': EXCEPTION_TYPES.get(e.exception_type), 'applicant': db.session.get(Applicant, e.applicant_id),
+             'term': db.session.get(AcademicTerm, e.academic_term_id)} for e in q.order_by(F.id.desc()).limit(1000).all()]
+
+
+def find_student(identifier):
+    """Applicant (latest application) by student number, control number or applicant id."""
+    ident = (identifier or '').strip()
+    if not ident:
+        return None
+    row = _q("SELECT a.applicant_id FROM applicants a WHERE a.old_student_id = :i OR a.control_number = :i "
+             "OR CAST(a.applicant_id AS CHAR) = :i ORDER BY a.applicant_id DESC LIMIT 1", i=ident).scalar()
+    if row is None:
+        row = _q("SELECT a.applicant_id FROM control_numbers c JOIN applicants a ON a.student_user_id = c.student_user_id "
+                 "WHERE c.number = :i ORDER BY a.applicant_id DESC LIMIT 1", i=ident).scalar()
+    from website.models import Applicant
+    return db.session.get(Applicant, row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 (phases 15-17): collections, reconciliation, reports
+# ---------------------------------------------------------------------------
+
+def collection_rows(date_from=None, date_to=None, cashier=None, term_id=None):
+    """VALID collections (money received, not reversed, not a credit) with category:
+    'Down payment' / 'Tuition' / 'Other fees' and term."""
+    where, params = ["1=1"], {}
+    if date_from:
+        where.append("DATE(p.payment_date) >= :df")
+        params['df'] = date_from
+    if date_to:
+        where.append("DATE(p.payment_date) <= :dt")
+        params['dt'] = date_to
+    if cashier:
+        where.append("p.cashier_username = :c")
+        params['c'] = cashier
+    if term_id:
+        where.append("COALESCE(ee.academic_term_id, dp.academic_term_id) = :t")
+        params['t'] = term_id
+    sql = f"""SELECT p.id, p.payment_date, p.amount_paid, p.payment_method, p.receipt_number, p.cashier_username, p.remark,
+                     p.student_id, a.first_name, a.last_name, COALESCE(NULLIF(a.old_student_id, ''), a.control_number) AS student_number,
+                     ch.description AS charge_description, dp.id AS dp_id, dpt.year_name AS dp_year, dpt.semester AS dp_semester,
+                     t.year_name AS term_year, t.semester AS term_semester, pv.status AS verification
+              FROM payments p
+              JOIN applicants a ON a.applicant_id = p.student_id
+              LEFT JOIN assessments ch ON ch.id = p.assessment_id
+              LEFT JOIN down_payments dp ON dp.payment_id = p.id
+              LEFT JOIN academic_terms dpt ON dpt.id = dp.academic_term_id
+              LEFT JOIN enrollment_assessment_items ei ON ei.assessment_id = p.assessment_id
+              LEFT JOIN enrollment_assessments ee ON ee.id = ei.enrollment_assessment_id
+              LEFT JOIN academic_terms t ON t.id = COALESCE(ee.academic_term_id, dp.academic_term_id)
+              LEFT JOIN payment_verifications pv ON pv.payment_id = p.id
+              WHERE {' AND '.join(where)} AND {VALID_COLLECTION_WHERE}
+              ORDER BY p.payment_date, p.id"""
+    out = []
+    for r in _q(sql, **params).mappings():
+        r = dict(r)
+        r['amount_paid'] = money(r['amount_paid'])
+        r['category'] = 'Down payment' if r['dp_id'] else ('Tuition' if is_tuition(r['charge_description']) else 'Other fees')
+        r['description'] = (down_payment_description(r['dp_year'], r['dp_semester']) if r['dp_id']
+                            else (r['charge_description'] or r['remark'] or 'Payment'))
+        out.append(r)
+    return out
+
+
+def reversed_rows(date_from=None, date_to=None, cashier=None):
+    where, params = ["1=1"], {}
+    if date_from:
+        where.append("DATE(r.reversed_at) >= :df")
+        params['df'] = date_from
+    if date_to:
+        where.append("DATE(r.reversed_at) <= :dt")
+        params['dt'] = date_to
+    if cashier:
+        where.append("p.cashier_username = :c")
+        params['c'] = cashier
+    return [dict(r) for r in _q(f"""SELECT p.id, p.payment_date, p.amount_paid, p.payment_method, p.receipt_number, p.cashier_username,
+                                          a.first_name, a.last_name, r.reason, r.reversed_by, r.reversed_at
+                                   FROM payment_reversals r JOIN payments p ON p.id = r.payment_id
+                                   JOIN applicants a ON a.applicant_id = p.student_id
+                                   WHERE {' AND '.join(where)} ORDER BY r.reversed_at""", **params).mappings()]
+
+
+def group_totals(rows, key):
+    out = {}
+    for r in rows:
+        out[r[key]] = out.get(r[key], money(0)) + r['amount_paid']
+    return dict(sorted(out.items()))
+
+
+def save_reconciliation(actor, collection_date, cashier_username, counted_cash, notes=None):
+    """Record the cashier's counted cash for a day against the system's cash collections."""
+    from website.models import CashReconciliation as C
+    if actor.role not in ('cashier', 'accounting'):
+        raise FinanceError('Only cashier or accounting personnel can reconcile collections.')
+    if actor.role == 'cashier' and cashier_username != actor.name:
+        raise FinanceError('A cashier can only reconcile their own collections.')
+    try:
+        day = datetime.strptime(str(collection_date), '%Y-%m-%d').date()
+    except ValueError:
+        raise FinanceError('Enter a valid date.')
+    if day > date.today():
+        raise FinanceError('The date cannot be in the future.')
+    counted = money(counted_cash)
+    if counted < 0:
+        raise FinanceError('The counted cash cannot be negative.')
+    rows = collection_rows(day, day, cashier_username)
+    expected_cash = sum((r['amount_paid'] for r in rows if r['payment_method'] == 'Cash'), money(0))
+    expected_total = sum((r['amount_paid'] for r in rows), money(0))
+    if C.query.filter_by(collection_date=day, cashier_username=cashier_username).first():
+        raise FinanceError('This day is already reconciled for %s.' % cashier_username)
+    rec = C(collection_date=day, cashier_username=cashier_username, expected_cash=expected_cash, counted_cash=counted,
+            variance=counted - expected_cash, expected_total=expected_total, payment_count=len(rows),
+            notes=(notes or '').strip()[:500] or None, recorded_by=actor.name, recorded_role=actor.role, recorded_at=datetime.now())
+    db.session.add(rec)
+    db.session.flush()
+    _audit('cash_reconciliation', actor, details={'id': rec.id, 'date': day, 'cashier': cashier_username, 'expected_cash': expected_cash,
+                                                  'counted_cash': counted, 'variance': rec.variance})
+    return rec
+
+
+def term_balance_rows(term_id):
+    """summary() of every student with an official assessment or an enrollment form in the term."""
+    from website.models import Applicant
+    sids = {r[0]: r[1] for r in _q("SELECT student_user_id, applicant_id FROM enrollment_assessments WHERE academic_term_id = :t", t=term_id)}
+    for r in _q("SELECT student_user_id, applicant_id FROM registration_forms WHERE academic_term_id = :t", t=term_id):
+        sids.setdefault(r[0], r[1])
+    out = []
+    for sid, aid in sids.items():
+        out.append({'applicant': db.session.get(Applicant, aid), 's': summary(sid, term_id)})
+    out.sort(key=lambda r: ((r['applicant'].last_name or '').lower(), (r['applicant'].first_name or '').lower()))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 (phase 16): receipts
+# ---------------------------------------------------------------------------
+
+def receipt_data(payment_id):
+    """Everything a receipt prints for one payment, from the ledger (no new transaction).
+    Returns None when the payment does not exist."""
+    pay = _q("SELECT p.student_id FROM payments p WHERE p.id = :p", p=payment_id).mappings().first()
+    if not pay:
+        return None
+    app = _q("SELECT applicant_id, student_user_id, first_name, last_name, middle_name, program_choice, enrollment_year_level, "
+             "COALESCE(NULLIF(old_student_id, ''), control_number) AS student_number FROM applicants WHERE applicant_id = :a",
+             a=pay['student_id']).mappings().first()
+    row = next((r for r in payment_rows([pay['student_id']]) if r['id'] == payment_id), None)
+    if row is None:
+        return None
+    year, sem = (row.get('dp_year'), row.get('dp_semester')) if row.get('dp_term_id') else (row.get('term_year'), row.get('term_semester'))
+    note = None
+    if row.get('dp_term_id'):
+        term = db.session.get(AcademicTerm, row['dp_term_id'])
+        note = down_payment_note(app['student_user_id'], app['applicant_id'], term, row.get('dp_status'))
+        if row.get('dp_status') == 'applied' and row.get('charge_description'):
+            note = 'Deducted from %s.' % row['charge_description']
+    category = ('Enrollment Down Payment' if row.get('dp_term_id') else
+                ('Tuition Fee' if is_tuition(row.get('charge_description')) else (row.get('charge_description') or 'Other')))
+    status = ('Reversal entry' if row['is_reversal'] else 'Reversed' if row['is_reversed'] else
+              'Verified' if row.get('verification') == 'verified' else 'Recorded (for verification)')
+    prints = int(_q("SELECT COUNT(*) FROM finance_audit_log WHERE action = 'receipt_print' AND payment_id = :p", p=payment_id).scalar() or 0)
+    return {'payment': row, 'student': dict(app), 'academic_year': year, 'semester': sem, 'description': row['description'],
+            'fee_category': category, 'note': note, 'status': status, 'amount': money(row['amount_paid']),
+            'reference': 'PAY-%06d' % row['id'], 'print_count': prints, 'is_reprint': prints > 0,
+            'student_user_id': app['student_user_id']}
+
+
+def log_receipt_print(actor, payment_id, kind):
+    """Every print/reprint is logged; it never creates a payment."""
+    applicant = _q("SELECT student_id FROM payments WHERE id = :p", p=payment_id).scalar()
+    _audit('receipt_print', actor, applicant_id=applicant, payment_id=payment_id, details={'kind': kind})
+
+
+def attach_down_payment(s, student_user_id, term_id):
+    """Add finance.down_payment_status() to a summary for the balance panel (in place)."""
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    if s is not None and term is not None and student_user_id:
+        aid = (_student_applicant_ids(student_user_id) or [None])[-1]
+        s['down_payment'] = down_payment_status(student_user_id, aid, term)
+    return s

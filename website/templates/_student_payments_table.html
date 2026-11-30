@@ -3,19 +3,21 @@
 <div class="overflow-x-auto border border-gray-200 rounded-lg">
     <table class="min-w-full text-sm text-left">
         <thead class="bg-gray-50 text-gray-500 uppercase font-semibold text-xs border-b border-gray-200">
-            <tr><th class="px-4 py-3">Date</th><th class="px-4 py-3">O.R. No.</th><th class="px-4 py-3">Method</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Amount</th></tr>
+            <tr><th class="px-4 py-3">Date</th><th class="px-4 py-3">O.R. No.</th><th class="px-4 py-3">Description</th><th class="px-4 py-3">Method</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Amount</th><th class="px-4 py-3"><span class="sr-only">Receipt</span></th></tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
             {% for pay in account.payments %}
             <tr class="{{ 'text-gray-400 line-through' if pay.reversed else '' }}">
                 <td class="px-4 py-3">{{ pay.date.strftime('%b %d, %Y') if pay.date else '' }}</td>
                 <td class="px-4 py-3">{{ pay.receipt_number or '—' }}</td>
-                <td class="px-4 py-3">{{ pay.method or '' }}{% if pay.description %}<span class="block text-[10px] text-gray-400">{{ pay.description }}</span>{% endif %}</td>
+                <td class="px-4 py-3">{{ pay.description }}{% if pay.dp_status %}<span class="block text-[10px] text-indigo-700">{{ pay.dp_status }}</span>{% endif %}</td>
+                <td class="px-4 py-3">{{ pay.method or '' }}</td>
                 <td class="px-4 py-3">{{ 'Reversed' if pay.reversed else ('Reversal' if pay.reversal else pay.verification) }}</td>
                 <td class="px-4 py-3 text-right font-semibold">{{ pay.amount|peso }}</td>
+                <td class="px-4 py-3 text-right">{% if pay.id and not pay.reversal and pay.amount > 0 %}<a class="text-xs text-blue-700 hover:underline" href="{{ url_for('views.my_receipt', payment_id=pay.id) }}">Receipt</a>{% endif %}</td>
             </tr>
             {% else %}
-            <tr><td colspan="5" class="px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</td></tr>
+            <tr><td colspan="7" class="px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</td></tr>
             {% endfor %}
         </tbody>
     </table>

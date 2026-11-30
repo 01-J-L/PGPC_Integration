@@ -763,6 +763,89 @@ class EnrollmentOverride(db.Model):
 OVERRIDE_TABLES = ['enrollment_overrides']
 
 
+class DownPaymentRequirement(db.Model):
+    """2026-12: the enrollment down payment Accounting requires for an academic term.
+
+    scope 'term' (every student of the term), 'program' (students of one program) or
+    'student' (one enrollment). The most specific active row applies. scope_key keeps one
+    active-or-not row per term and target (unique), so a requirement is edited, never
+    duplicated. Changes after a student of the target already paid need a reason (audited)."""
+    __tablename__ = 'down_payment_requirements'
+
+    id = db.Column(db.Integer, primary_key=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    scope = db.Column(db.String(10), nullable=False)                   # term / program / student
+    scope_key = db.Column(db.String(80), nullable=False)               # 'term' | 'program:<id>' | 'student:<id>'
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='RESTRICT'), index=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='RESTRICT'), index=True)
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.text('1'))
+    notes = db.Column(db.String(255))
+    created_by = db.Column(db.String(150), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.UniqueConstraint('academic_term_id', 'scope_key', name='uq_dp_requirement_target'), _INNODB)
+
+
+class FinancialException(db.Model):
+    """2026-12: an authorized financial exception for one student's enrollment (term).
+
+    deferred_payment / payment_arrangement: the enrollment payment requirement is deferred;
+    NOT a payment, the balance is unchanged. waiver: part of a charge is waived through a
+    'Waiver' credit row (not a payment, not a collection). adjustment: a charge amount was
+    corrected (finance.adjust_charge). Never deleted; cancelled with a reason."""
+    __tablename__ = 'financial_exceptions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    exception_type = db.Column(db.String(30), nullable=False, index=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='RESTRICT'), nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    enrollment_assessment_id = db.Column(db.Integer, db.ForeignKey('enrollment_assessments.id', ondelete='RESTRICT'))
+    assessment_id = db.Column(db.Integer, db.ForeignKey('assessments.id', ondelete='RESTRICT'))      # the charge, if any
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+    reason = db.Column(db.String(1000), nullable=False)
+    period_start = db.Column(db.Date)
+    period_end = db.Column(db.Date)
+    status = db.Column(db.String(20), nullable=False, default='active', server_default='active', index=True)
+    authorized_by = db.Column(db.String(150), nullable=False)
+    authorized_role = db.Column(db.String(30), nullable=False)
+    authorized_user_id = db.Column(db.Integer)
+    approved_at = db.Column(db.DateTime, nullable=False)
+    credit_payment_id = db.Column(db.Integer, db.ForeignKey('payments.id', ondelete='RESTRICT'))    # waiver credit row
+    override_id = db.Column(db.Integer, db.ForeignKey('enrollment_overrides.id', ondelete='RESTRICT'))
+    closed_by = db.Column(db.String(150))
+    closed_at = db.Column(db.DateTime)
+    close_reason = db.Column(db.String(500))
+
+    __table_args__ = (_INNODB,)
+
+
+class CashReconciliation(db.Model):
+    """2026-12: a cashier's end-of-day count compared with the recorded collections."""
+    __tablename__ = 'cash_reconciliations'
+
+    id = db.Column(db.Integer, primary_key=True)
+    collection_date = db.Column(db.Date, nullable=False, index=True)
+    cashier_username = db.Column(db.String(150), nullable=False)
+    expected_cash = db.Column(db.Numeric(12, 2), nullable=False)
+    counted_cash = db.Column(db.Numeric(12, 2), nullable=False)
+    variance = db.Column(db.Numeric(12, 2), nullable=False)
+    expected_total = db.Column(db.Numeric(12, 2), nullable=False)       # every method
+    payment_count = db.Column(db.Integer, nullable=False)
+    notes = db.Column(db.String(500))
+    recorded_by = db.Column(db.String(150), nullable=False)
+    recorded_role = db.Column(db.String(30), nullable=False)
+    recorded_at = db.Column(db.DateTime, nullable=False)
+
+    __table_args__ = (db.UniqueConstraint('collection_date', 'cashier_username', name='uq_reconciliation_day_cashier'), _INNODB)
+
+
+FINANCE_2026_12_TABLES = ['down_payment_requirements', 'financial_exceptions', 'cash_reconciliations']
+
+
 # =========================================================
 # PHASE 6: PGPC-YY-NNNN ENROLLMENT CONTROL NUMBERS
 # =========================================================

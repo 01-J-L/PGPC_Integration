@@ -37,8 +37,10 @@ def test_student_statement_while_enrolling_shows_only_enrollment_payment(ctx):
     for text in ('Required Enrollment Payment', 'Amount Paid', 'Verification Status', 'Remaining Enrollment Payment',
                  '₱3,000.00', 'OR-55', 'For Verification'):
         assert text in html, text
-    for hidden in ('₱20,000.00', '₱17,000.00', 'Total Assessment', 'Total Outstanding Balance', 'Assessment Details'):
+    for hidden in ('₱20,000.00', '₱17,000.00', 'Total Outstanding Balance', 'Assessment Details'):
         assert hidden not in html, hidden
+    # 2026-12 (master prompt phase 9): before the assessment the page says so, with no amount
+    assert 'Total Assessment: <strong>Assessment Not Yet Generated</strong>' in html
 
 
 def test_student_statement_after_enrolled_shows_full_soa(ctx):
@@ -47,7 +49,7 @@ def test_student_statement_after_enrolled_shows_full_soa(ctx):
          'provisional_charges': D('0'), 'assessment_generated': True}
     html = _statement(SV.enrolled_view(s, {'amount': D('3000')}, [], '2026-2027 1st Semester'))
     assert 'Total Assessment' in html and '₱20,000.00' in html
-    assert 'Less: Enrollment Payment' in html and '(₱3,000.00)' in html
+    assert 'Less: Enrollment Down Payment' in html and '(₱3,000.00)' in html
     assert 'Remaining Balance' in html and '₱17,000.00' in html
 
 

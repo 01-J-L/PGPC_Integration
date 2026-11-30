@@ -2532,6 +2532,18 @@ def print_receipt(payment_id):
         if not payment:
             flash("Payment record not found.", "warning")
             return redirect(url_for('auth.cashier_dashboard'))
+        # 2026-12: the same description as every other page ("Enrollment Down Payment -
+        # 2026-2027 1st Semester" for a down payment, even after it moved onto the Tuition
+        # Fee), with the short tuition note; printing is logged and never creates a payment.
+        from website import db as _db
+        from website.finance import service as _fin
+        from website.curriculum.service import Actor as _Actor
+        rd = _fin.receipt_data(payment_id)
+        if rd:
+            payment['fee_description'] = rd['description']
+            payment['remark'] = rd['note'] if rd['payment'].get('dp_term_id') else None
+        _fin.log_receipt_print(_Actor(session.get('user_name'), session.get('user_role')), payment_id, 'preprinted form')
+        _db.session.commit()
 
         # 2. Fetch Layout Settings (defaults for fields never positioned)
         layout = _receipt_layout(cursor)
@@ -3409,6 +3421,7 @@ def update_payment(student_id_db):
         active = _get_active_term()
         if active and student.get('student_user_id'):
             term_summary = finance.summary(student['student_user_id'], active['id'])
+            finance.attach_down_payment(term_summary, student['student_user_id'], active['id'])
             term_summary['term_label'] = f"{active['year_name']} {active['semester']}"
             term_summary['requirement'] = finance.enrollment_requirement(student['student_user_id'], active['id'], term_summary)
             from website.checkin.service import is_checked_in as _checked_in
@@ -4626,6 +4639,7 @@ def admin_enrollment_review_page(applicant_id):
             try:
                 from website.finance import service as finance
                 term_summary = finance.summary(application['student_user_id'], selected_term_id)
+                finance.attach_down_payment(term_summary, application['student_user_id'], selected_term_id)
                 policy_ok, policy_why = finance.check_policy(application['student_user_id'], selected_term_id, term_summary)
             except Exception as fin_err:
                 print(f"[WARN] finance summary unavailable: {fin_err}")

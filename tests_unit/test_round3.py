@@ -146,9 +146,9 @@ def test_down_payment_cannot_exceed_tuition():
     with pytest.raises(FIN.FinanceError) as e:
         FIN.check_down_payment_amount('5000', D('4000'), 'assessment')
     assert 'unpaid Tuition Fee' in str(e.value)
-    with pytest.raises(FIN.FinanceError) as e:
-        FIN.check_down_payment_amount('1000', None)
-    assert 'No Tuition Fee is set up' in str(e.value)
+    # 2026-12 (master prompt phase 5, rule 6): no Tuition Fee set up yet -> the down payment
+    # is accepted and kept as an unapplied advance payment ("Tuition Fee Not Yet Set")
+    assert FIN.check_down_payment_amount('1000', None) == D('1000.00')
     with pytest.raises(FIN.FinanceError):
         FIN.check_down_payment_amount('0', D('7800'))
 
