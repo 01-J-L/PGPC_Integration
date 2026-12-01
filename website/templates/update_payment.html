@@ -95,7 +95,7 @@
                         </div>
                         {% if user_role == 'accounting' %}
                         <form method="POST" action="{{ url_for('finance.adjust_charge', assessment_id=assessment.id) }}" class="mt-2 text-right"
-                              onsubmit="var a = prompt('Adjusted amount for charge #{{ assessment.id }} (now ₱{{ '{:,.2f}'.format(assessment.total_amount) }}):'); if (!a) return false; var r = prompt('Reason for the adjustment:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return true;">
+                              onsubmit="var a = prompt('Adjusted amount for charge #{{ assessment.id }} (now ₱{{ '{:,.2f}'.format(assessment.total_amount) }}) - whole pesos only:'); if (a === null) return false; a = String(a).trim(); if (!/^\d+$/.test(a)) { alert('Enter a whole number of pesos (decimals are not allowed).'); return false; } var r = prompt('Reason for the adjustment:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return true;">
                             <input type="hidden" name="amount" value=""><input type="hidden" name="reason" value="">
                             <button class="text-xs text-indigo-700 hover:underline">Adjust charge</button></form>
                         {% endif %}
@@ -177,8 +177,9 @@
                 <!-- Amount -->
                 <div>
                     <label for="amount" class="block text-sm font-medium text-gray-700 mb-1">Amount to Pay (₱)</label>
-                    <input type="number" id="amount" name="amount" step="0.01" min="0.01" placeholder="0.00" required class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary">
-                    <p class="text-xs text-gray-500 mt-1">Cannot exceed the remaining balance of the selected assessment. A down payment is taken before the fees exist and is deducted from the Tuition Fee once they do.</p>
+                    <input type="number" id="amount" name="amount" step="1" min="1" inputmode="numeric" placeholder="0" required
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary">
+                    <p class="text-xs text-gray-500 mt-1">Whole pesos only (no centavos). Cannot exceed the remaining balance of the selected assessment. A down payment is taken before the fees exist and is deducted from the Tuition Fee once they do.</p>
                     {% if term_summary and term_summary.existing_down_payment %}{% set edp = term_summary.existing_down_payment %}
                     <p class="text-xs text-indigo-800 bg-indigo-50 rounded p-2 mt-2"><i class="ri-information-line"></i> The enrollment down payment for {{ term_summary.term_label }} is already recorded ({{ edp.amount|peso }}, payment #{{ edp.payment_id }}{% if edp.status == 'applied' %}, deducted from {{ edp.applied_to }}{% endif %}). Further payments go to the charges.</p>
                     {% endif %}
@@ -244,24 +245,26 @@
         assessmentSelect.addEventListener('change', function() {
             const selectedOption = this.options[this.selectedIndex];
             const balance = parseFloat(selectedOption.getAttribute('data-balance') || 0);
-            if (balance > 0 && this.value === 'down') {
+            // Whole pesos only: never auto-fill a centavo amount.
+            const wholeBalance = balance > 0 ? Math.floor(balance) : 0;
+            if (wholeBalance > 0 && this.value === 'down') {
                 // down payment: capped at the Tuition Fee, but the cashier types the amount
                 amountField.value = '';
-                amountField.max = balance.toFixed(2);
-            } else if (balance > 0) {
-                amountField.value = balance.toFixed(2);
-                amountField.max = balance.toFixed(2);
+                amountField.dataset.max = wholeBalance;
+            } else if (wholeBalance > 0) {
+                amountField.value = wholeBalance;
+                amountField.dataset.max = wholeBalance;
             } else {
                 amountField.value = '';
-                amountField.removeAttribute('max');
+                delete amountField.dataset.max;
             }
         });
 
         // Never allow typing more than the remaining balance
         amountField.addEventListener('input', function() {
-            const max = parseFloat(amountField.max || 0);
+            const max = parseFloat(amountField.dataset.max || 0);
             if (max > 0 && parseFloat(amountField.value || 0) > max) {
-                amountField.value = max.toFixed(2);
+                amountField.value = max;
             }
         });
     }
@@ -279,13 +282,18 @@
                 alert('Please select an assessment and enter a valid amount greater than 0.');
                 return;
             }
+            if (!/^\d+$/.test(amountInput.value.trim())) {
+                e.preventDefault();
+                alert('Enter a whole number of pesos (decimals are not allowed).');
+                return;
+            }
 
             // a down payment (value "down") has no balance yet: only charges are capped
             const balanceAttr = sel.options[sel.selectedIndex].getAttribute('data-balance');
             const selectedBalance = parseFloat(balanceAttr || 0);
             if (balanceAttr !== null && amount > selectedBalance) {
                 e.preventDefault();
-                alert(`Payment amount (₱${amount.toFixed(2)}) exceeds the remaining balance (₱${selectedBalance.toFixed(2)}).\nPlease enter an amount up to the remaining balance.`);
+                alert(`Payment amount (₱${amount.toLocaleString()}) exceeds the remaining balance (₱${selectedBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}).\nPlease enter an amount up to the remaining balance.`);
                 return;
             }
 
@@ -295,7 +303,7 @@
             const remark = document.getElementById('remark').value;
             const studentName = '{{ student.last_name }}, {{ student.first_name }}' || 'this student';
 
-            const msg = `Confirm payment?\n\nStudent: ${studentName}\nAssessment: ${label}\nAmount: ₱${amount.toFixed(2)}\nDate: ${date}\nMethod: ${method}\nRemark: ${remark || 'None'}\n\nPress OK to record this payment.`;
+            const msg = `Confirm payment?\n\nStudent: ${studentName}\nAssessment: ${label}\nAmount: ₱${amount.toLocaleString()}\nDate: ${date}\nMethod: ${method}\nRemark: ${remark || 'None'}\n\nPress OK to record this payment.`;
             if (!window.confirm(msg)) {
                 e.preventDefault();
                 return;

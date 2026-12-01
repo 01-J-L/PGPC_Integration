@@ -48,6 +48,41 @@ auth = Blueprint('auth', __name__)
 def to_words_filter(amount):
     return amount_to_words(amount)
 # ----------------- DATABASE CONNECTION -----------------
+def _clean_non_negative_int(value):
+    """Counts / ages typed by a student or staff: non-negative whole numbers only.
+
+    Text and blank input become an empty string, a negative number is clamped to 0,
+    and any decimal part is dropped, so the database never stores "-2" children or a
+    fractional head count."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return ''
+    try:
+        number = Decimal(text.replace(',', ''))
+    except Exception:
+        return ''
+    if number < 0:
+        number = Decimal('0')
+    return str(int(number))
+
+
+def _whole_peso(value):
+    """Parse an amount typed into a finance form; returns a Decimal or raises ValueError.
+
+    PGPC finance enters whole pesos only (no centavos)."""
+    text = str(value or '').strip().replace(',', '').replace('\u20b1', '').replace('PHP', '').strip()
+    if not text:
+        raise ValueError('Enter an amount.')
+    amount = Decimal(text)
+    if amount <= 0:
+        raise ValueError('Enter an amount greater than zero.')
+    if amount != amount.to_integral_value():
+        raise ValueError('Enter a whole number of pesos (decimals are not allowed).')
+    return amount
+
+
 def get_db_connection():
     try:
         # print("--- Attempting to Read DB Environment Variables ---")
@@ -2619,9 +2654,12 @@ def student_discount():
                 name = request.form.get('name')
                 amount = request.form.get('amount')
                 try:
-                    cursor.execute("INSERT INTO organization_discounts (name, discount_amount) VALUES (%s, %s)", (name, amount))
+                    discount_value = _whole_peso(amount)
+                    cursor.execute("INSERT INTO organization_discounts (name, discount_amount) VALUES (%s, %s)", (name, discount_value))
                     conn.commit()
                     flash(f"Discount rule for '{name}' added.", "success")
+                except ValueError as err:
+                    flash(f"Invalid discount amount: {err}", "danger")
                 except mysql.connector.Error as err:
                     flash(f"Error: {err}", "danger")
 
@@ -2948,15 +2986,14 @@ def submit_voucher(student_id_db):
         flash("Please select a specific School Year and Semester.", "warning")
         return redirect(request.referrer)
 
-    # Validate amount
+    # Validate amount (whole pesos only)
     if not amount_str:
         flash("Global voucher amount is invalid.", "danger")
         return redirect(request.referrer)
     try:
-        voucher_amount = float(amount_str)
-        if voucher_amount <= 0: raise ValueError
-    except ValueError:
-        flash("Invalid amount.", "danger")
+        voucher_amount = float(_whole_peso(amount_str))
+    except (ValueError, ArithmeticError):
+        flash("Invalid amount. Enter a whole number of pesos greater than zero.", "danger")
         return redirect(request.referrer)
 
     conn = get_db_connection()
@@ -4443,7 +4480,13 @@ def admin_update_inventory(applicant_id):
         for field in inventory_fields:
             if field in request.form:
                 val = request.form.get(field)
-                
+
+                # Counts and ages must stay non-negative whole numbers here too.
+                if field in ('inventory_age', 'inventory_father_age', 'inventory_mother_age',
+                             'inventory_number_of_children', 'inventory_number_of_brothers',
+                             'inventory_number_of_sisters'):
+                    val = _clean_non_negative_int(val)
+
                 # Update Inventory Field
                 update_clauses.append(f"{field} = %s")
                 update_values.append(val)
@@ -10439,6 +10482,12 @@ def submit_enrollment(applicant_id):
 
         for db_col, form_name in inventory_map.items():
             val = request.form.get(form_name)
+            # Counts and ages are non-negative whole numbers: a student cannot submit
+            # "-2" brothers, "1.5" children or a negative age.
+            if db_col in ('inventory_age', 'inventory_father_age', 'inventory_mother_age',
+                          'inventory_number_of_children', 'inventory_number_of_brothers',
+                          'inventory_number_of_sisters'):
+                val = _clean_non_negative_int(val)
             # We update even if empty string to allow clearing or setting data
             update_clauses.append(f"{db_col} = %s")
             update_values.append(val)

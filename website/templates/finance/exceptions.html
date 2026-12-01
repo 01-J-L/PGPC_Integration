@@ -32,7 +32,8 @@
             <div><label for="assessment_id" class="block text-xs text-gray-600 mb-1">Charge (waiver / adjustment)</label>
                 <select id="assessment_id" name="assessment_id" class="{{ ic }}"><option value="">&mdash;</option>{% for c in charges %}<option value="{{ c.id }}">{{ c.description }}{% if c.term %} &middot; {{ c.term }}{% endif %} &middot; owed {{ c.owed|peso }} of {{ c.amount|peso }}</option>{% endfor %}</select></div>
             <div><label for="amount" class="block text-xs text-gray-600 mb-1">Amount (&#8369;) <span class="text-gray-400">deferred amount / waived amount / adjusted charge amount</span></label>
-                <input id="amount" name="amount" inputmode="decimal" required class="{{ ic }}"></div>
+                <input id="amount" name="amount" type="number" step="1" min="1" inputmode="numeric" required class="{{ ic }}"
+                       placeholder="Whole pesos only"></div>
             <div class="grid grid-cols-2 gap-2"><div><label for="ps" class="block text-xs text-gray-600 mb-1">From</label><input id="ps" type="date" name="period_start" class="{{ ic }}"></div>
                 <div><label for="pe" class="block text-xs text-gray-600 mb-1">Until</label><input id="pe" type="date" name="period_end" class="{{ ic }}"></div></div>
             <div><label for="reason" class="block text-xs text-gray-600 mb-1">Reason (required)</label><textarea id="reason" name="reason" rows="3" required minlength="10" maxlength="1000" class="{{ ic }}"></textarea></div>

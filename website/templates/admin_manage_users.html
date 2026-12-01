@@ -12,39 +12,39 @@
 {% block content %}
 <div class="flex flex-col md:flex-row gap-6">
     <!-- List Users -->
-    <div class="flex-1 bg-white p-6 rounded-lg shadow-sm border border-gray-100">
+    <div class="flex-1 min-w-0 bg-white p-6 rounded-lg shadow-sm border border-gray-100">
         <h3 class="text-lg font-semibold text-gray-800 mb-4">Existing Users</h3>
-        <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200">
+        <div class="w-full">
+            <table class="w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                     <tr>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">System</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Role</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Department</th>
-                        <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Edit Privilege
+                        <th class="px-2 sm:px-3 lg:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+                        <th class="hidden sm:table-cell px-2 sm:px-3 lg:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">System</th>
+                        <th class="px-2 sm:px-3 lg:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Role</th>
+                        <th class="hidden lg:table-cell px-2 sm:px-3 lg:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Department</th>
+                        <th class="px-2 sm:px-3 lg:px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Edit Privilege
                         </th>
-                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
+                        <th class="px-2 sm:px-3 lg:px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-200">
                     {% for user in users %}
                     <tr>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            {{ user.full_name }}<br>
+                        <td class="px-2 sm:px-3 lg:px-4 py-4 align-top text-sm text-gray-900">
+                            <span class="break-words">{{ user.full_name }}</span><br>
                             <span class="text-xs text-gray-500">@{{ user.username }}</span>
                             {% if user.email %}
-                            <span class="text-xs text-gray-400 block">{{ user.email }}</span>
+                            <span class="text-xs text-gray-400 block break-all">{{ user.email }}</span>
                             {% endif %}
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap">
+                        <td class="hidden sm:table-cell px-2 sm:px-3 lg:px-4 py-4 align-top">
                             <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full
                                 {% if user.system == 'admission' %}bg-indigo-100 text-indigo-800
                                 {% else %}bg-emerald-100 text-emerald-800{% endif %}">
                                 {{ user.system|upper }}
                             </span>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap">
+                        <td class="px-2 sm:px-3 lg:px-4 py-4 align-top">
                             <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full 
                                 {% if user.role == 'admin' %}bg-purple-100 text-purple-800
                                 {% elif user.role == 'superadmin' %}bg-red-100 text-red-800
@@ -59,10 +59,10 @@
                                 {{ user.role|upper }}
                             </span>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                        <td class="hidden lg:table-cell px-2 sm:px-3 lg:px-4 py-4 align-top text-sm text-gray-600 break-words">
                             {{ user.department or '—' }}
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-center">
+                        <td class="px-2 sm:px-3 lg:px-4 py-4 align-top text-center">
                             {% if user.system == 'faculty' %}
                             <span class="text-xs text-gray-400 italic">N/A</span>
                             {% elif user.role in ['admin', 'superadmin'] %}
@@ -79,18 +79,18 @@
                             </label>
                             {% endif %}
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                        <td class="px-2 sm:px-3 lg:px-4 py-4 align-top text-right text-sm font-medium space-x-2">
                             <!-- Edit Button -->
                             <button type="button"
                                 onclick="openEditModal('{{ user.id }}', '{{ user.source }}', '{{ user.system }}', '{{ user.full_name }}', '{{ user.username }}', '{{ user.role }}', '{{ user.department or '' }}', '{{ user.email or '' }}')"
-                                class="text-indigo-600 hover:text-indigo-900 bg-indigo-50 p-1 rounded border border-indigo-200"
+                                class="inline-flex items-center justify-center text-indigo-600 hover:text-indigo-900 bg-indigo-50 p-1 rounded border border-indigo-200"
                                 title="Edit User">
                                 <i class="ri-edit-2-line"></i>
                             </button>
 
                             <!-- Change Password Button -->
                             <button type="button" onclick="openPasswordModal('{{ user.id }}', '{{ user.username }}', '{{ user.source }}')"
-                                class="text-blue-600 hover:text-blue-900 bg-blue-50 p-1 rounded border border-blue-200"
+                                class="inline-flex items-center justify-center text-blue-600 hover:text-blue-900 bg-blue-50 p-1 rounded border border-blue-200"
                                 title="Change Password">
                                 <i class="ri-key-2-line"></i>
                             </button>
@@ -103,7 +103,7 @@
                                 class="inline" onsubmit="return confirm('Delete this user?');">
                                 <input type="hidden" name="source" value="{{ user.source }}">
                                 <button type="submit"
-                                    class="text-red-600 hover:text-red-900 bg-red-50 p-1 rounded border border-red-200"
+                                    class="inline-flex items-center justify-center text-red-600 hover:text-red-900 bg-red-50 p-1 rounded border border-red-200"
                                     title="Delete User">
                                     <i class="ri-delete-bin-line"></i>
                                 </button>
@@ -118,42 +118,91 @@
     </div>
 
     <!-- Add User Form -->
-    <div class="w-full md:w-1/3">
-        <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-100 sticky top-6">
-            <h3 class="text-lg font-semibold text-gray-800 mb-4">Add New User</h3>
-            <form action="{{ url_for('auth.admin_add_user') }}" method="POST" class="space-y-4">
+    <div class="w-full xl:w-[380px] shrink-0">
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+            <div class="px-6 py-5 bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-600 text-white">
+                <div class="flex items-start gap-3">
+                    <span class="h-11 w-11 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center shrink-0">
+                        <i class="ri-user-add-line text-xl"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <h3 class="text-base font-semibold leading-6">Add New User</h3>
+                        <p class="text-xs text-indigo-100 mt-0.5">Create a staff account and assign the right access.</p>
+                    </div>
+                </div>
+            </div>
+
+            <form action="{{ url_for('auth.admin_add_user') }}" method="POST"
+                class="p-6 space-y-5">
                 <div>
-                    <label class="block text-sm font-medium text-gray-700">System</label>
+                    <label for="addSystemSelect" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                        <i class="ri-building-4-line text-indigo-500"></i> System <span class="text-red-500">*</span>
+                    </label>
                     <select name="system" id="addSystemSelect" required onchange="toggleAddSystem()"
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                        class="mt-1.5 block w-full rounded-lg border-gray-300 bg-gray-50 px-3 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
                         <option value="admission">Admission System</option>
                         <option value="faculty">Faculty System</option>
                     </select>
+                    <p class="mt-1 text-[11px] leading-4 text-gray-500">Choose the portal this account will sign in to.</p>
                 </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700">Full Name</label>
-                    <input type="text" name="full_name" required
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+
+                <div class="grid grid-cols-1 gap-4">
+                    <div>
+                        <label for="addFullName" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                            <i class="ri-user-3-line text-indigo-500"></i> Full Name <span class="text-red-500">*</span>
+                        </label>
+                        <input type="text" id="addFullName" name="full_name" required autocomplete="off"
+                            placeholder="e.g. Maria Santos"
+                            class="mt-1.5 block w-full rounded-lg border-gray-300 bg-gray-50 px-3 py-2.5 text-sm shadow-sm placeholder:text-gray-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
+                    </div>
+
+                    <div>
+                        <label for="addUsername" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                            <i class="ri-at-line text-indigo-500"></i> Username <span class="text-red-500">*</span>
+                        </label>
+                        <div class="relative mt-1.5">
+                            <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
+                                <i class="ri-shield-user-line text-base"></i>
+                            </span>
+                            <input type="text" id="addUsername" name="username" required autocomplete="off"
+                                placeholder="e.g. msantos"
+                                class="block w-full rounded-lg border-gray-300 bg-gray-50 py-2.5 pl-9 pr-3 text-sm shadow-sm placeholder:text-gray-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
+                        </div>
+                    </div>
                 </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700">Username</label>
-                    <input type="text" name="username" required
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
-                </div>
+
                 <div id="addEmailField" style="display:none;">
-                    <label class="block text-sm font-medium text-gray-700">Email</label>
-                    <input type="email" name="email"
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                    <label for="addEmail" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                        <i class="ri-mail-line text-indigo-500"></i> Email <span class="text-red-500">*</span>
+                    </label>
+                    <input type="email" id="addEmail" name="email" autocomplete="off"
+                        placeholder="name@pgpc.edu.ph"
+                        class="mt-1.5 block w-full rounded-lg border-gray-300 bg-gray-50 px-3 py-2.5 text-sm shadow-sm placeholder:text-gray-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
                 </div>
+
                 <div>
-                    <label class="block text-sm font-medium text-gray-700">Password</label>
-                    <input type="password" name="password" required
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                    <label for="addPassword" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                        <i class="ri-lock-password-line text-indigo-500"></i> Password <span class="text-red-500">*</span>
+                    </label>
+                    <div class="relative mt-1.5">
+                        <input type="password" id="addPassword" name="password" required autocomplete="new-password"
+                            placeholder="Create a secure password"
+                            class="block w-full rounded-lg border-gray-300 bg-gray-50 py-2.5 pl-3 pr-11 text-sm shadow-sm placeholder:text-gray-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
+                        <button type="button" onclick="togglePasswordVisibility('addPassword', this)"
+                            class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-indigo-600"
+                            title="Show / hide password" aria-label="Show or hide password">
+                            <i class="ri-eye-line text-lg"></i>
+                        </button>
+                    </div>
+                    <p class="mt-1 text-[11px] leading-4 text-gray-500">The user can change this later from their account.</p>
                 </div>
-                <div id="addRoleField">
-                    <label class="block text-sm font-medium text-gray-700">Role</label>
+
+                <div>
+                    <label for="addRoleSelect" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                        <i class="ri-briefcase-4-line text-indigo-500"></i> Role <span class="text-red-500">*</span>
+                    </label>
                     <select name="role" id="addRoleSelect" required onchange="updateAddAuxFields()"
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                        class="mt-1.5 block w-full rounded-lg border-gray-300 bg-gray-50 px-3 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
                         <option value="registrar">Registrar</option>
                         <option value="guidance">Guidance</option>
                         <option value="osa">OSA</option>
@@ -165,22 +214,30 @@
                             <option value="coc_admin">COC Admin</option>
                         </optgroup>
                     </select>
+                    <p id="addRoleHint" class="mt-1 text-[11px] leading-4 text-gray-500">The role controls which pages and actions this user can access.</p>
                 </div>
+
                 <div id="addDepartmentField" style="display:none;">
-                    <label class="block text-sm font-medium text-gray-700">Department</label>
+                    <label for="addDepartmentSelect" class="flex items-center gap-2 text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                        <i class="ri-community-line text-indigo-500"></i> Department <span class="text-red-500">*</span>
+                    </label>
                     <select name="department" id="addDepartmentSelect"
-                        class="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-primary focus:border-primary sm:text-sm">
+                        class="mt-1.5 block w-full rounded-lg border-gray-300 bg-gray-50 px-3 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20">
                         <option value="">-- Select Department --</option>
                         <option value="CCBA">CCBA</option>
                         <option value="COC">COC</option>
                     </select>
                 </div>
-                <div class="pt-2">
-                    <button type="submit"
-                        class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary">
-                        Create User
-                    </button>
+
+                <div class="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 flex gap-2.5">
+                    <i class="ri-information-line text-indigo-600 text-base mt-0.5"></i>
+                    <p class="text-[11px] leading-4 text-indigo-900">Use a unique username and a strong password. Accounts are audited, so create one login per staff member.</p>
                 </div>
+
+                <button type="submit"
+                    class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg shadow-sm text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors">
+                    <i class="ri-user-add-line text-base"></i> Create User
+                </button>
             </form>
         </div>
     </div>
@@ -305,30 +362,59 @@
 
     function toggleAddSystem() {
         const system = document.getElementById('addSystemSelect').value;
-        const roleField = document.getElementById('addRoleField');
         const roleSelect = document.getElementById('addRoleSelect');
         const deptSelect = document.getElementById('addDepartmentSelect');
 
         roleSelect.innerHTML = getAddBaseRoleOptions(system) + ADMIN_ROLE_OPTIONS;
-        roleField.style.display = 'block';
         deptSelect.value = '';
         updateAddAuxFields();
+    }
+
+    const ADD_ROLE_HINTS = {
+        registrar: 'Registrar: enrollment review, sections, and student records.',
+        guidance: 'Guidance: student records and guidance-related information.',
+        osa: 'OSA: student affairs and organization records.',
+        cashier: 'Cashier: records payments and prints official receipts.',
+        accounting: 'Accounting: fees, assessments, verification, and reports.',
+        secretary: 'Secretary: admission encoding and document handling.',
+        ccba_admin: 'CCBA Admin: manages the CCBA faculty and grading screens.',
+        coc_admin: 'COC Admin: manages the COC faculty and grading screens.',
+        dean: 'Dean: faculty account for the selected department.'
+    };
+
+    function updateAddRoleHint() {
+        const role = document.getElementById('addRoleSelect').value;
+        const hint = document.getElementById('addRoleHint');
+        if (hint) hint.textContent = ADD_ROLE_HINTS[role] || 'The role controls which pages and actions this user can access.';
     }
 
     function updateAddAuxFields() {
         const system = document.getElementById('addSystemSelect').value;
         const role = document.getElementById('addRoleSelect').value;
         const emailField = document.getElementById('addEmailField');
+        const emailInput = document.getElementById('addEmail');
         const deptField = document.getElementById('addDepartmentField');
         const deptSelect = document.getElementById('addDepartmentSelect');
 
         const specialAdminRoles = ['ccba_admin', 'coc_admin'];
         const isSpecial = specialAdminRoles.includes(role);
         const needsDept = !isSpecial && system === 'faculty';
+        const needsEmail = isSpecial || system !== 'admission';
 
-        emailField.style.display = (isSpecial || system !== 'admission') ? 'block' : 'none';
+        emailField.style.display = needsEmail ? 'block' : 'none';
+        if (emailInput) emailInput.required = needsEmail;
         deptField.style.display = needsDept ? 'block' : 'none';
         deptSelect.required = needsDept;
+        updateAddRoleHint();
+    }
+
+    function togglePasswordVisibility(inputId, button) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        const showing = input.type === 'text';
+        input.type = showing ? 'password' : 'text';
+        const icon = button ? button.querySelector('i') : null;
+        if (icon) icon.className = showing ? 'ri-eye-line text-lg' : 'ri-eye-off-line text-lg';
     }
 
     function openEditModal(id, source, system, fullName, username, role, department, email) {

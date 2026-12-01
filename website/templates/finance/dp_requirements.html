@@ -26,7 +26,7 @@
             <div id="stud-row" hidden><label for="student" class="block text-xs text-gray-600 mb-1">Student number / control number</label>
                 <input id="student" name="student" class="{{ ic }}" autocomplete="off"></div>
             <div><label for="amount" class="block text-xs text-gray-600 mb-1">Required down payment (&#8369;)</label>
-                <input id="amount" name="amount" inputmode="decimal" required class="{{ ic }}" placeholder="2,000.00"></div>
+                <input id="amount" name="amount" type="number" step="1" min="1" inputmode="numeric" required class="{{ ic }}" placeholder="2000"></div>
             <div><label for="notes" class="block text-xs text-gray-600 mb-1">Notes (optional)</label><input id="notes" name="notes" maxlength="255" class="{{ ic }}"></div>
             <div><label for="reason" class="block text-xs text-gray-600 mb-1">Reason for a change (required once a covered student paid)</label><input id="reason" name="reason" maxlength="255" class="{{ ic }}"></div>
             <button class="w-full px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">Save requirement</button>

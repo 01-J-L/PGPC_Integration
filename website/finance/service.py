@@ -69,6 +69,20 @@ def money(value):
         raise FinanceError(f"'{value}' is not a valid amount.")
 
 
+def whole_money(value, label='amount'):
+    """Money typed into a finance SETUP field: whole pesos only (no centavos).
+
+    Used for fee rules, down-payment requirements/policy, exceptions and charge
+    adjustments. Payments and daily reconciliation are parsed with money() instead: a
+    balance created by an older rule may end in .50/.75 and must still be settleable
+    or countable exactly.
+    """
+    amt = money(value)
+    if amt != amt.to_integral_value():
+        raise FinanceError(f"The {label} must be a whole number of pesos (decimals are not allowed).")
+    return amt
+
+
 def peso(value):
     return f"₱{money(value):,.2f}"
 
@@ -123,7 +137,7 @@ def save_policy(actor, mode, min_down_payment, require_verification):
                            'when the student is enrolled. Use "Minimum down payment" instead.')
     minimum = None
     if mode == 'minimum':
-        minimum = money(min_down_payment)
+        minimum = whole_money(min_down_payment, 'minimum down payment')
         if minimum <= 0:
             raise FinanceError('Enter the minimum down payment amount.')
     before = get_policy()
@@ -833,6 +847,9 @@ def _payment_input(actor, amount, payment_date, method, receipt_number, token):
     except IntegrityError:
         prior = db.session.get(PaymentSubmission, token)
         return ('dup', prior.payment_id if prior else None), None, None, None
+    # A payment MAY carry centavos: a balance created by an older fee rule can end in
+    # .50 / .75, and the student must be able to settle it exactly. The cashier's form
+    # only offers whole-peso input; this keeps existing centavo balances payable.
     amt = money(amount)
     if amt <= 0:
         raise FinanceError('Payment amount must be greater than zero.')
@@ -966,7 +983,7 @@ def revise_payment(actor, payment_id, new_amount, reason, token=None, receipt_nu
     p = _payment(payment_id)
     if db.session.query(PaymentRevision).filter_by(original_payment_id=payment_id).first():
         raise FinanceError('This payment was already revised; revise the corrected payment instead.')
-    new_amt = money(new_amount)
+    new_amt = whole_money(new_amount, 'revised amount')
     old_amt = money(p['amount_paid'])
     if new_amt <= 0:
         raise FinanceError('The revised amount must be greater than zero. To cancel a payment, reverse it.')
@@ -1346,7 +1363,8 @@ def fee_rule_input(data, current_description=None):
     """Validate a fee rule from a form (dict). Returns the normalised values. Pure except
     for the fee-description lookup."""
     desc = check_fee_description(data.get('description'), current=current_description)
-    amount = money(data.get('amount') if data.get('amount') not in (None, '') else data.get('total_amount'))
+    amount = whole_money(data.get('amount') if data.get('amount') not in (None, '') else data.get('total_amount'),
+                         'fee amount')
     if amount <= 0:
         raise FinanceError('The fee amount must be greater than zero.')
     if amount > Decimal('99999999.99'):
@@ -1492,7 +1510,7 @@ def adjust_charge(actor, assessment_id, new_amount, reason, description=None):
     reason = (reason or '').strip()
     if not reason:
         raise FinanceError('Give the reason for the adjustment.')
-    new = money(new_amount)
+    new = whole_money(new_amount, 'charge amount')
     if new < 0:
         raise FinanceError('A charge cannot be negative.')
     row = _q("SELECT id, student_id, description, total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id).mappings().first()
@@ -1594,7 +1612,7 @@ def save_dp_requirement(actor, term_id, scope, amount, program_id=None, student_
         raise FinanceError('Choose the academic year and semester.')
     if scope not in DP_SCOPES:
         raise FinanceError('Choose who the requirement applies to.')
-    amt = money(amount)
+    amt = whole_money(amount, 'required down payment')
     if amt <= 0:
         raise FinanceError('The required down payment must be greater than zero.')
     if scope == 'program':
@@ -1720,7 +1738,7 @@ def create_financial_exception(actor, applicant_id, term_id, exception_type, amo
     term = db.session.get(AcademicTerm, int(term_id)) if term_id else None
     if term is None:
         raise FinanceError('Choose the academic year and semester.')
-    amt = money(amount)
+    amt = whole_money(amount, 'exception amount')
     if amt < 0 or (amt == 0 and exception_type in ('waiver',)):
         raise FinanceError('Enter a valid amount.')
 
@@ -1910,6 +1928,8 @@ def save_reconciliation(actor, collection_date, cashier_username, counted_cash, 
         raise FinanceError('Enter a valid date.')
     if day > date.today():
         raise FinanceError('The date cannot be in the future.')
+    # Counted cash must be able to match the ledger exactly, and a day's collections
+    # can include a legacy centavo payment. Not a whole-peso-only field.
     counted = money(counted_cash)
     if counted < 0:
         raise FinanceError('The counted cash cannot be negative.')

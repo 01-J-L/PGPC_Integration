@@ -33,7 +33,7 @@
                 {% endfor %}
             </fieldset>
             <div><label for="minpay" class="block text-xs text-gray-600 mb-1">Minimum down payment (&#8369;)</label>
-                <input id="minpay" name="min_down_payment" inputmode="decimal" value="{{ policy.min_down_payment if policy.min_down_payment is not none else '' }}" class="{{ ic }}" placeholder="Only for 'Minimum down payment'"></div>
+                <input id="minpay" name="min_down_payment" type="number" step="1" min="0" inputmode="numeric" value="{{ policy.min_down_payment|int if policy.min_down_payment is not none else '' }}" class="{{ ic }}" placeholder="Whole pesos only, for 'Minimum down payment'"></div>
             <label class="flex items-start gap-2"><input type="checkbox" name="require_verification" value="1" {% if policy.require_verification %}checked{% endif %} class="mt-1"> Count only payments verified by Accounting</label>
             <button class="w-full px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">Save policy</button>
         </form>

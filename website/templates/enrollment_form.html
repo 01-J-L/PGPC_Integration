@@ -261,7 +261,7 @@
 
                             <!-- Age: Calculated in views.py -->
                             <div><label class="font-medium">Age</label>
-                                <input type="number" name="age" value="{{ calculated_age }}" class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 " />
+                                <input type="number" name="age" min="0" max="120" step="1" inputmode="numeric" value="{{ calculated_age }}" class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 " />
                             </div>
 
                             <!-- Religion: Pulls from Main Profile -->
@@ -421,9 +421,9 @@
                                     required>
 
                                 <label class="font-medium mt-2 block">Age</label>
-                                <input type="number" name="father_age" min="26"
+                                <input type="number" name="father_age" min="26" max="120" step="1" inputmode="numeric"
                                     value="{{ application.inventory_father_age or '' }}"
-                                    class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 ">
+                                    class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 ">
 
                                 <label class="font-medium mt-2 block">Status *</label>
                                 <div class="flex gap-4 mt-1">
@@ -464,9 +464,9 @@
                                     required>
 
                                 <label class="font-medium mt-2 block">Age</label>
-                                <input type="number" name="mother_age" min="26"
+                                <input type="number" name="mother_age" min="26" max="120" step="1" inputmode="numeric"
                                     value="{{ application.inventory_mother_age or '' }}"
-                                    class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 ">
+                                    class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 ">
 
                                 <label class="font-medium mt-2 block">Status *</label>
                                 <div class="flex gap-4 mt-1">
@@ -524,17 +524,17 @@
                                 </div>
                             </div>
 
-                            <div><label class="font-medium"># of Children *</label><input type="number"
-                                    name="number_of_children"
+                            <div><label class="font-medium"># of Children *</label><input type="number" min="0" step="1"
+                                    inputmode="numeric" name="number_of_children"
                                     value="{{ application.inventory_number_of_children or '' }}"
-                                    class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 " required></div>
-                            <div><label class="font-medium"># of Brothers</label><input type="number"
-                                    name="number_of_brothers"
+                                    class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 " required></div>
+                            <div><label class="font-medium"># of Brothers</label><input type="number" min="0" step="1"
+                                    inputmode="numeric" name="number_of_brothers"
                                     value="{{ application.inventory_number_of_brothers or '' }}"
-                                    class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 "></div>
-                            <div><label class="font-medium"># of Sisters</label><input type="number"
-                                    name="number_of_sisters" value="{{ application.inventory_number_of_sisters or '' }}"
-                                    class=" mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 "></div>
+                                    class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 "></div>
+                            <div><label class="font-medium"># of Sisters</label><input type="number" min="0" step="1"
+                                    inputmode="numeric" name="number_of_sisters" value="{{ application.inventory_number_of_sisters or '' }}"
+                                    class="integer-only mt-1 block w-full rounded-lg border border-red-500 bg-white px-4 py-2 text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 "></div>
 
                             <!-- Guardian Info: Force Pull from Main Profile -->
                             <div><label class="font-medium">Guardian Name (if any)</label>
@@ -932,6 +932,31 @@
                 });
             });
 
+            // 2b. Counts and ages are non-negative whole numbers.
+            // Stop a minus sign as it is typed, but keep a decimal point visible so the
+            // submit check below can REJECT "1.5" instead of silently turning it into "15".
+            const integerOnlyInputs = Array.from(document.querySelectorAll('.integer-only'));
+            integerOnlyInputs.forEach(input => {
+                const clean = function () {
+                    const original = String(this.value || '');
+                    const withoutSign = original.replace(/-/g, '');
+                    if (withoutSign !== original) this.value = withoutSign;
+                };
+                input.addEventListener('input', clean);
+                input.addEventListener('blur', clean);
+            });
+
+            function validateWholeNumber(input) {
+                const value = String(input.value || '').trim();
+                if (value === '') return true;   // required fields are checked separately
+                if (!/^\d+$/.test(value) || parseInt(value, 10) < 0) {
+                    showError(input, 'Enter a whole number, 0 or higher. Negative and decimal values are not allowed.');
+                    return false;
+                }
+                clearError(input);
+                return true;
+            }
+
             form.addEventListener('submit', function (e) {
                 let isValid = true;
                 let firstInvalidField = null;
@@ -957,6 +982,14 @@
                     if (input.value && input.value.length !== 11) {
                         isValid = false;
                         showError(input, "Must be exactly 11 digits.");
+                        if (!firstInvalidField) firstInvalidField = input;
+                    }
+                });
+
+                // Validate non-negative whole-number fields (children, siblings, ages)
+                integerOnlyInputs.forEach(input => {
+                    if (!validateWholeNumber(input)) {
+                        isValid = false;
                         if (!firstInvalidField) firstInvalidField = input;
                     }
                 });

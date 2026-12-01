@@ -38,7 +38,7 @@
                     <button class="text-red-600 text-xs font-medium hover:underline">Reverse</button></form>
                 {% if p.category_method in ['Cash', 'GCash', 'Bank Transfer', 'Check'] and not p.revised_to %}
                 <form method="POST" action="{{ url_for('auth.revise_payment', student_id_db=student.applicant_id, payment_id=p.id) }}" class="inline ml-2"
-                      onsubmit="var a = prompt('Correct amount for payment #{{ p.id }} (recorded: {{ p.amount_paid|peso }}):'); if (!a) return false; var r = prompt('Reason for the revision:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return confirm('The original payment is kept and reversed, and the corrected amount is recorded as a new payment. Continue?');">
+                      onsubmit="var a = prompt('Correct amount for payment #{{ p.id }} (recorded: {{ p.amount_paid|peso }}) - whole pesos only:'); if (a === null) return false; a = String(a).trim(); if (!/^\d+$/.test(a) || parseInt(a, 10) <= 0) { alert('Enter a whole number of pesos (decimals are not allowed).'); return false; } var r = prompt('Reason for the revision:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return confirm('The original payment is kept and reversed, and the corrected amount is recorded as a new payment. Continue?');">
                     <input type="hidden" name="amount" value=""><input type="hidden" name="reason" value="">
                     <input type="hidden" name="submission_token" value="{{ submission_token }}">
                     <button class="text-indigo-700 text-xs font-medium hover:underline">Revise</button></form>

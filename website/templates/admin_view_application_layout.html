@@ -705,7 +705,7 @@
                                 <option value="Female" {% if application.inventory_gender == 'Female' %}selected{% endif %}>Female</option>
                             </select>
                         </div>
-                        <div><label class="block text-xs font-medium text-gray-600">Age</label><input type="number" name="inventory_age" value="{{ application.inventory_age or '' }}" class="w-full border-gray-300 rounded-md text-sm p-2"></div>
+                        <div><label class="block text-xs font-medium text-gray-600">Age</label><input type="number" name="inventory_age" min="0" max="120" step="1" inputmode="numeric" value="{{ application.inventory_age or '' }}" class="w-full border-gray-300 rounded-md text-sm p-2"></div>
                         <div><label class="block text-xs font-medium text-gray-600">Religion</label><input type="text" name="inventory_religion" value="{{ application.inventory_religion or '' }}" class="w-full border-gray-300 rounded-md text-sm p-2"></div>
                         
                         <div class="md:col-span-3"><label class="block text-xs font-medium text-gray-600">Mobile Number</label><input type="text" name="inventory_mobile_number" value="{{ application.inventory_mobile_number or '' }}" class="w-full border-gray-300 rounded-md text-sm p-2"></div>
@@ -777,7 +777,7 @@
                         <h5 class="text-xs font-bold text-blue-600 uppercase mb-2">Father's Info</h5>
                         <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
                             <div class="col-span-2"><input type="text" name="inventory_father_name" value="{{ application.inventory_father_name or '' }}" placeholder="Father Name" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
-                            <div><input type="text" name="inventory_father_age" value="{{ application.inventory_father_age or '' }}" placeholder="Age" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
+                            <div><input type="number" name="inventory_father_age" min="0" max="120" step="1" inputmode="numeric" value="{{ application.inventory_father_age or '' }}" placeholder="Age" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
                             <div>
                                 <select name="inventory_father_status" class="w-full border-gray-300 rounded-md text-xs p-2">
                                     <option value="">Status</option>
@@ -796,7 +796,7 @@
                         <h5 class="text-xs font-bold text-pink-600 uppercase mb-2">Mother's Info</h5>
                         <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
                             <div class="col-span-2"><input type="text" name="inventory_mother_name" value="{{ application.inventory_mother_name or '' }}" placeholder="Mother Name" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
-                            <div><input type="text" name="inventory_mother_age" value="{{ application.inventory_mother_age or '' }}" placeholder="Age" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
+                            <div><input type="number" name="inventory_mother_age" min="0" max="120" step="1" inputmode="numeric" value="{{ application.inventory_mother_age or '' }}" placeholder="Age" class="w-full border-gray-300 rounded-md text-xs p-2"></div>
                             <div>
                                 <select name="inventory_mother_status" class="w-full border-gray-300 rounded-md text-xs p-2">
                                     <option value="">Status</option>
@@ -828,15 +828,15 @@
                         </div>
                         <div>
                              <label class="block text-xs font-medium text-gray-600"># of Children</label>
-                             <input type="number" name="inventory_number_of_children" value="{{ application.inventory_number_of_children or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
+                             <input type="number" name="inventory_number_of_children" min="0" step="1" inputmode="numeric" value="{{ application.inventory_number_of_children or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
                         </div>
                         <div>
                              <label class="block text-xs font-medium text-gray-600"># of Brothers</label>
-                             <input type="number" name="inventory_number_of_brothers" value="{{ application.inventory_number_of_brothers or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
+                             <input type="number" name="inventory_number_of_brothers" min="0" step="1" inputmode="numeric" value="{{ application.inventory_number_of_brothers or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
                         </div>
                         <div>
                              <label class="block text-xs font-medium text-gray-600"># of Sisters</label>
-                             <input type="number" name="inventory_number_of_sisters" value="{{ application.inventory_number_of_sisters or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
+                             <input type="number" name="inventory_number_of_sisters" min="0" step="1" inputmode="numeric" value="{{ application.inventory_number_of_sisters or '' }}" class="w-full border-gray-300 rounded-md text-xs p-2">
                         </div>
                         <div>
                             <label class="block text-xs font-medium text-gray-600">Monthly Income</label>

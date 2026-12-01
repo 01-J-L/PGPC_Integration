@@ -57,7 +57,7 @@
     {% if cashier %}
     <form method="POST" class="flex flex-wrap items-end gap-3 text-sm">
         <input type="hidden" name="date" value="{{ day.isoformat() }}"><input type="hidden" name="cashier" value="{{ cashier }}">
-        <div><label for="counted" class="block text-xs text-gray-600 mb-1">Cash counted for {{ cashier }} (&#8369;)</label><input id="counted" name="counted_cash" inputmode="decimal" required class="{{ ic }} w-48"></div>
+        <div><label for="counted" class="block text-xs text-gray-600 mb-1">Cash counted for {{ cashier }} (&#8369;)</label><input id="counted" name="counted_cash" type="number" step="0.01" min="0" inputmode="decimal" required class="{{ ic }} w-48" placeholder="0.00"></div>
         <div class="flex-1 min-w-[200px]"><label for="rnotes" class="block text-xs text-gray-600 mb-1">Notes</label><input id="rnotes" name="notes" maxlength="500" class="{{ ic }}"></div>
         <button class="px-4 py-2 bg-blue-600 text-white rounded-md">Reconcile</button>
     </form>

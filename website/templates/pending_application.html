@@ -368,7 +368,19 @@ tailwind.config = {
                                         <i class="ri-printer-line"></i> Print Result
                                     </button>
                                     {% endif %}
+
+                                    {% if status == 'Enrolling' %}
+                                    <a href="{{ url_for('views.enrollment_form_page', applicant_id=application.applicant_id) }}" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-green-700 transition-colors shadow-sm flex items-center gap-2">
+                                        <i class="ri-file-edit-line"></i> Edit Enrollment Form
+                                    </a>
+                                    {% endif %}
                                 </div>
+                                {% if status == 'Enrolling' %}
+                                <p class="mt-4 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-start gap-2">
+                                    <i class="ri-information-line text-base mt-0.5"></i>
+                                    <span>Your enrollment is not yet final. You can still correct the information you submitted until the Registrar officially enrolls you.</span>
+                                </p>
+                                {% endif %}
                             </div>
                         </div>
 
