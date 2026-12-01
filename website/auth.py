@@ -3760,6 +3760,7 @@ def create_batch_assessment():
     return render_template('create_batch_assessment.html',
                            history=history,
                            fee_descriptions=finance.fee_descriptions(),
+                           fee_description_options=finance.fee_description_options(),
                            all_fee_descriptions=finance.fee_descriptions(include_hidden=True),
                            down_payment_rules=finance.down_payment_rules(),
                            programs=Program.query.order_by(Program.title).all(),
@@ -3801,20 +3802,26 @@ def edit_batch_assessment(batch_id):
 
 @auth.route('/cashier/batch-assessment/delete/<int:batch_id>', methods=['POST'])
 def delete_batch_assessment(batch_id):
-    """2026-12: DEACTIVATES the fee rule (kept for history). Charges already made are never
-    deleted; correct a wrong charge with an audited adjustment instead."""
+    """Delete a fee rule for good, or deactivate/reactivate it. Charges already made are never
+    deleted; a rule already used on a charge can only be deactivated."""
     from website import db as _db
     from website.finance import service as finance
     from website.curriculum.service import Actor
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
-    active = request.form.get('action') == 'activate'
+    actor = Actor(session.get('user_name'), session.get('user_role'))
+    action = request.form.get('action')
     try:
-        finance.set_fee_rule_active(Actor(session.get('user_name'), session.get('user_role')), batch_id, active,
-                                    request.form.get('reason'))
-        _db.session.commit()
-        flash("Fee rule reactivated." if active else
-              "Fee rule deactivated. It is no longer applied to new assessments; existing charges are kept.", "success")
+        if action == 'delete':
+            rule = finance.delete_fee_rule(actor, batch_id)
+            _db.session.commit()
+            flash('Fee rule "%s" was deleted.' % rule['description'], "success")
+        else:
+            active = action == 'activate'
+            finance.set_fee_rule_active(actor, batch_id, active, request.form.get('reason'))
+            _db.session.commit()
+            flash("Fee rule reactivated." if active else
+                  "Fee rule deactivated. It is no longer applied to new assessments; existing charges are kept.", "success")
     except finance.FinanceError as e:
         _db.session.rollback()
         flash(' '.join(e.messages), "danger")

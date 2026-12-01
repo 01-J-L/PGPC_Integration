@@ -176,6 +176,22 @@ def update_fee_description_amount(fd_id):
     return redirect(url_for('auth.create_batch_assessment') + '#fee-descriptions')
 
 
+@finance.route('/fee-descriptions/<int:fd_id>/delete', methods=['POST'])
+def delete_fee_description(fd_id):
+    """Delete a name from the Assessment Description dropdown. Existing fee rules and official
+    charges keep their description."""
+    if session.get('user_role') not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        name = service.delete_fee_description(_actor(), fd_id)
+        db.session.commit()
+        flash(f'"{name}" was deleted from the fee descriptions. Existing fee rules keep their description.', 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return redirect(url_for('auth.create_batch_assessment') + '#fee-descriptions')
+
+
 @finance.route('/fee-descriptions/<int:fd_id>/<action>', methods=['POST'])
 def toggle_fee_description(fd_id, action):
     if session.get('user_role') not in VIEW_ROLES:

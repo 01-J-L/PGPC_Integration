@@ -211,6 +211,54 @@ Files: `website/finance/service.py`, `website/templates/finance/_payments_table.
 `website/templates/_accounting_nav.html`; tests `tests/test_2026_12_org_discount.py`,
 `tests/test_2026_12_down_payment_card.py`, `tests/test_followup_ui.py`.
 
+## 4f. Follow-up: Tuition is built in; fee descriptions can be deleted
+
+Requested: the **Assessment Description** dropdown of *Add New Assessment* must always have
+Tuition without Accounting creating it under *Fee descriptions*, because Padre Garcia and
+non-Padre Garcia students have different tuition amounts. Fee descriptions also need a
+**Delete** action, not only Hide/Show.
+
+* **Built-in Tuition.** `Tuition Fee` is always the first choice of the Assessment
+  Description dropdown (both Add and Edit), even when there is no `fee_descriptions` row.
+  `check_fee_description()` accepts it without a row, so a rule can be saved immediately.
+  Accounting sets one tuition rule per target group (Residency = Padre Garcia Only /
+  Non-Padre Garcia Only, plus the usual program/term/level), so each group has its own amount.
+* **One tuition per target.** Tuition rules are matched as the same fee regardless of old
+  spellings ("tuition", "Tuition Fee"): a second tuition for the same target is refused, and
+  the "existing rule" note on the page points at it.
+* **No duplicate dropdown entry.** Other tuition-like fee descriptions are not listed in the
+  dropdown next to the built-in one. Adding a tuition-like name under *Fee descriptions* is
+  refused with an explanation; a legacy tuition row is marked **Built-in** and cannot be
+  hidden (it can be deleted; the built-in option stays).
+* **Delete.** Each fee description row now has **Delete** next to Hide/Show (Accounting only,
+  audited as `fee_description_delete`). Only the dropdown entry is removed: existing fee rules
+  and official assessments keep their description.
+* **Other fees are not split.** A separate tuition per residency only changes the tuition
+  charge. Every other matching assessment fee still applies to Garciano and non-Garciano
+  students alike and is combined with that student's tuition in the same one term assessment,
+  exactly as before (Tuition + Other Charges = Total Assessment).
+
+Files: `website/finance/service.py`, `website/finance/routes.py`, `website/auth.py`,
+`website/templates/create_batch_assessment.html`; tests `tests/test_2026_12_builtin_tuition.py`.
+
+## 4g. Follow-up: Fee Rules can be deleted, not only deactivated
+
+Requested: the **Fee Rules** table on *Assessments* needs a **Delete** action next to
+Deactivate.
+
+* **Delete** removes the rule from `batch_assessments_log` for good (Accounting only,
+  audited as `fee_rule_delete` with the rule's description, amount and target). It no longer
+  appears in the table and never applies to a new assessment.
+* **Used rules are protected.** A rule already applied to at least one official charge is
+  financial history: Delete refuses it and explains to **Deactivate** instead. Deactivating
+  keeps the rule and its existing charges; deleting a never-applied rule is safe.
+* **Deactivate/Reactivate unchanged.** They still use the same route; the form now sends
+  `action=deactivate|activate|delete` and the reason prompt is kept for deactivation.
+
+Files: `website/finance/service.py` (`delete_fee_rule`), `website/auth.py`
+(`delete_batch_assessment`), `website/templates/create_batch_assessment.html`; tests
+`tests/test_2026_12_fee_rule_delete.py`.
+
 ## 5. Database changes
 
 No change for the original tuition/registration-form fix; the follow-ups add migration

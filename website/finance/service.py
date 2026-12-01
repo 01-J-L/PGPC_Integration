@@ -1499,6 +1499,27 @@ def fee_descriptions(include_hidden=False):
     return q.order_by(FeeDescription.name).all()
 
 
+# 2026-12: Tuition is BUILT IN. It is always in the Assessment Description dropdown, even when
+# Accounting has not created a fee description for it, because Padre Garcia and non-Padre Garcia
+# students have different tuition amounts - Accounting sets one tuition rule per target group.
+TUITION_FEE_DESCRIPTION = 'Tuition Fee'
+
+
+def fee_description_options():
+    """The Assessment Description choices: the built-in Tuition first, then Accounting's active
+    descriptions. Another tuition-like description is not listed twice - the built-in Tuition is
+    the one to use, with a rule per target group."""
+    all_rows = fee_descriptions(include_hidden=True)
+    tuition_row = next((fd for fd in all_rows if is_tuition(fd.name) and fd.is_active), None) \
+        or next((fd for fd in all_rows if is_tuition(fd.name)), None)
+    out = [{'name': TUITION_FEE_DESCRIPTION,
+            'amount': money(tuition_row.amount) if tuition_row is not None else money(0),
+            'built_in': True}]
+    out.extend({'name': fd.name, 'amount': money(fd.amount), 'built_in': False}
+               for fd in all_rows if fd.is_active and not is_tuition(fd.name))
+    return out
+
+
 def _fee_description_amount(value, label='fee amount'):
     """The saved amount of a fee description: whole pesos, empty means 0 (not set yet)."""
     if value in (None, ''):
@@ -1522,6 +1543,10 @@ def add_fee_description(actor, name, amount=None):
         raise FinanceError('Enter the fee description.')
     if len(name) > 150:
         raise FinanceError('The fee description is too long (150 characters at most).')
+    if is_tuition(name):
+        raise FinanceError('Tuition is built in and is always in the Assessment Description list. '
+                           'Set its amount with a fee rule for the target group (for example Padre Garcia '
+                           'vs Non-Padre Garcia) instead of adding it here.')
     amt = _fee_description_amount(amount)
     existing = FeeDescription.query.filter(db.func.lower(FeeDescription.name) == name.lower()).first()
     if existing is not None:
@@ -1562,17 +1587,36 @@ def set_fee_description_active(actor, fee_description_id, active):
     fd = db.session.get(FeeDescription, int(fee_description_id))
     if fd is None:
         raise FinanceError('Fee description not found.')
+    if is_tuition(fd.name) and not active:
+        raise FinanceError('Tuition is built in and is always shown in the Assessment Description list.')
     fd.is_active, fd.updated_by, fd.updated_at = bool(active), actor.name, datetime.now()
     _audit('fee_description_show' if active else 'fee_description_hide', actor, details={'name': fd.name})
     return fd
 
 
+def delete_fee_description(actor, fee_description_id):
+    """Remove a name from the dropdown. Fee rules and official charges keep their own
+    description - only the dropdown entry is deleted."""
+    if actor.role != 'accounting':
+        raise FinanceError('Only accounting can delete fee descriptions.')
+    fd = db.session.get(FeeDescription, int(fee_description_id))
+    if fd is None:
+        raise FinanceError('Fee description not found.')
+    name = fd.name
+    db.session.delete(fd)
+    _audit('fee_description_delete', actor, details={'id': int(fee_description_id), 'name': name})
+    return name
+
+
 def check_fee_description(name, current=None):
     """The description chosen on the batch form must come from the list (or stay the
-    rule's current one when editing). Returns the stored spelling."""
+    rule's current one when editing). Returns the stored spelling. The built-in Tuition is
+    always accepted, even when Accounting has not created a fee description for it."""
     name = ' '.join((name or '').split())
     if current is not None and name == ' '.join(current.split()):
         return current
+    if name.lower() == TUITION_FEE_DESCRIPTION.lower():
+        return TUITION_FEE_DESCRIPTION
     fd = FeeDescription.query.filter(db.func.lower(FeeDescription.name) == name.lower(),
                                      FeeDescription.is_active.is_(True)).first()
     if fd is None:
@@ -1634,12 +1678,18 @@ def fee_rule_input(data, current_description=None):
 
 
 def _duplicate_rule(v, exclude_id=None):
-    sql = ("SELECT id FROM batch_assessments_log WHERE COALESCE(is_active, 1) = 1 AND LOWER(TRIM(description)) = LOWER(:d) "
-           "AND COALESCE(NULLIF(target_year, ''), 'All') = :y AND COALESCE(NULLIF(semester, ''), 'All') = :s "
+    # The built-in Tuition may be spelled differently on old rules ("tuition", "Tuition Fee"):
+    # they are the same fee, so two tuition rules for the same target are always refused.
+    if is_tuition(v['description']):
+        desc_sql, params = "LOWER(TRIM(description)) LIKE '%tuition%'", {}
+    else:
+        desc_sql, params = "LOWER(TRIM(description)) = LOWER(:d)", {'d': v['description']}
+    sql = ("SELECT id FROM batch_assessments_log WHERE COALESCE(is_active, 1) = 1 AND " + desc_sql +
+           " AND COALESCE(NULLIF(target_year, ''), 'All') = :y AND COALESCE(NULLIF(semester, ''), 'All') = :s "
            "AND COALESCE(NULLIF(course, ''), 'All') = :c AND COALESCE(NULLIF(year_level, ''), 'All') = :l "
            "AND COALESCE(NULLIF(scope, ''), 'All') = :sc")
-    params = {'d': v['description'], 'y': v['target_year'], 's': v['semester'], 'c': v['course'],
-              'l': v['year_level'], 'sc': v['scope']}
+    params.update({'y': v['target_year'], 's': v['semester'], 'c': v['course'],
+                   'l': v['year_level'], 'sc': v['scope']})
     if exclude_id:
         sql += " AND id <> :x"
         params['x'] = exclude_id
@@ -1750,6 +1800,24 @@ def set_fee_rule_active(actor, rule_id, active, reason=None):
            "WHERE id = :i", u=actor.name, i=rule_id)
     _audit('fee_rule_activate' if active else 'fee_rule_deactivate', actor,
            details={'id': rule_id, 'description': rule['description'], 'amount': rule['amount'], 'reason': reason or None})
+
+
+def delete_fee_rule(actor, rule_id):
+    """Delete a fee rule for good. Only a rule that never produced an official charge may be
+    deleted; a used rule is financial history, so it can only be deactivated."""
+    _require_accounting(actor)
+    rule = _fee_rule(rule_id)
+    used = _q("SELECT COUNT(*) FROM assessments WHERE batch_id = :b", b=rule_id).scalar() or 0
+    if used:
+        raise FinanceError('This fee rule is already on %d official charge(s), so it cannot be deleted. '
+                           'Deactivate it instead - existing charges are kept either way.' % used)
+    _q("DELETE FROM batch_assessments_log WHERE id = :i", i=rule_id)
+    _audit('fee_rule_delete', actor,
+           details={'id': rule_id, 'description': rule['description'], 'amount': rule['amount'],
+                    'target_year': rule.get('target_year'), 'semester': rule.get('semester'),
+                    'course': rule.get('course'), 'year_level': rule.get('year_level'),
+                    'scope': rule.get('scope')})
+    return rule
 
 
 def adjust_charge(actor, assessment_id, new_amount, reason, description=None):
