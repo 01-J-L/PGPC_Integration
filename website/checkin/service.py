@@ -441,11 +441,21 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
             synced['enrollment_year_level'] = (applicant.enrollment_year_level, student_year)
         if (applicant.enrollment_semester or '').strip() != (term.semester or '').strip():
             synced['enrollment_semester'] = (applicant.enrollment_semester, term.semester)
+    # 2026-12 QA: the values the per-term record is written with. `applicant` is the ORM row
+    # loaded BEFORE the raw UPDATE below, so its year level / semester could be the stale ones.
+    record_year = student_year if finalized else applicant.enrollment_year_level
+    record_semester = term.semester if finalized else applicant.enrollment_semester
     cur = _raw_cursor()
     try:
         if synced:
             cur.execute("UPDATE applicants SET enrollment_year_level = %s, enrollment_semester = %s WHERE applicant_id = %s",
                         (student_year, term.semester, applicant.applicant_id))
+        # 2026-12 QA: the student is enrolled in THIS term's academic year (a new student's
+        # application could still carry the school year they applied for)
+        if (applicant.academic_year or '').strip() != (term.year_name or '').strip():
+            synced['academic_year'] = (applicant.academic_year, term.year_name)
+            cur.execute("UPDATE applicants SET academic_year = %s WHERE applicant_id = %s",
+                        (term.year_name, applicant.applicant_id))
         # A. section: explicit choice > the registration form's block section > keep / auto-assign
         section_id = None
         if manual_section_id not in (None, '', 'None'):
@@ -499,7 +509,7 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
                        ON DUPLICATE KEY UPDATE enrollment_status = 'Enrolled',
                            year_level = COALESCE(VALUES(year_level), year_level),
                            enrollment_semester = COALESCE(VALUES(enrollment_semester), enrollment_semester)""",
-                    (applicant.student_user_id, term.id, applicant.enrollment_year_level, applicant.enrollment_semester))
+                    (applicant.student_user_id, term.id, record_year, record_semester))
     finally:
         cur.close()
 

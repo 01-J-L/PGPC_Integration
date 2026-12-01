@@ -1025,10 +1025,6 @@ def admin_toggle_academic_term(term_id):
                 # Logic: Only move students who are currently 'Enrolled'.
                 # 'Dropped' and 'Not Enrolled' students are ignored by the WHERE clause.
 
-                cursor.execute("SELECT COUNT(*) as count FROM applicants WHERE application_status = 'Enrolled'")
-                count_check = cursor.fetchone()
-                print(f"DEBUG: Attempting to move {count_check['count']} Enrolled students to Eligible.")
-                
                 cursor.execute("""
                     UPDATE applicants 
                     SET application_status = 'Eligible for Enrollment', 
@@ -1037,13 +1033,13 @@ def admin_toggle_academic_term(term_id):
                     WHERE application_status = 'Enrolled'
                 """)
 
-                print(f"DEBUG: Rows updated: {cursor.rowcount}")
+                moved = cursor.rowcount
                 
                 # Activate the new term
                 cursor.execute("UPDATE academic_terms SET is_active = FALSE")
                 cursor.execute("UPDATE academic_terms SET is_active = TRUE WHERE id = %s", (term_id,))
                 
-                flash(f"Term opened. {cursor.rowcount} student(s) moved to 'Eligible for Enrollment'.", "success")
+                flash(f"Term opened. {moved} student(s) moved to 'Eligible for Enrollment'.", "success")
 
             elif action == 'close':
                 # 2. CLOSING/REVERTING A TERM
@@ -10494,6 +10490,13 @@ def submit_enrollment(applicant_id):
         
         db_student_type_str = 'Existing' if student_type_val == 'old' else 'New'
         update_values.extend([db_student_type_str, year_level, semester, program_choice, datetime.datetime.now()])
+        # 2026-12 QA: record the academic year the student is enrolling in (the active term), as
+        # the re-enrollment does. Applicants keep the year of their APPLICATION otherwise, so a
+        # freshman who applied in 2026-2027 but enrolls in 2027-2028 was listed and filtered
+        # under the wrong school year.
+        if _active:
+            update_clauses.append("academic_year = %s")
+            update_values.append(_active['year_name'])
 
         if section_id_to_update:
             update_clauses.append("section_id = %s")
