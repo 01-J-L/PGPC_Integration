@@ -214,10 +214,13 @@ def phase2_checks():
             check("program subjects screen renders", resp.status_code == 200, f"got {resp.status_code}")
 
         resp = client.get("/faculty/manage-programs")
-        check("manage-programs links to Subjects",
-              resp.status_code == 200 and b"Subjects" in resp.data, f"got {resp.status_code}")
+        check("manage-programs renders the registrar curriculum read-only",
+              resp.status_code == 200 and b"read-only copy" in resp.data, f"got {resp.status_code}")
+        check("faculty cannot add or import curricula",
+              b"Add New Program" not in resp.data and b"Import Curriculum" not in resp.data,
+              "an authoring form was rendered")
 
-        # Dean is not the superadmin, so the destructive force-delete is hidden.
+        # Curriculum authoring lives in /admin/curriculum only.
         check("force delete hidden from a dean",
               b"Force Delete" not in resp.data, "button was rendered")
 
@@ -229,8 +232,8 @@ def phase2_checks():
         client.post("/admin-load/login", data={"email": "sm_super", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/manage-programs")
-        check("force delete available to superadmin",
-              resp.status_code == 200 and b"Force Delete" in resp.data, f"got {resp.status_code}")
+        check("superadmin also gets the read-only curriculum view",
+              resp.status_code == 200 and b"Force Delete" not in resp.data, f"got {resp.status_code}")
         check("grading-admin approvals entry gone from sidebar",
               b"grading-admin/approvals" not in resp.data, "stale link still present")
 

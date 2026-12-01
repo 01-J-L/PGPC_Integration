@@ -3,10 +3,10 @@
 from flask import Blueprint, render_template, flash, redirect, url_for, jsonify, request, session, current_app
 from flask_login import login_required, logout_user, current_user
 from website import db, mail
-from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade
+from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
 
-from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SubstitutionRequestForm, SystemSettingsForm, EditProfileForm, ProgramForm, FileUploadForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
+from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SubstitutionRequestForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
 
 from website.curriculum.service import normalize_code
 from website.faculty.scheduling import (
@@ -25,7 +25,6 @@ from datetime import datetime, time, timedelta
 from collections import defaultdict
 from sqlalchemy import func, and_, or_, text
 from sqlalchemy.orm import joinedload
-import pandas as pd
 from flask_mail import Message
 import json
 from flask import send_file, send_from_directory
@@ -2607,102 +2606,56 @@ def print_all_schedules():
 
     return render_template('faculty/print_schedule.html', all_faculty_data=all_faculty_data, department_name=department_name)
 
-@main.route('/manage-programs', methods=['GET', 'POST'])
+@main.route('/manage-programs')
 @login_required
 def manage_programs():
+    """Read-only mirror of the Admission / Registrar curriculum.
+
+    Programs and curricula are created, imported and activated in
+    /admin/curriculum. The faculty side only displays that source of truth so
+    the two systems can never disagree about what a program contains.
+    """
     if current_user.role not in ('dean', 'admin', 'superadmin'):
         flash('You do not have permission to access this page.', 'error')
         return redirect(url_for('faculty_main.dashboard'))
 
-    program_form = ProgramForm()
-    upload_form = FileUploadForm()
+    from website.curriculum import service as curriculum_service
 
-    # --- Logic for Adding a New Program ---
-    if program_form.validate_on_submit() and program_form.submit.data:
-        existing_program = Program.query.filter_by(program_code=program_form.program_code.data).first()
-        if existing_program:
-            flash('A program with this code already exists.', 'error')
-        else:
-            new_program = Program(program_code=program_form.program_code.data, program_name=program_form.program_name.data)
-            db.session.add(new_program)
-            db.session.commit()
-            flash('New program has been added successfully.', 'success')
-        return redirect(url_for('faculty_main.manage_programs'))
-
-    # --- Logic for Importing a Curriculum File ---
-    if upload_form.validate_on_submit() and upload_form.submit.data:
-        file = upload_form.file.data
-        try:
-            df = pd.read_excel(file)
-            required_columns = ['PROGRAM_CODE', 'YEAR', 'SEMESTER', 'COURSE_CODE', 'COURSE_DESCRIPTION', 'UNITS']
-            if not all(col in df.columns for col in required_columns):
-                flash('The uploaded Excel file is missing one or more required columns. Please use the correct template.', 'error')
-                return redirect(url_for('faculty_main.manage_programs'))
-
-            courses_added = 0
-            for index, row in df.iterrows():
-                prog_key = str(row['PROGRAM_CODE']).strip()
-                # Match by program_code OR program_id (case-insensitive) so programs
-                # created by either the admission or the faculty admin resolve to the same row.
-                program = Program.query.filter(
-                    db.or_(
-                        db.func.lower(Program.program_code) == prog_key.lower(),
-                        db.func.lower(Program.id) == prog_key.lower()
-                    )
-                ).first()
-                if not program:
-                    flash(f"Error on row {index + 2}: Program '{prog_key}' not found. Please add it on the 'Manage Programs' page first.", 'error')
-                    continue
-
-                existing_course = Course.query.filter_by(program_id=program.id, course_code=row['COURSE_CODE']).first()
-                if existing_course:
-                    continue
-
-                new_course = Course(
-                    program_id=program.id, year=row['YEAR'], semester=row['SEMESTER'],
-                    course_code=row['COURSE_CODE'], course_description=row['COURSE_DESCRIPTION'],
-                    units=row['UNITS']
-                )
-                db.session.add(new_course)
-                courses_added += 1
-
-                # SYNC to the admission system's tables so both admins see the same curriculum.
-                course_desc = str(row['COURSE_DESCRIPTION']).strip()
-                course_code = str(row['COURSE_CODE']).strip().upper()
-
-                # 1. program_courses -> shown on the admission program form & website program page
-                if not ProgramCourse.query.filter_by(program_id=program.id, course_code=course_code).first():
-                    db.session.add(ProgramCourse(
-                        program_id=program.id,
-                        course_code=course_code,
-                        course_name=str(row['COURSE_NAME']).strip() if 'COURSE_NAME' in row else course_desc,
-                        course_description=course_desc,
-                    ))
-
-                # 2. subjects -> used by admission enrollment / grades / Manage Subjects
-                if not Subject.query.filter_by(subject_code=course_code).first() and not Subject.query.filter_by(program_id=program.id, subject_title=course_desc).first():
-                    db.session.add(Subject(
-                        program_id=program.id,
-                        subject_code=course_code,
-                        subject_title=course_desc,
-                        units=int(float(row['UNITS'])),
-                        semester=int(row['SEMESTER']),
-                        year_level=int(row['YEAR']),
-                    ))
-
-            db.session.commit()
-            flash(f'Successfully imported {courses_added} new courses.', 'success')
-        except Exception as e:
-            db.session.rollback()
-            flash(f'An error occurred while processing the file: {e}', 'error')
-        return redirect(url_for('faculty_main.manage_programs'))
-            
     programs = Program.query.order_by(Program.program_code).all()
-    # Pass both forms to the template
-    return render_template('faculty/program_management.html', title='Manage Programs', programs=programs, form=program_form, upload_form=upload_form)
-            
-    programs = Program.query.order_by(Program.program_code).all()
-    return render_template('faculty/program_management.html', title='Manage Programs', programs=programs, form=form)
+    selected = (request.args.get('program') or '').strip()
+
+    rows = []
+    for program in programs:
+        if selected and program.id != selected:
+            continue
+        versions = (program.curriculum_versions
+                    .order_by(CurriculumVersion.effective_academic_year.desc(),
+                              CurriculumVersion.id.desc())
+                    .all())
+        rows.append((program, [(v, curriculum_service.version_summary(v)) for v in versions]))
+
+    return render_template('faculty/program_management.html', title='Manage Programs',
+                           rows=rows, programs=programs, selected=selected)
+
+
+@main.route('/manage-programs/curriculum/<int:version_id>')
+@login_required
+def view_program_curriculum(version_id):
+    """Read-only view of one curriculum version owned by the registrar."""
+    if current_user.role not in ('dean', 'admin', 'superadmin'):
+        flash('You do not have permission to access this page.', 'error')
+        return redirect(url_for('faculty_main.dashboard'))
+
+    from website.curriculum import service as curriculum_service
+    from website.models import SEMESTER_LABELS, YEAR_LABELS
+
+    version = CurriculumVersion.query.get_or_404(version_id)
+    return render_template('faculty/curriculum_view.html',
+                           title=f'{version.name} - Curriculum',
+                           version=version,
+                           terms=curriculum_service.grouped_subjects(version),
+                           summary=curriculum_service.version_summary(version),
+                           semesters=SEMESTER_LABELS, years=YEAR_LABELS)
 
 @main.route('/edit-program/<program_id>', methods=['GET', 'POST'])
 @login_required
