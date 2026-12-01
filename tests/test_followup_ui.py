@@ -82,7 +82,7 @@ def test_accounting_approves_its_checklist_line(app, client, dbx, world, fees, a
     assert 'Promissory note on file' in page and 'Checklist Approvals' in page        # registrar sees who and where
     login_as(client, 'accounting', name='Acct One')
     page = client.get('/admin/enrollment-checkin/approvals').get_data(as_text=True)
-    assert 'Enrollment Assessments' in page                                          # accounting's own sidebar
+    assert 'sb-label">Assessments' in page and 'sb-label">Financial Exceptions' in page   # accounting's own sidebar
     assert ('appr-%d-acct_docs_test' % s['applicant_id']) in page and 'Promissory note on file' in page
     client.post('/admin/enrollment-checkin/%d/items/acct_docs_test/approve' % s['applicant_id'],
                 data={'term_id': world['t1'], 'notes': 'PN signed'})

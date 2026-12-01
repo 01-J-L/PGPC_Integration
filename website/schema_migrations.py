@@ -166,6 +166,24 @@ def _create_and_seed_fee_descriptions(cur):
     return _create_model_tables(['fee_descriptions'])(cur) + [FEE_DESCRIPTION_SEED_SQL]
 
 
+# 2026-12: give each existing fee description the amount of its most recent fee rule, so the
+# Amount field of the batch assessment form can pre-fill it. Only descriptions still at 0 are
+# touched, so re-running the migration never overwrites an amount Accounting has edited.
+FEE_DESCRIPTION_AMOUNT_SEED_SQL = (
+    "UPDATE fee_descriptions fd SET fd.amount = COALESCE(("
+    "SELECT r.amount FROM batch_assessments_log r "
+    "WHERE LOWER(TRIM(r.description)) = LOWER(TRIM(fd.name)) AND r.amount > 0 "
+    "ORDER BY r.created_at DESC, r.id DESC LIMIT 1), 0) "
+    "WHERE fd.amount = 0")
+
+
+def _seed_fee_description_amounts(cur):
+    cur.execute(_COLUMN_EXISTS, ('fee_descriptions', 'amount'))
+    if not cur.fetchone():                       # the column step did not run yet
+        return []
+    return [FEE_DESCRIPTION_AMOUNT_SEED_SQL]
+
+
 _INDEX_EXISTS = ("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
                  "AND TABLE_NAME = %s AND INDEX_NAME = %s")
 
@@ -459,6 +477,26 @@ MIGRATIONS = [
                            "+ (SELECT COUNT(*) FROM cash_reconciliations)"),
         'rollback': ["DROP TABLE IF EXISTS `cash_reconciliations`", "DROP TABLE IF EXISTS `financial_exceptions`",
                      "DROP TABLE IF EXISTS `down_payment_requirements`"],
+    },
+    {
+        'id': '0017_fee_description_amount',
+        'description': ("2026-12: fee_descriptions.amount - the saved amount of each fee description, shown in and "
+                        "used to pre-fill the Amount field of the batch assessment form. Existing descriptions are "
+                        "seeded with the amount of their most recent fee rule. Defaulted column only; no "
+                        "existing row is deleted."),
+        'steps': [_add_column('fee_descriptions', 'amount', "DECIMAL(12,2) NOT NULL DEFAULT 0.00")],
+        'build': _seed_fee_description_amounts,
+        'rollback_guard': "SELECT COUNT(*) FROM fee_descriptions WHERE amount <> 0",
+        'rollback': ["ALTER TABLE `fee_descriptions` DROP COLUMN `amount`"],
+    },
+    {
+        'id': '0018_down_payment_rules',
+        'description': ("2026-12: down_payment_rules - the minimum enrollment down payment Accounting sets "
+                        "on the Assessments page, targeted by academic year / semester / program / year level. "
+                        "Paying it lets the Registrar enroll the student. New table only; no existing row is changed."),
+        'build': _create_model_tables(['down_payment_rules']),
+        'rollback_guard': "SELECT COUNT(*) FROM down_payment_rules",
+        'rollback': ["DROP TABLE IF EXISTS `down_payment_rules`"],
     },
 ]
 

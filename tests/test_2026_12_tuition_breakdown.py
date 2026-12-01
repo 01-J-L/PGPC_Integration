@@ -503,3 +503,30 @@ def test_K_earlier_payments_to_a_specific_fee_keep_their_allocation(app, client,
     assert row == {'amount_paid': D('500.00'), 'status': 'paid'}
     sm = summ(app, s, world)
     assert sm['remaining'] == D('16500.00') and sm['unapplied_credit'] == 0
+
+
+# ---------------------------------------------------------------------------- L
+# 2026-12: a fee added AFTER the Tuition Fee is already on the student's official assessment
+# joins that same term account - no separate payment section; the Reg. Form still itemizes it.
+def test_L_fee_added_after_enrollment_joins_the_existing_tuition_account(app, client, dbx, world, full_fees):
+    s = enrolled(client, dbx, world)
+    before = summ(app, s, world)
+    dbx.x("INSERT IGNORE INTO fee_descriptions (name, is_active, created_by) VALUES ('Library Fee', 1, 'test')")
+    try:
+        run(app, lambda: fin().create_fee_rule(A(*ACCT), {
+            'description': 'Library Fee', 'amount': '700', 'academic_year': 'All', 'semester': '1st Semester',
+            'course': world['title'], 'year_level': '1st Year', 'scope': ''}))
+        sm = summ(app, s, world)
+        assert sm['total_assessment'] == before['total_assessment'] + D('700.00') == D('17700.00')
+        assert ('Library Fee', D('700.00')) in sm['other_items']
+        # cashier: still ONE item, recorded under the Tuition Fee, with the new combined balance
+        opts = options(cashier_page(client, s))
+        assert len(opts) == 1 and opts[0].startswith('Tuition Fee (incl. other assessment fees)')
+        assert '₱17,700.00' in opts[0]
+        # Reg. Form: the new fee separate, the total combined
+        login_as(client, 'registrar', name='Reg One')
+        html = client.get('/admin/registration/forms/%d/print' % s['form_id']).get_data(as_text=True)
+        assert 'Library Fee' in html and 'data-fee="total">17,700.00<' in html
+    finally:
+        dbx.x("DELETE FROM batch_assessments_log WHERE description='Library Fee' AND course=%s", (world['title'],))
+        dbx.x("DELETE FROM fee_descriptions WHERE name='Library Fee'")

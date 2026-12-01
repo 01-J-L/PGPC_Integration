@@ -151,9 +151,25 @@ def add_fee_description():
     if session.get('user_role') not in VIEW_ROLES:
         return redirect(url_for('auth.admin_login'))
     try:
-        fd, created = service.add_fee_description(_actor(), request.form.get('name'))
+        fd, created = service.add_fee_description(_actor(), request.form.get('name'), request.form.get('amount'))
         db.session.commit()
-        flash(f'"{fd.name}" {"added to" if created else "is back in"} the fee descriptions.', 'success')
+        flash(f'"{fd.name}" {service.peso(fd.amount)} {"added to" if created else "is back in"} the fee descriptions.', 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return redirect(url_for('auth.create_batch_assessment') + '#fee-descriptions')
+
+
+@finance.route('/fee-descriptions/<int:fd_id>/amount', methods=['POST'])
+def update_fee_description_amount(fd_id):
+    """Accounting edits the saved amount of a fee description (it pre-fills the Amount field
+    of Add New Assessment; the fee rules keep their own amounts)."""
+    if session.get('user_role') not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        fd = service.set_fee_description_amount(_actor(), fd_id, request.form.get('amount'))
+        db.session.commit()
+        flash(f'The amount of "{fd.name}" is now {service.peso(fd.amount)}.', 'success')
     except FinanceError as e:
         db.session.rollback()
         flash(' '.join(e.messages), 'danger')

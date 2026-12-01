@@ -789,6 +789,30 @@ class DownPaymentRequirement(db.Model):
     __table_args__ = (db.UniqueConstraint('academic_term_id', 'scope_key', name='uq_dp_requirement_target'), _INNODB)
 
 
+class DownPaymentRule(db.Model):
+    """2026-12: the minimum enrollment down payment Accounting sets on the Assessments page.
+
+    A student who is still enrolling must pay at least this amount before the Registrar can
+    check them in (no separate verification). Targeted like a fee rule - academic year,
+    semester, program (course) and year level; a blank/'All' field matches everything.
+    The most specific active rule applies to an enrollment."""
+    __tablename__ = 'down_payment_rules'
+
+    id = db.Column(db.Integer, primary_key=True)
+    target_year = db.Column(db.String(50), nullable=False, default='All', server_default='All')
+    semester = db.Column(db.String(50), nullable=False, default='All', server_default='All')
+    course = db.Column(db.String(255), nullable=False, default='All', server_default='All')
+    year_level = db.Column(db.String(50), nullable=False, default='All', server_default='All')
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.text('1'))
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)
+
+
 class FinancialException(db.Model):
     """2026-12: an authorized financial exception for one student's enrollment (term).
 
@@ -843,7 +867,8 @@ class CashReconciliation(db.Model):
     __table_args__ = (db.UniqueConstraint('collection_date', 'cashier_username', name='uq_reconciliation_day_cashier'), _INNODB)
 
 
-FINANCE_2026_12_TABLES = ['down_payment_requirements', 'financial_exceptions', 'cash_reconciliations']
+FINANCE_2026_12_TABLES = ['down_payment_rules', 'down_payment_requirements', 'financial_exceptions',
+                          'cash_reconciliations']
 
 
 # =========================================================
@@ -1077,11 +1102,16 @@ AUDIT_2026_TABLES = ['down_payment_guards', 'payment_revisions', 'form_drafts', 
 
 class FeeDescription(db.Model):
     """Names Accounting allows for fee rules ("Tuition Fee", "Laboratory Fee", ...).
-    Hidden names stay for history; existing rules and charges are never renamed."""
+    Hidden names stay for history; existing rules and charges are never renamed.
+
+    2026-12: `amount` is the fee's saved amount, used to fill in (and pre-fill) the Amount
+    field of the batch assessment form. It is editable by Accounting and never rewrites a
+    fee rule or an official charge by itself - each rule still has its own amount."""
     __tablename__ = 'fee_descriptions'
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(150), nullable=False, unique=True)
+    amount = db.Column(db.Numeric(12, 2), nullable=False, default=0, server_default=_sa.text('0'))
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=_sa.text('1'))
     created_by = db.Column(db.String(150), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())

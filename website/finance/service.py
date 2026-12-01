@@ -729,6 +729,21 @@ def check_policy(student_user_id, term_id, s=None):
     only Accounting's clearance (or the Registrar's approval override) applies."""
     s = s or summary(student_user_id, term_id)
     pol = get_policy()
+    deferral = active_deferral(student_user_id, term_id)
+
+    def deferred(why):
+        if deferral is None:
+            return False, why
+        return True, '%s: %s #%s authorized by %s (not a payment).' % (why.rstrip('.'), deferral['label'], deferral['id'], deferral['by'])
+    # 2026-12: the minimum down payment set on the Assessments page is THE enrollment
+    # requirement, whatever the legacy payment policy says. A recorded down payment counts
+    # at once (no separate verification); paying it lets the Registrar enroll the student.
+    dp_rule = required_down_payment(student_user_id, term_id)
+    if dp_rule is not None and dp_rule.get('source') == 'rule':
+        counted = s.get('enrollment_paid', s['payments']) + s['discounts']
+        ok = counted >= dp_rule['amount']
+        why = f'{peso(counted)} paid of the {peso(dp_rule["amount"])} down payment.'
+        return (True, why) if ok else deferred(why)
     if pol['mode'] == 'clearance':
         # Accounting's explicit decision; it does not depend on a generated assessment.
         row = _q("SELECT is_approved_by_accounting FROM student_enrollment_records WHERE student_user_id = :s AND academic_term_id = :t",
@@ -737,12 +752,6 @@ def check_policy(student_user_id, term_id, s=None):
         return ok, ('Accounting has cleared the student.' if ok else 'Waiting for accounting clearance.')
     counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
     note = ' (verified payments only)' if pol['require_verification'] else ''
-    deferral = active_deferral(student_user_id, term_id)
-
-    def deferred(why):
-        if deferral is None:
-            return False, why
-        return True, '%s: %s #%s authorized by %s (not a payment).' % (why.rstrip('.'), deferral['label'], deferral['id'], deferral['by'])
     if s['assessment'] is None and pol['mode'] == 'full':
         return deferred(ASSESSMENT_NOT_GENERATED + ': the official assessment is generated at enrollment, so the '
                         '"Full payment" policy cannot be met before it. Accounting should switch the enrollment '
@@ -773,6 +782,20 @@ def enrollment_requirement(student_user_id, term_id, s=None):
     paid = counted + s['discounts']
     required = still = None
     deferral = active_deferral(student_user_id, term_id)
+    # 2026-12: the minimum set on the Assessments page wins over the legacy policy.
+    dp_rule = required_down_payment(student_user_id, term_id)
+    if dp_rule is not None and dp_rule.get('source') == 'rule':
+        recorded = s.get('enrollment_paid', s['payments']) + s['discounts']
+        required = dp_rule['amount']
+        still = max(required - recorded, money(0))
+        msg = ('Down payment of %s is complete.' % peso(required) if still == 0 else
+               'Pay at least %s at the Cashier before you can be enrolled (still to pay: %s).'
+               % (peso(required), peso(still)))
+        if deferral is not None and still:
+            msg += ' Your payment requirement is deferred (%s), so it does not stop your enrollment.' % deferral['label'].lower()
+        return {'mode': 'minimum', 'label': 'Enrollment down payment', 'ok': still == 0, 'why': why,
+                'required': required, 'paid': recorded, 'still_to_pay': None if still == 0 else still,
+                'message': msg, 'verified_only': False, 'deferral': deferral}
     if pol['mode'] == 'minimum':
         req = required_down_payment(student_user_id, term_id)
         if req is not None:
@@ -1127,6 +1150,12 @@ def record_down_payment(actor, applicant_id, term_id, amount, payment_date, meth
     # 2026-12: when no Tuition Fee is set up yet the payment is still accepted and kept as an
     # unapplied advance payment ("Tuition Fee Not Yet Set") until a valid assessment exists.
     check_down_payment_amount(amt, *tuition_ceiling(app['student_user_id'], applicant_id, term))
+    # 2026-12: when Accounting set a minimum on the Assessments page, the cashier collects at
+    # least that amount, so paying the down payment always lets the Registrar enroll the student.
+    req = required_down_payment(app['student_user_id'], term.id)
+    if req is not None and req.get('source') == 'rule' and amt < req['amount']:
+        raise FinanceError('The minimum enrollment down payment for %s %s is %s. Enter at least that amount.'
+                           % (term.year_name, term.semester, peso(req['amount'])))
     note = (remark or '').strip()
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
              "VALUES (:s, NULL, :amt, :d, :m, :r, :o, :c)", s=applicant_id, amt=amt, d=pdate, m=method,
@@ -1282,8 +1311,22 @@ def fee_descriptions(include_hidden=False):
     return q.order_by(FeeDescription.name).all()
 
 
-def add_fee_description(actor, name):
-    """Accounting adds a name to the dropdown. A hidden name with the same spelling is shown again."""
+def _fee_description_amount(value, label='fee amount'):
+    """The saved amount of a fee description: whole pesos, empty means 0 (not set yet)."""
+    if value in (None, ''):
+        return Decimal('0.00')
+    amt = whole_money(value, label)
+    if amt < 0:
+        raise FinanceError('The %s cannot be negative.' % label)
+    if amt > Decimal('99999999.99'):
+        raise FinanceError('The %s is too large.' % label)
+    return amt
+
+
+def add_fee_description(actor, name, amount=None):
+    """Accounting adds a name (and its saved amount) to the dropdown. A hidden name with the
+    same spelling is shown again. The amount only fills in the batch assessment form; it does
+    not change any fee rule or charge by itself."""
     if actor.role != 'accounting':
         raise FinanceError('Only accounting can add fee descriptions.')
     name = ' '.join((name or '').split())
@@ -1291,18 +1334,38 @@ def add_fee_description(actor, name):
         raise FinanceError('Enter the fee description.')
     if len(name) > 150:
         raise FinanceError('The fee description is too long (150 characters at most).')
+    amt = _fee_description_amount(amount)
     existing = FeeDescription.query.filter(db.func.lower(FeeDescription.name) == name.lower()).first()
     if existing is not None:
         if existing.is_active:
             raise FinanceError(f'"{existing.name}" is already in the list.')
         existing.is_active, existing.updated_by, existing.updated_at = True, actor.name, datetime.now()
-        _audit('fee_description_show', actor, details={'name': existing.name})
+        if amount not in (None, ''):
+            existing.amount = amt
+        _audit('fee_description_show', actor, details={'name': existing.name, 'amount': money(existing.amount)})
         return existing, False
-    fd = FeeDescription(name=name, is_active=True, created_by=actor.name, created_at=datetime.now())
+    fd = FeeDescription(name=name, amount=amt, is_active=True, created_by=actor.name, created_at=datetime.now())
     db.session.add(fd)
     db.session.flush()
-    _audit('fee_description_add', actor, details={'name': name})
+    _audit('fee_description_add', actor, details={'name': name, 'amount': amt})
     return fd, True
+
+
+def set_fee_description_amount(actor, fee_description_id, amount):
+    """Accounting changes a fee description's saved amount. Recorded in the audit log; fee
+    rules and official charges keep their own amounts (change those on the fee rule)."""
+    if actor.role != 'accounting':
+        raise FinanceError('Only accounting can change fee descriptions.')
+    fd = db.session.get(FeeDescription, int(fee_description_id))
+    if fd is None:
+        raise FinanceError('Fee description not found.')
+    amt = _fee_description_amount(amount)
+    before = money(fd.amount)
+    if amt == before:
+        raise FinanceError('The amount is unchanged.')
+    fd.amount, fd.updated_by, fd.updated_at = amt, actor.name, datetime.now()
+    _audit('fee_description_amount', actor, details={'id': fd.id, 'name': fd.name, 'before': before, 'after': amt})
+    return fd
 
 
 def set_fee_description_active(actor, fee_description_id, active):
@@ -1567,20 +1630,144 @@ def student_program_id(student_user_id, term_id):
               "WHERE a.student_user_id = :s ORDER BY a.applicant_id DESC LIMIT 1", s=student_user_id).scalar()
 
 
+# --- 2026-12: the minimum enrollment down payment set on the Assessments page -----------
+
+DP_RULE_TARGETS = ('target_year', 'semester', 'course', 'year_level')
+
+
+def _dp_all(value):
+    """Normalise a rule target: blank / 'All' / 'None' means 'matches everything'."""
+    v = (value or '').strip()
+    return 'All' if not v or v.lower() in ('all', 'none', 'null') else v
+
+
+def _dp_target_specificity(rule):
+    return sum(1 for k in DP_RULE_TARGETS if _dp_all(getattr(rule, k)) != 'All')
+
+
+def down_payment_rules(include_inactive=True):
+    """Accounting's down payment rules, active first."""
+    from website.models import DownPaymentRule as R
+    q = R.query
+    if not include_inactive:
+        q = q.filter(R.is_active.is_(True))
+    return q.order_by(R.is_active.desc(), R.id.desc()).all()
+
+
+def save_down_payment_rule(actor, data):
+    """Add a minimum down payment rule. One rule per exact target; change its amount instead."""
+    from website.models import DownPaymentRule as R
+    _require_accounting(actor, 'set the enrollment down payment')
+    amount = whole_money(data.get('amount'), 'minimum down payment')
+    if amount <= 0:
+        raise FinanceError('The minimum down payment must be greater than zero.')
+    vals = {'target_year': _dp_all(data.get('academic_year') or data.get('target_year')),
+            'semester': _dp_all(data.get('semester')),
+            'course': _dp_all(data.get('course')),
+            'year_level': _dp_all(data.get('year_level'))}
+    existing = R.query.filter_by(**vals).first()
+    if existing is not None:
+        raise FinanceError('A down payment rule for this exact target already exists (%s%s). '
+                           'Change its amount in the list instead of adding a duplicate.'
+                           % (peso(existing.amount), '' if existing.is_active else ', inactive'))
+    row = R(amount=amount, is_active=True, created_by=actor.name, created_at=datetime.now(), **vals)
+    db.session.add(row)
+    db.session.flush()
+    _audit('down_payment_rule_create', actor, details={'id': row.id, 'amount': amount, 'target': vals})
+    return row
+
+
+def update_down_payment_rule_amount(actor, rule_id, amount):
+    """Change the minimum down payment of an existing rule (audited)."""
+    from website.models import DownPaymentRule as R
+    _require_accounting(actor, 'change the enrollment down payment')
+    row = db.session.get(R, int(rule_id))
+    if row is None:
+        raise FinanceError('Down payment rule not found.')
+    new = whole_money(amount, 'minimum down payment')
+    if new <= 0:
+        raise FinanceError('The minimum down payment must be greater than zero.')
+    before = money(row.amount)
+    if new != before:
+        row.amount, row.updated_by, row.updated_at = new, actor.name, datetime.now()
+        _audit('down_payment_rule_amount', actor, details={'id': row.id, 'before': before, 'after': new})
+    db.session.flush()
+    return row
+
+
+def set_down_payment_rule_active(actor, rule_id, active):
+    """Deactivate/activate a rule. Deactivated rules are kept for history."""
+    from website.models import DownPaymentRule as R
+    _require_accounting(actor, 'change the enrollment down payment')
+    row = db.session.get(R, int(rule_id))
+    if row is None:
+        raise FinanceError('Down payment rule not found.')
+    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, datetime.now()
+    _audit('down_payment_rule_activate' if active else 'down_payment_rule_deactivate', actor,
+           details={'id': row.id, 'amount': money(row.amount)})
+    db.session.flush()
+    return row
+
+
+def _student_dp_target(student_user_id, term):
+    """(academic year, semester, program title, year label) of the student's enrollment."""
+    form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term.id).first()
+    if form is not None:
+        return (term.year_name, term.semester, form.program.title if form.program else None,
+                YEAR_LABELS.get(form.year_level))
+    row = _q("""SELECT a.program_choice, a.enrollment_year_level, p.title
+                FROM applicants a LEFT JOIN programs p ON TRIM(p.title) = TRIM(a.program_choice)
+                WHERE a.student_user_id = :s ORDER BY a.applicant_id DESC LIMIT 1""",
+             s=student_user_id).mappings().first()
+    if not row:
+        return (term.year_name, term.semester, None, None)
+    return (term.year_name, term.semester, row['title'] or row['program_choice'], row['enrollment_year_level'])
+
+
+def _dp_rule_matches(rule, year, semester, course, year_level):
+    def ok(value, want):
+        v = _dp_all(value)
+        return v == 'All' or (want is not None and str(v).strip().lower() == str(want).strip().lower())
+    return (ok(rule.target_year, year) and ok(rule.semester, semester) and
+            ok(rule.course, course) and ok(rule.year_level, year_level))
+
+
+def matching_down_payment_rule(student_user_id, term):
+    """The most specific ACTIVE down payment rule for this enrollment, or None.
+    More target fields set wins; ties go to the newest rule."""
+    from website.models import DownPaymentRule as R
+    year, semester, course, year_level = _student_dp_target(student_user_id, term)
+    best, best_score = None, -1
+    for r in R.query.filter_by(is_active=True).order_by(R.id).all():
+        if not _dp_rule_matches(r, year, semester, course, year_level):
+            continue
+        score = _dp_target_specificity(r)
+        if score >= best_score:
+            best, best_score = r, score
+    return best
+
+
 def required_down_payment(student_user_id, term_id):
-    """The down payment required of this student for the term: the most specific ACTIVE
-    requirement (student > program > term), else the policy's minimum. Returns
-    {'amount', 'source', 'requirement_id'} or None when nothing is configured."""
+    """The down payment required of this student for the term.
+
+    Order: the minimum set on the Assessments page (most specific rule) > the older
+    per-student / per-program / per-term requirement > the payment policy's minimum.
+    Returns {'amount', 'source', 'requirement_id', 'rule_id'} or None when nothing is set."""
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    if term is not None:
+        rule = matching_down_payment_rule(student_user_id, term)
+        if rule is not None:
+            return {'amount': money(rule.amount), 'source': 'rule', 'requirement_id': None, 'rule_id': rule.id}
     from website.models import DownPaymentRequirement as R
     rows = {r.scope_key: r for r in R.query.filter_by(academic_term_id=term_id, is_active=True).all()}
     prog = student_program_id(student_user_id, term_id)
     for key, label in (('student:%s' % student_user_id, 'student'), ('program:%s' % prog, 'program'), ('term', 'term')):
         r = rows.get(key)
         if r is not None:
-            return {'amount': money(r.amount), 'source': label, 'requirement_id': r.id}
+            return {'amount': money(r.amount), 'source': label, 'requirement_id': r.id, 'rule_id': None}
     pol = get_policy()
     if pol['min_down_payment'] is not None:
-        return {'amount': pol['min_down_payment'], 'source': 'policy', 'requirement_id': None}
+        return {'amount': pol['min_down_payment'], 'source': 'policy', 'requirement_id': None, 'rule_id': None}
     return None
 
 

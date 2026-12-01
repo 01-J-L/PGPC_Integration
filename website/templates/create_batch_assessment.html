@@ -24,17 +24,17 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div class="md:col-span-2">
                     <label for="description" class="block text-sm font-medium text-gray-700 mb-1">Assessment Description</label>
-                    <select id="description" name="description" required
+                    <select id="description" name="description" required onchange="fillAmountFromDescription(this)"
                         class="w-full px-4 py-2 border border-gray-300 bg-white rounded-button focus:ring-primary focus:border-primary">
-                        <option value="">-- Choose a fee --</option>
-                        {% for fd in fee_descriptions %}<option value="{{ fd.name }}">{{ fd.name }}</option>{% endfor %}
+                        <option value="" data-amount="">-- Choose a fee --</option>
+                        {% for fd in fee_descriptions %}<option value="{{ fd.name }}" data-amount="{{ fd.amount if fd.amount else '' }}">{{ fd.name }}{% if fd.amount %} &mdash; ₱{{ "{:,.2f}".format(fd.amount) }}{% endif %}</option>{% endfor %}
                     </select>
                     {% if not fee_descriptions %}<p class="text-xs text-orange-700 mt-1">The list is empty. {{ 'Add descriptions under Fee descriptions below.' if session.user_role == 'accounting' else 'Ask Accounting to add fee descriptions.' }}</p>
-                    {% elif session.user_role == 'accounting' %}<p class="text-xs text-gray-500 mt-1">Not in the list? Add it under <a href="#fee-descriptions" class="text-primary hover:underline">Fee descriptions</a> below.</p>{% endif %}
+                    {% elif session.user_role == 'accounting' %}<p class="text-xs text-gray-500 mt-1">Choosing a fee fills in its saved amount below; you can change it for this rule. Not in the list? Add it under <a href="#fee-descriptions" class="text-primary hover:underline">Fee descriptions</a> below.</p>{% endif %}
                 </div>
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">Amount (₱)</label>
-                    <input type="number" name="total_amount" step="1" min="1" placeholder="0" required
+                    <label for="total_amount" class="block text-sm font-medium text-gray-700 mb-1">Amount (₱)</label>
+                    <input type="number" id="total_amount" name="total_amount" step="1" min="1" placeholder="0" required
                         class="w-full px-4 py-2 border border-gray-300 rounded-button focus:ring-primary focus:border-primary">
                 </div>
                 <div>
@@ -55,7 +55,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Semester</label>
-                        <select name="semester" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                        <select id="semester" name="semester" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
                             <option value="">All Semesters</option>
                             <option value="1st Semester" {% if active_semester == '1st Semester' %}selected{% endif %}>1st Semester</option>
                             <option value="2nd Semester" {% if active_semester == '2nd Semester' %}selected{% endif %}>2nd Semester</option>
@@ -65,7 +65,7 @@
 
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Residency</label>
-                        <select name="scope" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                        <select id="scope" name="scope" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
                             <option value="">All Residents</option>
                             <option value="garciano">Padre Garcia Only</option>
                             <option value="non_garciano">Non-Padre Garcia Only</option>
@@ -74,7 +74,7 @@
 
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Year Level</label>
-                        <select name="year_level" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                        <select id="year_level" name="year_level" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
                             <option value="">All Levels</option>
                             <option value="1st Year">1st Year</option>
                             <option value="2nd Year">2nd Year</option>
@@ -85,16 +85,16 @@
 
                     <div>
                         <label class="block text-xs font-medium text-gray-500 mb-1">Course</label>
-                        <select name="course" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                        <select id="course" name="course" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
                             <option value="">All Courses</option>
-                            <option value="Bachelor of Science in Computer Science">BS Computer Science</option>
-                            <option value="Bachelor of Science in Criminology">BS Criminology</option>
-                            <option value="Bachelor of Science in Public Administration">BS Public Administration</option>
-                            <option value="Bachelor of Science in Management Accountancy">BS Management Accountancy</option>
+                            {% for p in programs %}<option value="{{ p.title }}">{{ p.program_code }} &mdash; {{ p.title }}</option>{% endfor %}
                         </select>
                     </div>
                 </div>
             </div>
+
+            <!-- shown by JS when the chosen fee + target already exists: edit that rule instead -->
+            <div id="existing-rule-note" class="hidden mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"></div>
 
             <div class="flex justify-end gap-4">
                 <button type="submit" class="px-6 py-2.5 bg-primary text-white font-medium rounded-button hover:bg-primary-dark shadow-md flex items-center gap-2">
@@ -112,30 +112,161 @@
         <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
             <div>
                 <h2 class="text-lg font-bold text-gray-800">Fee descriptions</h2>
-                <p class="text-sm text-gray-500">The choices of the Assessment Description dropdown. Hiding a name removes it from the dropdown only; existing assessments keep their names.</p>
+                <p class="text-sm text-gray-500">The choices of the Assessment Description dropdown, each with its saved amount. The amount pre-fills Add New Assessment (it can still be changed for each rule). Editing it here changes the pre-fill only &mdash; to change a fee already set up, use <a href="#fee-rules" class="text-primary hover:underline">Edit</a> in Fee Rules. Hiding a name removes it from the dropdown only; existing assessments keep their names.</p>
             </div>
-            <form method="POST" action="{{ url_for('finance.add_fee_description') }}" class="flex items-end gap-2">
+            <form method="POST" action="{{ url_for('finance.add_fee_description') }}" class="flex flex-wrap items-end gap-2">
                 <div><label for="new-fee" class="block text-xs font-medium text-gray-600 mb-1">New description</label>
                     <input id="new-fee" name="name" maxlength="150" required placeholder="e.g., Computer Laboratory Fee"
-                        class="w-72 px-3 py-2 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary"></div>
+                        class="w-64 px-3 py-2 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary"></div>
+                <div><label for="new-fee-amount" class="block text-xs font-medium text-gray-600 mb-1">Amount (₱)</label>
+                    <input id="new-fee-amount" name="amount" type="number" step="1" min="0" required placeholder="0"
+                        class="w-28 px-3 py-2 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary"></div>
                 <button class="px-4 py-2 bg-primary text-white rounded-button text-sm font-medium hover:bg-blue-700"><i class="ri-add-line"></i> Add</button>
             </form>
         </div>
-        <ul class="flex flex-wrap gap-2" aria-label="Fee descriptions">
-            {% for fd in all_fee_descriptions %}
-            <li class="flex items-center gap-2 pl-3 pr-1 py-1 rounded-full border text-sm {{ 'bg-white border-gray-300 text-gray-800' if fd.is_active else 'bg-gray-100 border-dashed border-gray-300 text-gray-400' }}">
-                <span>{{ fd.name }}{% if not fd.is_active %} <span class="sr-only">(hidden)</span>{% endif %}</span>
-                <form method="POST" action="{{ url_for('finance.toggle_fee_description', fd_id=fd.id, action='hide' if fd.is_active else 'show') }}">
-                    <button class="px-2 py-0.5 rounded-full text-xs {{ 'text-gray-500 hover:bg-gray-100' if fd.is_active else 'text-primary hover:bg-blue-50' }}"
-                        title="{{ 'Hide from the dropdown' if fd.is_active else 'Show in the dropdown again' }}">{{ 'Hide' if fd.is_active else 'Show' }}</button>
-                </form>
-            </li>
-            {% else %}<li class="text-sm text-gray-500">No descriptions yet.</li>{% endfor %}
-        </ul>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left text-gray-600" aria-label="Fee descriptions">
+                <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                    <tr>
+                        <th class="px-4 py-3">Fee description</th>
+                        <th class="px-4 py-3">Amount</th>
+                        <th class="px-4 py-3">Saved amount (₱)</th>
+                        <th class="px-4 py-3">Status</th>
+                        <th class="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for fd in all_fee_descriptions %}
+                    <tr class="border-b {{ 'bg-white' if fd.is_active else 'bg-gray-50 text-gray-400' }}">
+                        <td class="px-4 py-3 font-medium {{ 'text-gray-900' if fd.is_active else 'text-gray-500' }}">{{ fd.name }}{% if not fd.is_active %} <span class="sr-only">(hidden)</span>{% endif %}</td>
+                        <td class="px-4 py-3 font-bold {{ 'text-green-600' if fd.is_active else 'text-gray-400' }}">₱{{ "{:,.2f}".format(fd.amount or 0) }}</td>
+                        <td class="px-4 py-3">
+                            {% if fd.is_active %}
+                            <form method="POST" action="{{ url_for('finance.update_fee_description_amount', fd_id=fd.id) }}" class="flex items-center gap-2">
+                                <input type="number" name="amount" value="{{ fd.amount|int }}" step="1" min="0" required
+                                    aria-label="Saved amount of {{ fd.name }}"
+                                    class="w-28 px-2 py-1.5 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary">
+                                <button class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-button text-xs font-medium">Save</button>
+                            </form>
+                            {% else %}<span class="text-xs text-gray-400">Shown again before editing</span>{% endif %}
+                        </td>
+                        <td class="px-4 py-3 text-xs">{% if fd.is_active %}<span class="text-green-700 font-medium">Active</span>{% else %}<span class="text-gray-500">Hidden</span>{% endif %}</td>
+                        <td class="px-4 py-3 text-right">
+                            <form method="POST" action="{{ url_for('finance.toggle_fee_description', fd_id=fd.id, action='hide' if fd.is_active else 'show') }}">
+                                <button class="px-2 py-1 rounded-button text-xs {{ 'text-gray-500 hover:bg-gray-100' if fd.is_active else 'text-primary hover:bg-blue-50' }}"
+                                    title="{{ 'Hide from the dropdown' if fd.is_active else 'Show in the dropdown again' }}">{{ 'Hide' if fd.is_active else 'Show' }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}<tr><td colspan="5" class="px-4 py-4 text-sm text-gray-500">No descriptions yet.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
     {% endif %}
 
-    <div class="bg-white rounded-card shadow-lg p-6 border border-gray-100">
+    <!-- ENROLLMENT DOWN PAYMENT: required only for students who are still enrolling -->
+    <div class="bg-white rounded-card shadow-lg p-6 border border-gray-100" id="down-payment">
+        <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+            <div>
+                <h2 class="text-lg font-bold text-gray-800 flex items-center gap-2">
+                    <i class="ri-hand-coin-line text-emerald-600"></i> Enrollment Down Payment
+                </h2>
+                <p class="text-sm text-gray-500">Required <strong>only for enrolling students</strong> &mdash; before the Registrar checks them in. The most specific active rule applies (Course / Year level / Semester; &ldquo;All&rdquo; matches everyone). Once the student pays at least this amount at the Cashier they can proceed to be enrolled, and in <em>Record Payment</em> an enrolling student sees <strong>only the Down Payment</strong>.</p>
+            </div>
+        </div>
+        {% if can_manage_fees %}
+        <form method="POST" action="{{ url_for('auth.create_down_payment_rule') }}" class="flex flex-wrap items-end gap-3 mb-5">
+            <div>
+                <label for="dp-amount" class="block text-xs font-medium text-gray-600 mb-1">Minimum down payment (₱)</label>
+                <input id="dp-amount" name="amount" type="number" step="1" min="1" required placeholder="1000"
+                    class="w-32 px-3 py-2 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary">
+            </div>
+            <div>
+                <label for="dp-academic-year" class="block text-xs font-medium text-gray-600 mb-1">Academic year</label>
+                <select id="dp-academic-year" name="academic_year" class="w-40 px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                    <option value="">All years</option>
+                    {% for y in academic_years %}<option value="{{ y }}" {% if y == active_year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="dp-semester" class="block text-xs font-medium text-gray-600 mb-1">Semester</label>
+                <select id="dp-semester" name="semester" class="w-40 px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                    <option value="">All semesters</option>
+                    <option value="1st Semester" {% if active_semester == '1st Semester' %}selected{% endif %}>1st Semester</option>
+                    <option value="2nd Semester" {% if active_semester == '2nd Semester' %}selected{% endif %}>2nd Semester</option>
+                    <option value="Summer" {% if active_semester == 'Summer' %}selected{% endif %}>Summer</option>
+                </select>
+            </div>
+            <div>
+                <label for="dp-year-level" class="block text-xs font-medium text-gray-600 mb-1">Year level</label>
+                <select id="dp-year-level" name="year_level" class="w-36 px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                    <option value="">All levels</option>
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                    <option value="4th Year">4th Year</option>
+                </select>
+            </div>
+            <div>
+                <label for="dp-course" class="block text-xs font-medium text-gray-600 mb-1">Course</label>
+                <select id="dp-course" name="course" class="w-64 px-3 py-2 border border-gray-300 bg-white rounded-button text-sm">
+                    <option value="">All courses</option>
+                    {% for p in programs %}<option value="{{ p.title }}">{{ p.program_code }} &mdash; {{ p.title }}</option>{% endfor %}
+                </select>
+            </div>
+            <button class="px-4 py-2 bg-emerald-600 text-white rounded-button text-sm font-medium hover:bg-emerald-700"><i class="ri-add-line"></i> Save rule</button>
+        </form>
+        {% endif %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left text-gray-600" aria-label="Enrollment down payment rules">
+                <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                    <tr>
+                        <th class="px-4 py-3">Applies to</th>
+                        <th class="px-4 py-3">Minimum</th>
+                        <th class="px-4 py-3">Status</th>
+                        {% if can_manage_fees %}<th class="px-4 py-3">Change minimum</th><th class="px-4 py-3 text-right">Actions</th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in down_payment_rules %}
+                    <tr class="border-b {{ 'bg-white' if r.is_active else 'bg-gray-50 text-gray-400' }}">
+                        <td class="px-4 py-3 text-xs space-y-0.5">
+                            <div>A.Y.: {{ r.target_year }}</div>
+                            <div>Semester: {{ r.semester }}</div>
+                            <div class="{{ 'text-blue-600' if r.course != 'All' else '' }}">{{ r.course }}</div>
+                            <div class="{{ 'text-green-600' if r.year_level != 'All' else '' }}">{{ r.year_level }}</div>
+                        </td>
+                        <td class="px-4 py-3 font-bold {{ 'text-emerald-700' if r.is_active else 'text-gray-400' }}">₱{{ "{:,.2f}".format(r.amount) }}</td>
+                        <td class="px-4 py-3 text-xs">{% if r.is_active %}<span class="text-green-700 font-medium">Active</span>{% else %}<span class="text-gray-500">Inactive</span>{% if r.updated_by %}<div>{{ r.updated_by }}{% if r.updated_at %}, {{ r.updated_at.strftime('%Y-%m-%d') }}{% endif %}</div>{% endif %}{% endif %}</td>
+                        {% if can_manage_fees %}
+                        <td class="px-4 py-3">
+                            {% if r.is_active %}
+                            <form method="POST" action="{{ url_for('auth.update_down_payment_rule_amount', rule_id=r.id) }}" class="flex items-center gap-2">
+                                <input type="number" name="amount" value="{{ r.amount|int }}" step="1" min="1" required
+                                    aria-label="Minimum down payment of rule {{ r.id }}"
+                                    class="w-28 px-2 py-1.5 border border-gray-300 rounded-button text-sm focus:ring-primary focus:border-primary">
+                                <button class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-button text-xs font-medium">Save</button>
+                            </form>
+                            {% else %}<span class="text-xs text-gray-400">Reactivate first</span>{% endif %}
+                        </td>
+                        <td class="px-4 py-3 text-right">
+                            <form method="POST" action="{{ url_for('auth.toggle_down_payment_rule', rule_id=r.id, action='deactivate' if r.is_active else 'activate') }}">
+                                <button class="px-2 py-1 rounded-button text-xs {{ 'text-red-600 hover:bg-red-50' if r.is_active else 'text-green-700 hover:bg-green-50' }}">{{ 'Deactivate' if r.is_active else 'Reactivate' }}</button>
+                            </form>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="{{ 5 if can_manage_fees else 3 }}" class="px-4 py-4 text-sm text-gray-500">No down payment rule yet. Until one is set, an enrolling student may pay any down payment amount.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="text-xs text-gray-500 mt-3">Paying the minimum records the down payment once; no separate Accounting verification is needed. If a student cannot pay it, use <a class="text-primary hover:underline" href="{{ url_for('finance.exceptions') }}">Financial Exceptions</a> (deferral) or the Registrar's override.</p>
+    </div>
+
+    <div class="bg-white rounded-card shadow-lg p-6 border border-gray-100" id="fee-rules">
         <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <i class="ri-edit-box-line text-blue-600"></i> Fee Rules
         </h3>
@@ -219,12 +350,12 @@
             <div class="grid grid-cols-2 gap-4">
                 <div class="col-span-2">
                     <label for="edit_description" class="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                    <select id="edit_description" name="description" required class="w-full px-3 py-2 border border-gray-300 bg-white rounded-md">
-                        {% for fd in fee_descriptions %}<option value="{{ fd.name }}">{{ fd.name }}</option>{% endfor %}
+                    <select id="edit_description" name="description" required onchange="fillAmountFromDescription(this, 'edit_amount')" class="w-full px-3 py-2 border border-gray-300 bg-white rounded-md">
+                        {% for fd in fee_descriptions %}<option value="{{ fd.name }}" data-amount="{{ fd.amount if fd.amount else '' }}">{{ fd.name }}{% if fd.amount %} &mdash; ₱{{ "{:,.2f}".format(fd.amount) }}{% endif %}</option>{% endfor %}
                     </select>
                 </div>
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1">Amount (₱)</label>
+                    <label for="edit_amount" class="block text-sm font-medium text-gray-700 mb-1">Amount (₱)</label>
                     <input type="number" id="edit_amount" name="amount" step="1" min="1" required class="w-full px-3 py-2 border border-gray-300 rounded-md">
                 </div>
                 <div>
@@ -270,10 +401,7 @@
                         <label class="block text-xs font-medium text-gray-700 mb-1">Course</label>
                         <select id="edit_course" name="course" class="w-full text-xs px-2 py-1.5 border border-gray-300 rounded">
                             <option value="">All Courses</option>
-                            <option value="Bachelor of Science in Computer Science">BS Computer Science</option>
-                            <option value="Bachelor of Science in Criminology">BS Criminology</option>
-                            <option value="Bachelor of Science in Public Administration">BS Public Administration</option>
-                            <option value="Bachelor of Science in Management Accountancy">BS Management Accountancy</option>
+                            {% for p in programs %}<option value="{{ p.title }}">{{ p.program_code }} &mdash; {{ p.title }}</option>{% endfor %}
                         </select>
                     </div>
                 </div>
@@ -295,6 +423,25 @@
 </div>
 
 <script>
+    // 2026-12: the saved amount of the chosen fee description fills in the Amount field.
+    // It is only a starting value; Accounting can still change it for this rule.
+    function fillAmountFromDescription(select, targetId) {
+        const target = document.getElementById(targetId || 'total_amount');
+        const amount = select.options[select.selectedIndex].dataset.amount;
+        if (target) target.value = amount ? Math.round(parseFloat(amount) || 0) : '';
+    }
+
+    // Keep the rule's current target even when it is not one of the listed choices (an old
+    // academic year, a program that was renamed, ...). Otherwise saving the edit would
+    // silently widen the rule to "All".
+    function setTargetValue(select, value) {
+        select.querySelectorAll('option[data-keep]').forEach(o => o.remove());
+        if (value && ![...select.options].some(o => o.value === value)) {
+            const o = new Option(value + ' (current)', value); o.dataset.keep = '1'; select.add(o);
+        }
+        select.value = value;
+    }
+
     function openEditModal(btn) {
         const d = btn.dataset;
         const id = d.id, desc = d.description, amount = d.amount, sem = d.semester, scope = d.scope, course = d.course, level = d.yearLevel;
@@ -303,20 +450,67 @@
         const descSel = document.getElementById('edit_description');
         descSel.querySelectorAll('option[data-current]').forEach(o => o.remove());
         if (![...descSel.options].some(o => o.value === desc)) {
-            const o = new Option(desc + ' (current)', desc); o.dataset.current = '1'; descSel.add(o, 0);
+            const o = new Option(desc + ' (current)', desc); o.dataset.current = '1'; o.dataset.amount = amount || ''; descSel.add(o, 0);
         }
         descSel.value = desc;
         // whole pesos: the rule may have been stored as "3000.00" before this change
         document.getElementById('edit_amount').value = Math.round(parseFloat(amount) || 0);
         const blank = v => (v === 'None' || v === 'null' || v === 'All') ? '' : v;
-        document.getElementById('edit_semester').value = blank(sem);
-        document.getElementById('edit_scope').value = blank(scope);
-        document.getElementById('edit_course').value = blank(course);
-        document.getElementById('edit_year_level').value = blank(level);
-        document.getElementById('edit_academic_year').value = blank(d.year) || 'All';
+        setTargetValue(document.getElementById('edit_semester'), blank(sem));
+        setTargetValue(document.getElementById('edit_scope'), blank(scope));
+        setTargetValue(document.getElementById('edit_course'), blank(course));
+        setTargetValue(document.getElementById('edit_year_level'), blank(level));
+        setTargetValue(document.getElementById('edit_academic_year'), blank(d.year) || 'All');
         document.getElementById('edit_adjustment_reason').value = '';
         document.getElementById('editBatchModal').classList.remove('hidden');
     }
     function closeEditModal() { document.getElementById('editBatchModal').classList.add('hidden'); }
+
+    // 2026-12: if the fee + target chosen in Add New Assessment already exists, show a note
+    // that opens that rule's Edit form. This is how the tuition fee of a program is updated -
+    // the same rule is edited, never duplicated with a second amount.
+    const EXISTING_RULES = {{ active_rules|tojson }};
+    function _normRuleValue(v) {
+        const s = (v || '').trim();
+        return (!s || s.toLowerCase() === 'all' || s.toLowerCase() === 'none') ? 'all' : s.toLowerCase();
+    }
+    function _existingRuleMatch() {
+        const el = id => document.getElementById(id);
+        if (!el('description')) return null;
+        const desc = _normRuleValue(el('description').value);
+        if (desc === 'all') return null;
+        const y = _normRuleValue(el('academic_year').value), s = _normRuleValue(el('semester').value),
+              c = _normRuleValue(el('course').value), l = _normRuleValue(el('year_level').value),
+              sc = _normRuleValue(el('scope').value);
+        return (EXISTING_RULES || []).find(r => _normRuleValue(r.description) === desc &&
+            _normRuleValue(r.target_year) === y && _normRuleValue(r.semester) === s &&
+            _normRuleValue(r.course) === c && _normRuleValue(r.year_level) === l &&
+            _normRuleValue(r.scope) === sc) || null;
+    }
+    function checkExistingRule() {
+        const note = document.getElementById('existing-rule-note');
+        if (!note) return;
+        const hit = _existingRuleMatch();
+        note.innerHTML = '';
+        if (!hit) { note.classList.add('hidden'); return; }
+        const amount = Number(hit.amount || 0).toLocaleString('en-PH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        const strong = document.createElement('strong');
+        strong.textContent = hit.description;
+        const text = document.createElement('span');
+        text.append('A rule for ', strong, ' with this exact target already exists (₱' + amount + '). ' +
+            'To change the tuition/fee amount, update that rule instead of adding a duplicate. ');
+        note.appendChild(text);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mt-2 px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-medium';
+        btn.textContent = 'Edit rule #' + hit.id;
+        btn.onclick = () => { const b = document.querySelector('[data-id="' + hit.id + '"]'); if (b) openEditModal(b); };
+        note.appendChild(btn);
+        note.classList.remove('hidden');
+    }
+    ['description', 'academic_year', 'semester', 'scope', 'year_level', 'course'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', checkExistingRule);
+    });
 </script>
 {% endblock %}

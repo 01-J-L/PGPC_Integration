@@ -3645,14 +3645,25 @@ def create_batch_assessment():
         return redirect(url_for('auth.create_batch_assessment'))
 
     from sqlalchemy import text as _text
+    from website.models import Program
     rows = _db.session.execute(_text("SELECT * FROM batch_assessments_log ORDER BY COALESCE(is_active, 1) DESC, created_at DESC"))
     history = [dict(r) for r in rows.mappings()]
     active_term = _get_active_term()
     years = [r[0] for r in _db.session.execute(_text("SELECT DISTINCT year_name FROM academic_terms ORDER BY year_name DESC"))]
+    # For the small note under Add New Assessment: if the chosen fee + target already exists,
+    # point Accounting at its Edit button (the duplicate rule itself is still refused below).
+    active_rules = [{'id': h['id'], 'description': h.get('description') or '', 'amount': str(h.get('amount') or 0),
+                     'target_year': h.get('target_year') or 'All', 'semester': h.get('semester') or 'All',
+                     'course': h.get('course') or 'All', 'year_level': h.get('year_level') or 'All',
+                     'scope': h.get('scope') or 'All'}
+                    for h in history if (h.get('is_active') is None or h.get('is_active'))]
     return render_template('create_batch_assessment.html',
                            history=history,
                            fee_descriptions=finance.fee_descriptions(),
                            all_fee_descriptions=finance.fee_descriptions(include_hidden=True),
+                           down_payment_rules=finance.down_payment_rules(),
+                           programs=Program.query.order_by(Program.title).all(),
+                           active_rules=active_rules,
                            active_semester=active_term['semester'] if active_term else '',
                            active_year=active_term['year_name'] if active_term else '',
                            academic_years=years,
@@ -3708,6 +3719,69 @@ def delete_batch_assessment(batch_id):
         _db.session.rollback()
         flash(' '.join(e.messages), "danger")
     return redirect(url_for('auth.create_batch_assessment'))
+
+@auth.route('/cashier/batch-assessment/down-payment', methods=['POST'])
+def create_down_payment_rule():
+    """2026-12: Accounting sets a minimum enrollment down payment (separate card on the
+    Assessments page). It is required only for students who are still enrolling."""
+    from website import db as _db
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        row = finance.save_down_payment_rule(Actor(session.get('user_name'), session.get('user_role')), request.form)
+        _db.session.commit()
+        flash(f"Down payment rule #{row.id} saved: {finance.peso(row.amount)} for {row.course if row.course != 'All' else 'all courses'}"
+              f"{', ' + row.year_level if row.year_level != 'All' else ''}.", "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "danger")
+    except Exception:
+        _db.session.rollback()
+        traceback.print_exc()
+        flash("The down payment rule could not be saved; nothing was changed.", "danger")
+    return redirect(url_for('auth.create_batch_assessment'))
+
+
+@auth.route('/cashier/batch-assessment/down-payment/<int:rule_id>/amount', methods=['POST'])
+def update_down_payment_rule_amount(rule_id):
+    """2026-12: change the minimum of an existing down payment rule (audited)."""
+    from website import db as _db
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        row = finance.update_down_payment_rule_amount(Actor(session.get('user_name'), session.get('user_role')),
+                                                      rule_id, request.form.get('amount'))
+        _db.session.commit()
+        flash(f"Minimum down payment of rule #{row.id} is now {finance.peso(row.amount)}.", "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "danger")
+    return redirect(url_for('auth.create_batch_assessment'))
+
+
+@auth.route('/cashier/batch-assessment/down-payment/<int:rule_id>/<action>', methods=['POST'])
+def toggle_down_payment_rule(rule_id, action):
+    """Deactivate/activate a down payment rule; deactivated rules are kept for history."""
+    from website import db as _db
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        return redirect(url_for('auth.admin_login'))
+    active = action == 'activate'
+    try:
+        finance.set_down_payment_rule_active(Actor(session.get('user_name'), session.get('user_role')), rule_id, active)
+        _db.session.commit()
+        flash("Down payment rule reactivated." if active else
+              "Down payment rule deactivated. Existing enrollments are not changed.", "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "danger")
+    return redirect(url_for('auth.create_batch_assessment'))
+
 
 @auth.route('/cashier/generate-report', methods=['GET'])
 def generate_report():

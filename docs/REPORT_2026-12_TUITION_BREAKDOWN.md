@@ -106,9 +106,67 @@ combined total.
 
 Files: `website/finance/service.py`, `website/auth.py` (cashier payment page), `website/templates/update_payment.html`.
 
+## 4c. Follow-up: Fee descriptions carry an editable amount
+
+Requested: at `/cashier/batch-assessment`, the Fee descriptions list should record how much each
+fee is, make that amount editable, and make editing the Tuition Fee of a program straightforward.
+
+* **Database.** `fee_descriptions.amount` (whole pesos). Migration `0017_fee_description_amount`
+  adds it and seeds every existing description with the amount of its most recent fee rule.
+  No fee rule or official charge is changed by the migration.
+* **Fee descriptions.** "Add" now takes the name **and** the amount. Each active description is
+  listed with an editable amount (`Save`, audited as `fee_description_amount`). The amount is a
+  pre-fill only: each fee rule keeps its own amount, so per-program Tuition Fees remain possible.
+* **Add New Assessment.** Choosing a description fills the Amount field with its saved amount;
+  the field stays editable for the rule being created. Editing a rule does the same when the
+  description is changed.
+* **Tuition editing/updating.** The Fee Rules edit form now keeps the rule's current academic
+  year, semester, residency, year level and course even when they are not in the dropdown (an old
+  year, a renamed program), instead of silently saving "All". The course dropdown lists the live
+  programs. If the chosen fee + target already exists, a note opens that rule's Edit form, so the
+  existing rule is updated rather than a second Tuition Fee being created.
+* **Nothing else changes.** A fee added after enrollment still joins the same term account (one
+  cashier item under the Tuition Fee), and the Reg. Form still itemizes every fee with the
+  combined total. Covered by the new scenario L in `tests/test_2026_12_tuition_breakdown.py`.
+
+Files: `website/models.py`, `website/schema_migrations.py`, `website/finance/service.py`,
+`website/finance/routes.py`, `website/auth.py`, `website/templates/create_batch_assessment.html`;
+tests `tests/test_fee_description_amounts.py`, `tests/test_2026_12_tuition_breakdown.py`.
+
+## 4d. Follow-up: down payment on the Assessments page
+
+Requested: remove the separate "Enrollment Assessments" and "Down Payment Requirements" pages and
+put the down payment where Accounting already works — a separate card on
+`/cashier/batch-assessment` — with an editable minimum. It is required only for enrolling students;
+once paid, the student can proceed to be enrolled, and in *Record Payment* an enrolling student
+sees only the Down Payment.
+
+* **Database.** New table `down_payment_rules` (migration `0018_down_payment_rules`): amount,
+  academic year, semester, course, year level, active flag and audit fields. No existing row is
+  changed; the legacy requirement rows are kept and still resolve when no new rule matches.
+* **Assessments page.** A separate *Enrollment Down Payment* card: add a rule (amount + targets,
+  "All" matches everyone), change the minimum inline with `Save`, deactivate/reactivate. Every
+  change is in the finance audit log (`down_payment_rule_*`).
+* **Resolution.** The most specific active rule wins (more target fields set; newest on a tie),
+  then the legacy student/program/term requirement, then the payment policy minimum.
+* **Enrollment.** A recorded down payment counts at once (no separate verification). The Cashier
+  must collect at least the minimum, so paying it always satisfies the Registrar's payment line.
+  Payments on the term's other fees stay locked until the student is checked in.
+* **Record Payment.** An enrolling student's *Select Assessment* lists only
+  `Enrollment down payment` (now showing the minimum); the amount is pre-filled with it.
+* **Menu.** "Enrollment Assessments" and "Down Payment Requirements" are removed from the
+  Accounting menu. Their URLs still work for old bookmarks/reports; the data is untouched.
+
+Files: `website/models.py`, `website/schema_migrations.py`, `website/finance/service.py`,
+`website/auth.py`, `website/templates/create_batch_assessment.html`,
+`website/templates/update_payment.html`, `website/templates/_accounting_nav.html`,
+`website/templates/checkin/_checklist.html`; tests `tests/test_2026_12_down_payment_card.py`.
+
 ## 5. Database changes
 
-**None.** No migration was needed; existing records are read as they are.
+No change for the original tuition/registration-form fix; the follow-ups add migration
+`0017_fee_description_amount` (4c) and `0018_down_payment_rules` (4d). Existing records are read as
+they are.
 
 ## 6. Registration Form
 
