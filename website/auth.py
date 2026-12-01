@@ -2636,6 +2636,53 @@ def receipt_layout_tool():
 
 # --- IN auth.py ---
 
+@auth.route('/student/discount/search', methods=['GET'])
+def search_students_for_discount():
+    """2026-12: type-ahead for the Add Student form on /student/discount.
+
+    Matches an ENROLLED student by first/last name, "Last, First" or by student ID
+    (old student number / control number / applicant id) so staff no longer have to
+    remember the number."""
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        return jsonify({'students': []}), 403
+    q = (request.args.get('q') or '').strip()
+    if len(q) < 2:
+        return jsonify({'students': []})
+    like = '%' + q + '%'
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT applicant_id AS id, old_student_id, control_number, first_name, last_name,
+                   program_choice AS course, enrollment_year_level AS year_level, organization
+            FROM applicants
+            WHERE application_status = 'Enrolled'
+              AND (first_name LIKE %s OR last_name LIKE %s
+                   OR CONCAT(first_name, ' ', last_name) LIKE %s
+                   OR CONCAT(last_name, ' ', first_name) LIKE %s
+                   OR CONCAT(last_name, ', ', first_name) LIKE %s
+                   OR old_student_id LIKE %s OR control_number LIKE %s
+                   OR CAST(applicant_id AS CHAR) = %s)
+            ORDER BY last_name, first_name
+            LIMIT 15
+        """, (like, like, like, like, like, like, like, q))
+        rows = cursor.fetchall()
+    except Exception as e:
+        print(f"Error searching students for discount: {e}")
+        rows = []
+    finally:
+        cursor.close()
+        conn.close()
+    return jsonify({'students': [{
+        'id': r['id'],
+        'student_id': r['old_student_id'] or r['control_number'] or str(r['id']),
+        'name': f"{r['last_name']}, {r['first_name']}",
+        'course': r['course'] or '',
+        'year_level': r['year_level'] or '',
+        'organization': r['organization'] or '',
+    } for r in rows]})
+
+
 @auth.route('/student/discount', methods=['GET', 'POST'])
 def student_discount():
     if session.get('user_role') not in ['cashier', 'accounting']:
@@ -2671,26 +2718,52 @@ def student_discount():
 
             # --- NEW: Manually Add Student to Org ---
             elif action == 'add_student_to_org':
-                student_identifier = request.form.get('student_identifier') # ID or Name
-                org_name = request.form.get('org_name')
-                
-                # Find the student first
-                cursor.execute("""
-                    SELECT applicant_id, first_name, last_name 
-                    FROM applicants 
-                    WHERE (old_student_id = %s OR control_number = %s OR applicant_id = %s)
-                    AND application_status = 'Enrolled'
-                """, (student_identifier, student_identifier, student_identifier))
-                
-                student = cursor.fetchone()
-                
-                if student:
+                applicant_id = request.form.get('applicant_id', type=int)
+                student_identifier = (request.form.get('student_identifier') or '').strip()  # ID or Name
+                org_name = (request.form.get('org_name') or '').strip()
+
+                cursor.execute("SELECT id FROM organization_discounts WHERE name = %s", (org_name,))
+                if not org_name or cursor.fetchone() is None:
+                    flash("Choose an organization to assign the student to.", "warning")
+                    return redirect(url_for('auth.student_discount'))
+
+                def enrolled_matches(where, params):
+                    cursor.execute("SELECT applicant_id, first_name, last_name FROM applicants "
+                                   "WHERE application_status = 'Enrolled' AND (" + where + ") "
+                                   "ORDER BY last_name, first_name LIMIT 6", params)
+                    return cursor.fetchall()
+
+                if applicant_id:
+                    # a student picked from the name search
+                    matches = enrolled_matches("applicant_id = %s", (applicant_id,))
+                elif student_identifier:
+                    matches = enrolled_matches("old_student_id = %s OR control_number = %s "
+                                               "OR CAST(applicant_id AS CHAR) = %s",
+                                               (student_identifier, student_identifier, student_identifier))
+                    if not matches:
+                        # 2026-12: staff can search by name instead of remembering the student number
+                        like = '%' + student_identifier + '%'
+                        matches = enrolled_matches("first_name LIKE %s OR last_name LIKE %s "
+                                                   "OR CONCAT(first_name, ' ', last_name) LIKE %s "
+                                                   "OR CONCAT(last_name, ' ', first_name) LIKE %s "
+                                                   "OR CONCAT(last_name, ', ', first_name) LIKE %s",
+                                                   (like, like, like, like, like))
+                else:
+                    matches = []
+
+                if len(matches) == 1:
+                    student = matches[0]
                     # Update their organization field
                     cursor.execute("UPDATE applicants SET organization = %s WHERE applicant_id = %s", (org_name, student['applicant_id']))
                     conn.commit()
                     flash(f"Added {student['first_name']} {student['last_name']} to {org_name}.", "success")
+                elif matches:
+                    names = ', '.join(f"{m['first_name']} {m['last_name']}" for m in matches[:3])
+                    flash(f"Several enrolled students match '{student_identifier}': {names}. "
+                          "Pick the exact student from the search results.", "warning")
                 else:
-                    flash(f"Student not found with ID: {student_identifier}", "danger")
+                    done = f"'{student_identifier}'" if student_identifier else 'that search'
+                    flash(f"No enrolled student found for {done}.", "danger")
             
             return redirect(url_for('auth.student_discount'))
 
@@ -2769,82 +2842,46 @@ def apply_org_discount(student_id):
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
 
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    from website import db as _db
+    from website.models import Applicant, OrganizationDiscount, StudentDiscountApplied
+    from website.finance import service as finance
+    from website.curriculum.service import Actor
+    actor = Actor(session.get('user_name'), session.get('user_role'))
 
     try:
-        # 1. Get Student Org Info
-        cursor.execute("SELECT organization FROM applicants WHERE applicant_id = %s", (student_id,))
-        student = cursor.fetchone()
-        if not student or not student['organization']:
+        student = _db.session.get(Applicant, student_id)
+        if student is None or not (student.organization or '').strip():
             flash("Student does not belong to an organization.", "warning")
             return redirect(url_for('auth.student_discount'))
 
-        # 2. Get Discount Rule
-        cursor.execute("SELECT id, discount_amount FROM organization_discounts WHERE name = %s", (student['organization'],))
-        rule = cursor.fetchone()
-        if not rule:
-            flash(f"No discount rule found for {student['organization']}.", "warning")
+        rule = OrganizationDiscount.query.filter_by(name=student.organization).first()
+        if rule is None:
+            flash(f"No discount rule found for {student.organization}.", "warning")
             return redirect(url_for('auth.student_discount'))
 
-        discount_amount = float(rule['discount_amount'])
-
-        # 3. Check if already applied
-        cursor.execute("SELECT id FROM student_discounts_applied WHERE student_id = %s AND org_discount_id = %s", (student_id, rule['id']))
-        if cursor.fetchone():
+        if StudentDiscountApplied.query.filter_by(student_id=student_id, org_discount_id=rule.id).first():
             flash("Discount already applied to this student.", "warning")
             return redirect(url_for('auth.student_discount'))
 
-        # 4. Find a specific assessment to apply to (Prioritize 'Miscellaneous Fee', fallback to any unpaid)
-        # Note: Ideally, you apply this to a specific fee. Here we apply to the largest unpaid balance.
-        cursor.execute("SELECT id, balance FROM assessments WHERE student_id = %s AND status != 'paid' ORDER BY balance DESC LIMIT 1", (student_id,))
-        assessment = cursor.fetchone()
-
-        if not assessment:
-            flash("Student has no unpaid assessments to apply the discount to.", "warning")
-            return redirect(url_for('auth.student_discount'))
-
-        # 5. APPLY: Record as a "Payment" (Type: Discount) and Reduce Balance
-        # Never credit more than the remaining balance so it can't go negative
-        applied_discount = min(discount_amount, float(assessment['balance']))
-        if applied_discount <= 0:
-            flash("This assessment has no remaining balance to apply the discount to.", "warning")
-            return redirect(url_for('auth.student_discount'))
-
-        # Update Assessment
-        new_balance = float(assessment['balance']) - applied_discount
-        new_status = 'paid' if new_balance <= 0 else 'partial'
-        
-        cursor.execute("""
-            UPDATE assessments 
-            SET balance = GREATEST(0, balance - %s), 
-                amount_paid = amount_paid + %s,
-                status = %s 
-            WHERE id = %s
-        """, (applied_discount, applied_discount, new_status, assessment['id']))
-
-        # Insert Payment Record (Log as Discount)
-        cursor.execute("""
-            INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username)
-            VALUES (%s, %s, %s, NOW(), 'Discount', %s, %s)
-        """, (student_id, assessment['id'], applied_discount, f"Org Discount: {student['organization']}", session.get('user_name')))
-
-        # Log Application
-        cursor.execute("""
-            INSERT INTO student_discounts_applied (student_id, org_discount_id, applied_by)
-            VALUES (%s, %s, %s)
-        """, (student_id, rule['id'], session.get('user_name')))
-
-        conn.commit()
-        flash(f"Discount of ₱{applied_discount:,.2f} applied successfully.", "success")
-
+        # 2026-12: a term's other assessment fees are part of the Tuition - the discount is
+        # applied to the whole term account and capped at what it still owes. Anything beyond
+        # the balance is NOT recorded (no unapplied excess / negative balance).
+        _, applied = finance.apply_organization_discount(actor, student_id, rule.id,
+                                                         rule.discount_amount, rule.name)
+        _db.session.commit()
+        message = f"Discount of {finance.peso(applied)} applied successfully."
+        unused = Decimal(str(rule.discount_amount)) - Decimal(str(applied))
+        if unused > 0:
+            message += (f" The organization's {finance.peso(rule.discount_amount)} discount exceeded the "
+                        f"balance by {finance.peso(unused)}; only the balance was credited.")
+        flash(message, "success")
+    except finance.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "warning")
     except Exception as e:
+        _db.session.rollback()
         print(f"Error applying discount: {e}")
         flash("Error applying discount.", "danger")
-        if conn: conn.rollback()
-    finally:
-        cursor.close()
-        conn.close()
 
     return redirect(url_for('auth.student_discount'))
 
@@ -3160,7 +3197,8 @@ def student_records():
     # 3. Fetch Students who are/were in the enrollment process
     # This includes current students, dropouts, and those awaiting re-enrollment
     sql = """
-        SELECT a.applicant_id as id, a.old_student_id as student_id, a.first_name, a.last_name,
+        SELECT a.applicant_id as id, a.old_student_id as student_id, a.student_user_id,
+               a.first_name, a.last_name,
                a.program_choice as course, a.enrollment_year_level as year_level,
                a.enrollment_semester as semester, a.academic_year, a.application_status,
                s.section_name as section
@@ -3174,10 +3212,28 @@ def student_records():
     students = cursor.fetchall()
     
     # 4. Calculate Financial Balances for each student
+    # 2026-12: an enrolling student has no official assessment yet, so the down payment that
+    # Accounting set on the Assessments page is what they owe. Show what is still to pay of it
+    # (paid ones read as ₱0.00) instead of a misleading ₱0.00 "Paid".
+    from website.finance import service as finance
+    active_term = _get_active_term()
     for stud in students:
         cursor.execute("SELECT SUM(balance) as total_bal FROM assessments WHERE student_id = %s", (stud['id'],))
         bal_res = cursor.fetchone()
         stud['total_balance'] = float(bal_res['total_bal']) if bal_res['total_bal'] else 0.0
+        stud['down_payment'] = None
+        if stud['application_status'] == 'Enrolling' and stud.get('student_user_id') and active_term:
+            try:
+                dp = finance.down_payment_balance(stud['student_user_id'], stud['id'], active_term['id'])
+            except Exception as e:
+                print(f"Down payment balance unavailable for applicant {stud['id']}: {e}")
+                dp = None
+            if dp is not None:
+                stud['down_payment'] = dp
+                still = float(dp['still_to_pay'])
+                # the down payment is an advance toward the term's fees, not an extra charge
+                if still > stud['total_balance']:
+                    stud['total_balance'] = still
         
         # Determine human-readable payment status
         if stud['total_balance'] == 0: 
@@ -3217,6 +3273,7 @@ def export_student_records():
         sql = """
             SELECT a.applicant_id as id, 
                    a.old_student_id as student_id, 
+                   a.student_user_id,
                    a.first_name, 
                    a.last_name,
                    a.program_choice as course, 
@@ -3232,12 +3289,24 @@ def export_student_records():
         cursor.execute(sql)
         all_students = cursor.fetchall()
 
+        # 2026-12: the same down payment figure the Student Records page shows
+        from website.finance import service as finance
+        active_term = _get_active_term()
+
         # 4. Filter Data in Python (to handle complex string matching and calculated statuses)
         filtered_data = []
 
         for stud in all_students:
             # Handle Null balance
             balance = float(stud['total_balance']) if stud['total_balance'] else 0.0
+            if stud['application_status'] == 'Enrolling' and stud.get('student_user_id') and active_term:
+                try:
+                    dp = finance.down_payment_balance(stud['student_user_id'], stud['id'], active_term['id'])
+                except Exception as e:
+                    print(f"Down payment balance unavailable for applicant {stud['id']}: {e}")
+                    dp = None
+                if dp is not None and float(dp['still_to_pay']) > balance:
+                    balance = float(dp['still_to_pay'])
             
             # Determine Payment Status string for the Excel file
             payment_status = 'Unpaid'
@@ -3449,6 +3518,7 @@ def update_payment(student_id_db):
         if conn: conn.close()
 
     term_summary = None
+    assessment_accounts = []
     if student:
         payment_history = list(reversed(finance.payment_rows([student_id_db])))
         active = _get_active_term()
@@ -3479,10 +3549,15 @@ def update_payment(student_id_db):
             a['locked_pre_enrollment'] = a['id'] in locked_ids
             a['term_label'] = labels.get(a['id'])
             a['pay'] = payables.get(a['id'])
+        # 2026-12: the Unpaid Assessments list shows ONE account per term - the Tuition Fee
+        # (with the other assessment fees included), never the fees as separate debts.
+        assessment_accounts = [a for a in finance.payable_accounts([a['id'] for a in assessments])
+                               if a['balance'] > 0]
 
     return render_template('update_payment.html',
                            student=student,
                            assessments=assessments,
+                           assessment_accounts=assessment_accounts,
                            payment_history=payment_history,
                            term_summary=term_summary,
                            submission_token=finance.new_submission_token(),

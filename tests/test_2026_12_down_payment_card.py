@@ -150,4 +150,52 @@ def test_legacy_pages_are_gone_from_the_menu(client, world):
     page = client.get('/cashier/batch-assessment').get_data(as_text=True)
     assert 'sb-label">Enrollment Assessments' not in page
     assert 'sb-label">Down Payment Requirements' not in page
-    assert 'sb-label">Assessments' in page and 'sb-label">Financial Exceptions' in page
+    assert 'sb-label">Assessments' in page
+    # 2026-12: Daily Collections and Financial Exceptions are also off the menu;
+    # the URLs keep working for bookmarks/reports.
+    assert 'sb-label">Daily Collections' not in page
+    assert 'sb-label">Financial Exceptions' not in page
+    assert client.get('/accounting/enrollment-finance/collections').status_code == 200
+    assert client.get('/accounting/enrollment-finance/exceptions').status_code == 200
+
+
+def record_row(page, s):
+    """The Student Records row of this student (its displayed old_student_id)."""
+    student_id = 'A00001%d' % s['student_user_id']
+    rows = re.findall(r'<tr class="hover:bg-gray-50 transition-colors record-row".*?</tr>', page, re.S)
+    match = [r for r in rows if student_id in r]
+    assert match, 'row for %s not found' % student_id
+    return match[0]
+
+
+def test_student_records_show_the_down_payment_as_the_enrolling_balance(app, client, dbx, world):
+    """An enrolling student has no official assessment yet: the Balance column must show the
+    down payment Accounting set, not a misleading ₱0.00 "Paid"."""
+    s = student_in(dbx, world)
+    add_rule(client, 1500, course=world['title'])
+    login_as(client, 'cashier', name=CASH[0])
+    page = client.get('/cashier/student-records').get_data(as_text=True)
+    row = record_row(page, s)
+    assert 'Enrollment down payment due' in row
+    assert '1,500.00' in row and 'min. ₱1,500.00' in row
+
+    # once the minimum is paid the student's balance reads ₱0.00 and the note says paid
+    run(app, lambda: fin().record_down_payment(A(*CASH), s['applicant_id'], world['t1'], '1500',
+                                               '2026-06-01', 'Cash', None, None, fin().new_submission_token()))
+    page = client.get('/cashier/student-records').get_data(as_text=True)
+    row = record_row(page, s)
+    assert 'Enrollment down payment paid' in row
+    assert '₱0.00' in row
+
+
+def test_student_records_leave_other_students_unchanged(client, dbx, world):
+    """A student who is not enrolling keeps the normal assessment balance."""
+    s = student_in(dbx, world)
+    dbx.x("UPDATE applicants SET application_status='Enrolled' WHERE applicant_id=%s", (s['applicant_id'],))
+    dbx.x("INSERT INTO assessments (student_id, description, total_amount, amount_paid, balance, status) "
+          "VALUES (%s, 'Tuition Fee', 5000, 0, 5000, 'unpaid')", (s['applicant_id'],))
+    add_rule(client, 1500, course=world['title'])
+    login_as(client, 'cashier', name=CASH[0])
+    row = record_row(client.get('/cashier/student-records').get_data(as_text=True), s)
+    assert '₱5,000.00' in row
+    assert 'Enrollment down payment' not in row

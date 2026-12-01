@@ -154,13 +154,62 @@ sees only the Down Payment.
   Payments on the term's other fees stay locked until the student is checked in.
 * **Record Payment.** An enrolling student's *Select Assessment* lists only
   `Enrollment down payment` (now showing the minimum); the amount is pre-filled with it.
+* **Student Records.** On `/cashier/student-records`, an enrolling student's **Balance** now
+  shows the down payment still to pay (the minimum set above), not a misleading ₱0.00 "Paid";
+  once paid it reads ₱0.00 with "Enrollment down payment paid". Students who are already
+  enrolled keep the normal assessment balance (also in the Excel export).
 * **Menu.** "Enrollment Assessments" and "Down Payment Requirements" are removed from the
   Accounting menu. Their URLs still work for old bookmarks/reports; the data is untouched.
 
 Files: `website/models.py`, `website/schema_migrations.py`, `website/finance/service.py`,
 `website/auth.py`, `website/templates/create_batch_assessment.html`,
 `website/templates/update_payment.html`, `website/templates/_accounting_nav.html`,
-`website/templates/checkin/_checklist.html`; tests `tests/test_2026_12_down_payment_card.py`.
+`website/templates/checkin/_checklist.html`, `website/templates/student_records.html`;
+tests `tests/test_2026_12_down_payment_card.py`.
+
+## 4e. Follow-up: Unpaid Assessments shows the Tuition only; discounts never exceed it
+
+Requested: since the other assessment fees are already part of the Tuition, the cashier's
+**Unpaid Assessments** list must show only the Tuition (with the fees included), and an
+organization discount larger than the balance must clear the balance **without leaving an
+excess credit**.
+
+* **Unpaid Assessments.** The list is built from `service.payable_accounts()`: one card per term
+  account (the Tuition Fee charge), showing the combined total, the combined balance and
+  "Includes other assessment fees of ₱…". A term whose balance is fully paid is no longer listed.
+  The balance summary keeps the Tuition / Other Charges / Total Assessment split and the itemized
+  fees, and the Reg. Form is unchanged.
+* **Discounts are capped.** `service.apply_organization_discount()` replaces the old raw-SQL
+  update: the discount is a normal `payments` row (`payment_method='Discount'`) linked to the
+  term account that owes the most, applied to the **whole term** (capped at the balance it
+  clears). The excess is not recorded, so the statement never shows unapplied credit or a
+  negative balance; the flash message tells the user how much of the discount was used.
+* A second application of the same organization discount is still refused (one row in
+  `student_discounts_applied`).
+
+Files: `website/finance/service.py`, `website/auth.py`, `website/templates/update_payment.html`;
+tests `tests/test_2026_12_org_discount.py`.
+
+### 4e-2. Receipt / Reverse / Revise on Discount and Voucher credits
+
+Enrolled students' payment rows had no actions when the row was a credit. The three
+actions now apply to **every** recorded payment, enrolling or enrolled:
+
+* **Receipt** opens the normal payment receipt; a credit prints as *Credit (not a payment)*.
+* **Reverse** reverses the credit and restores the balance. Reversing an organization
+  discount also drops the `student_discounts_applied` row, so the discount can be applied
+  again; reversing a Garciano voucher drops the matching `voucher_returns` row, so the
+  voucher can be returned again. Reversing a waiver cancels its `financial_exceptions`
+  record (Accounting only).
+* **Revise** reverses the original credit and records the corrected amount on the same term
+  account (capped at the balance), keeping the organization / voucher link. A waiver is
+  corrected through Financial Exceptions instead.
+* The sidebar no longer lists **Daily Collections** or **Financial Exceptions**; their URLs
+  still work for old bookmarks and reports.
+
+Files: `website/finance/service.py`, `website/templates/finance/_payments_table.html`,
+`website/templates/_accounting_nav.html`; tests `tests/test_2026_12_org_discount.py`,
+`tests/test_2026_12_down_payment_card.py`, `tests/test_followup_ui.py`.
 
 ## 5. Database changes
 

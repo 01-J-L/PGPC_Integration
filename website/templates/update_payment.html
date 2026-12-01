@@ -75,37 +75,42 @@
         <!-- Assessments List -->
         <div class="bg-white rounded-card shadow-sm p-6 border border-gray-100">
             <h3 class="text-lg font-semibold text-gray-800 mb-4">Unpaid Assessments</h3>
-            {% if assessments %}
+            {% if assessment_accounts %}
                 <div class="space-y-4">
-                    {% for assessment in assessments if assessment.status != 'paid' %}
+                    {#- 2026-12: one account per term. The other assessment fees are part of the Tuition,
+                        so they are never listed as separate unpaid assessments. -#}
+                    {% for account in assessment_accounts %}
                     <div class="border rounded-lg p-4 bg-white border-gray-200 hover:shadow-sm transition-shadow">
                         <div class="flex justify-between items-start">
                             <div>
-                                <p class="font-semibold text-gray-800">{{ assessment.description }}{% if assessment.term_label %} <span class="text-xs font-normal text-gray-500">&middot; {{ assessment.term_label }}</span>{% endif %}</p>
-                                <p class="text-xs text-gray-500">Date: {{ assessment.created_at.strftime('%Y-%m-%d') }}</p>
+                                <p class="font-semibold text-gray-800">{{ account.description }}{% if account.members > 1 %} <span class="text-xs font-normal text-gray-500">(incl. other assessment fees)</span>{% endif %}{% if account.term_label %} <span class="text-xs font-normal text-gray-500">&middot; {{ account.term_label }}</span>{% endif %}</p>
+                                {% if account.created_at %}<p class="text-xs text-gray-500">Date: {{ account.created_at.strftime('%Y-%m-%d') }}</p>{% endif %}
                             </div>
                             <span class="text-xs font-bold uppercase px-2 py-1 rounded-full 
-                                {% if assessment.status == 'partial' %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
-                                {{ assessment.status }}
+                                {% if account.status == 'partial' %}bg-yellow-100 text-yellow-800{% else %}bg-red-100 text-red-800{% endif %}">
+                                {{ account.status }}
                             </span>
                         </div>
                         <div class="flex justify-between mt-3 text-sm">
-                            <span class="text-gray-500">Total Fee: ₱{{ "{:,.2f}".format(assessment.total_amount) }}</span>
-                            <span class="font-bold text-red-600">Balance: ₱{{ "{:,.2f}".format(assessment.balance) }}</span>
+                            <span class="text-gray-500">Total Fee: ₱{{ "{:,.2f}".format(account.total) }}</span>
+                            <span class="font-bold text-red-600">Balance: ₱{{ "{:,.2f}".format(account.balance) }}</span>
                         </div>
+                        {% if account.members > 1 %}
+                        <p class="text-xs text-gray-500 mt-1">Includes other assessment fees of ₱{{ "{:,.2f}".format(account.other_charges) }}, paid together with the Tuition Fee.</p>
+                        {% endif %}
                         {% if user_role == 'accounting' %}
-                        <form method="POST" action="{{ url_for('finance.adjust_charge', assessment_id=assessment.id) }}" class="mt-2 text-right"
-                              onsubmit="var a = prompt('Adjusted amount for charge #{{ assessment.id }} (now ₱{{ '{:,.2f}'.format(assessment.total_amount) }}) - whole pesos only:'); if (a === null) return false; a = String(a).trim(); if (!/^\d+$/.test(a)) { alert('Enter a whole number of pesos (decimals are not allowed).'); return false; } var r = prompt('Reason for the adjustment:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return true;">
+                        <form method="POST" action="{{ url_for('finance.adjust_charge', assessment_id=account.id) }}" class="mt-2 text-right"
+                              onsubmit="var a = prompt('Adjusted amount for charge #{{ account.id }} (now ₱{{ '{:,.2f}'.format(account.total) }}) - whole pesos only:'); if (a === null) return false; a = String(a).trim(); if (!/^\d+$/.test(a)) { alert('Enter a whole number of pesos (decimals are not allowed).'); return false; } var r = prompt('Reason for the adjustment:'); if (!r) return false; this.amount.value = a; this.reason.value = r; return true;">
                             <input type="hidden" name="amount" value=""><input type="hidden" name="reason" value="">
                             <button class="text-xs text-indigo-700 hover:underline">Adjust charge</button></form>
                         {% endif %}
                     </div>
-                    {% else %}
-                        <div class="text-center py-8 bg-gray-50 rounded border border-dashed border-gray-300">
-                            <i class="ri-checkbox-circle-line text-green-500 text-3xl mb-2"></i>
-                            <p class="text-gray-500 text-sm">No unpaid assessments found.</p>
-                        </div>
                     {% endfor %}
+                </div>
+            {% else %}
+                <div class="text-center py-8 bg-gray-50 rounded border border-dashed border-gray-300">
+                    <i class="ri-checkbox-circle-line text-green-500 text-3xl mb-2"></i>
+                    <p class="text-gray-500 text-sm">No unpaid assessments found.</p>
                 </div>
             {% endif %}
         </div>

@@ -130,6 +130,15 @@
                     </td>
                     <td class="px-6 py-4 font-bold {% if student.total_balance > 0 %}text-red-600{% else %}text-green-600{% endif %}">
                         ₱{{ "{:,.2f}".format(student.total_balance) }}
+                        {% if student.down_payment %}
+                        <div class="text-[10px] font-normal text-gray-500">
+                            {% if student.down_payment.still_to_pay > 0 %}
+                            Enrollment down payment due (min. ₱{{ "{:,.2f}".format(student.down_payment.required) }})
+                            {% else %}
+                            Enrollment down payment paid
+                            {% endif %}
+                        </div>
+                        {% endif %}
                     </td>
                     <td class="px-6 py-4 text-center no-print">
                         <a href="{{ url_for('auth.update_payment', student_id_db=student.id) }}" class="text-white bg-primary hover:bg-primary-dark px-3 py-1.5 rounded text-xs font-medium transition-colors shadow-sm inline-flex items-center gap-1">
