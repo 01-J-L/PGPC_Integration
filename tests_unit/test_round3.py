@@ -76,7 +76,7 @@ def test_regform_print_matches_the_official_layout(ctx):
     assert '@page { size: 8.5in 13in; margin: 0; }' in html
     for text in OF.HEADER_LINES + (OF.TITLE, 'RESIDENT', "Student's Copy", "Registrar's Copy", 'Student No.:', 'Name:',
                                    'Course:', 'Year & Section:', 'Date:', 'A.Y:', 'Level:', 'First Year-2nd sem',
-                                   'BACHELOR OF SCIENCE IN COMPUTER SCIENCE', 'Assessment Fees', 'Total Assessment Fees',
+                                   'BACHELOR OF SCIENCE IN COMPUTER SCIENCE', 'Assessment Fees', 'Total Assessment', 'Other Assessment Fees:', 'Other Charges',
                                    'Assessed by:', 'Accounting Dept.', 'Verified by:', 'College Dean', 'Enrolled by:',
                                    'College Registrar', "Student's Signature", 'PAYMENT / TEST PERMIT',
                                    "PROCTOR'S INITIAL", 'INITIAL PAYMENT', 'PRELIM', 'MIDTERM', 'FINAL TERM'):

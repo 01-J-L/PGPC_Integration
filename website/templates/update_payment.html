@@ -152,10 +152,21 @@
                         {% if term_summary and term_summary.down_payment_allowed %}
                         <option value="down" {% if term_summary.down_payment_max is not none %}data-balance="{{ term_summary.down_payment_max }}"{% endif %}>Enrollment down payment &ndash; {{ term_summary.term_label }} (deducted from the Tuition Fee{% if term_summary.down_payment_max is not none %}; at most {{ term_summary.down_payment_max|peso }}{% else %}; no Tuition Fee set up yet{% endif %})</option>
                         {% endif %}
-                        {% for assessment in assessments if assessment.status != 'paid' and not assessment.locked_pre_enrollment %}
+                        {#- 2026-12: the other assessment fees of a term are part of the Tuition: one option per
+                            term (the Tuition Fee, with the whole term's balance); the payment is recorded under it. -#}
+                        {% for assessment in assessments if not assessment.locked_pre_enrollment %}
+                            {% set grp = assessment.pay %}
+                            {% if grp and grp.members > 1 %}
+                                {% if grp.primary == assessment.id and grp.balance > 0 %}
+                            <option value="{{ assessment.id }}" data-balance="{{ grp.balance }}" data-combined="1">
+                                {{ assessment.description }} (incl. other assessment fees){% if assessment.term_label %} &middot; {{ assessment.term_label }}{% endif %} (Bal: ₱{{ "{:,.2f}".format(grp.balance) }})
+                            </option>
+                                {% endif %}
+                            {% elif assessment.status != 'paid' %}
                             <option value="{{ assessment.id }}" data-balance="{{ assessment.balance }}">
                                 {{ assessment.description }}{% if assessment.term_label %} &middot; {{ assessment.term_label }}{% endif %} (Bal: ₱{{ "{:,.2f}".format(assessment.balance) }})
                             </option>
+                            {% endif %}
                         {% endfor %}
                     </select>
                     {% if assessments|selectattr('locked_pre_enrollment')|list %}

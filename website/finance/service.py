@@ -394,6 +394,152 @@ def split_balance(gross):
     return (gross, Decimal('0.00')) if gross >= 0 else (Decimal('0.00'), -gross)
 
 
+def assessment_breakdown(items):
+    """2026-12 (tuition / other charges): split an official assessment into its parts.
+
+    `items` is [(description, amount)] - the charges of ONE term assessment, each charge
+    once. Pure; Decimal arithmetic only.
+
+        Tuition          = SUM(charges whose description is a Tuition Fee, see is_tuition)
+        Other Charges    = SUM(every other assessment fee)
+        Total Assessment = Tuition + Other Charges
+
+    Tuition and Other Charges are two views of the SAME charges, never a second set of
+    charges or a separate payment section: payments keep going to the ledger as before.
+    Returns {'tuition', 'tuition_items', 'other_charges', 'other_items', 'total'};
+    the item lists keep the given order."""
+    zero = Decimal('0.00')
+    tuition_items, other_items = [], []
+    for desc, amount in items:
+        (tuition_items if is_tuition(desc) else other_items).append((desc, money(amount)))
+    tuition = sum((a for _, a in tuition_items), zero)
+    other = sum((a for _, a in other_items), zero)
+    return {'tuition': tuition, 'tuition_items': tuition_items, 'other_charges': other,
+            'other_items': other_items, 'total': tuition + other}
+
+
+# ---------------------------------------------------------------------------
+# 2026-12: one combined account per term (Tuition + other assessment fees)
+# ---------------------------------------------------------------------------
+# The other assessment fees of a term are part of the Tuition: the student pays ONE balance
+# (no separate payment line per fee). The charges stay separate rows so the Registration Form
+# can itemize them and fee-rule history stays intact. Allocation, used everywhere a balance
+# is computed:
+#   1. every payment / credit first fills the charge it is linked to (as before);
+#   2. what exceeds that charge flows to the other charges of the SAME term assessment,
+#      Tuition Fee first, then the other fees in Accounting's order;
+#   3. only what exceeds the whole term is unapplied credit.
+# Payments that never exceeded their charge (all payments before this change) are allocated
+# exactly as before, so historical balances do not move.
+
+def allocate_group(charges, linked):
+    """Pure. `charges` [(charge_id, amount)] in allocation order; `linked` {charge_id: amount
+    linked to that charge}. Returns ({charge_id: amount allocated}, leftover) - leftover > 0 is
+    money beyond the whole group, < 0 is a net negative (reversal) that adds to what is owed."""
+    zero = Decimal('0.00')
+    alloc, pool = {}, zero
+    for cid, amount in charges:
+        amount = max(money(amount), zero)
+        got = money(linked.get(cid, zero))
+        take = min(max(got, zero), amount)
+        alloc[cid] = take
+        pool += got - take
+    if pool > 0:
+        for cid, amount in charges:
+            room = max(money(amount), zero) - alloc[cid]
+            if room > 0:
+                add = min(room, pool)
+                alloc[cid] += add
+                pool -= add
+                if pool <= 0:
+                    break
+    return alloc, pool
+
+
+def charge_groups(charge_ids):
+    """[[charge ids]] - the charges of one term assessment form one group (Tuition Fee first,
+    then the other fees in item order); a charge outside any term assessment is its own group."""
+    ids = sorted({int(k) for k in charge_ids})
+    if not ids:
+        return []
+    rows = _q("SELECT i.assessment_id, i.enrollment_assessment_id, i.id, a.description FROM enrollment_assessment_items i "
+              "JOIN assessments a ON a.id = i.assessment_id WHERE i.assessment_id IN :ids", ids=ids).fetchall()
+    by_ea, grouped = {}, set()
+    for aid, ea_id, item_id, desc in rows:
+        by_ea.setdefault(ea_id, []).append((not is_tuition(desc), item_id, aid))
+        grouped.add(aid)
+    groups = [[aid for _, _, aid in sorted(v)] for _, v in sorted(by_ea.items())]
+    return groups + [[k] for k in ids if k not in grouped]
+
+
+def _group_members(assessment_id):
+    """All charges of the term assessment `assessment_id` belongs to (in allocation order)."""
+    ea_id = _q("SELECT enrollment_assessment_id FROM enrollment_assessment_items WHERE assessment_id = :a",
+               a=assessment_id).scalar()
+    if ea_id is None:
+        return [int(assessment_id)]
+    ids = [r[0] for r in _q("SELECT assessment_id FROM enrollment_assessment_items WHERE enrollment_assessment_id = :e",
+                            e=ea_id)]
+    return charge_groups(ids)[0]
+
+
+def _linked_totals(ids):
+    """({charge: amount}, {charge: linked payments+credits}) for charge ids."""
+    amounts = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE id IN :ids", ids=list(ids))}
+    linked = {r[0]: money(r[1]) for r in _q("SELECT assessment_id, COALESCE(SUM(amount_paid), 0) FROM payments "
+                                             "WHERE assessment_id IN :ids GROUP BY assessment_id", ids=list(ids))}
+    return amounts, linked
+
+
+def charge_allocation(charge_ids):
+    """{charge_id: (amount, allocated payments+credits)} for the given charges, allocated
+    within their term groups (see allocate_group)."""
+    out = {}
+    for group in charge_groups(charge_ids):
+        amounts, linked = _linked_totals(group)
+        alloc, _ = allocate_group([(k, amounts.get(k, Decimal('0.00'))) for k in group], linked)
+        for k in group:
+            out[k] = (amounts.get(k, Decimal('0.00')), alloc[k])
+    return out
+
+
+def group_balance(assessment_id):
+    """(payable charge id, what is still owed on the whole term account) - the payable charge
+    is the term's Tuition Fee (the first charge of the group)."""
+    group = _group_members(assessment_id)
+    amounts, linked = _linked_totals(group)
+    alloc, _ = allocate_group([(k, amounts.get(k, Decimal('0.00'))) for k in group], linked)
+    return group[0], sum((amounts.get(k, Decimal('0.00')) - alloc[k] for k in group), Decimal('0.00'))
+
+
+def payable_items(charge_ids):
+    """For the cashier: {charge_id: {'primary': payable charge of its group, 'balance': group
+    balance, 'members': number of charges, 'other_charges': sum of the non-primary charges}}."""
+    out = {}
+    for group in charge_groups(charge_ids):
+        full = _group_members(group[0]) if len(group) >= 1 else group
+        amounts, linked = _linked_totals(full)
+        alloc, _ = allocate_group([(k, amounts.get(k, Decimal('0.00'))) for k in full], linked)
+        balance = sum((amounts.get(k, Decimal('0.00')) - alloc[k] for k in full), Decimal('0.00'))
+        others = sum((amounts.get(k, Decimal('0.00')) for k in full[1:]), Decimal('0.00'))
+        for k in full:
+            out[k] = {'primary': full[0], 'balance': balance, 'members': len(full), 'other_charges': others}
+    return out
+
+
+def term_fee_items(ea):
+    """[(description, amount)] of a term assessment's charges, read from the ledger (the
+    `assessments` rows summary() totals), in Accounting's order. Each charge once: an
+    assessment item is unique per charge (enrollment_assessment_items.assessment_id).
+    Used by the Registration Form so it always shows the official figures."""
+    if ea is None or not ea.items:
+        return []
+    order = [i.assessment_id for i in sorted(ea.items, key=lambda i: i.id or 0)]
+    rows = {r[0]: (r[1], money(r[2])) for r in _q("SELECT id, description, total_amount FROM assessments WHERE id IN :ids",
+                                                   ids=order)}
+    return [rows[k] for k in dict.fromkeys(order) if k in rows]
+
+
 def summary(student_user_id, term_id):
     """Balance and statuses of one student for one term (dict of Decimals).
 
@@ -430,10 +576,15 @@ def summary(student_user_id, term_id):
     # Before the official assessment exists, charges already made for this enrollment are
     # provisional: never an unexplained "previous balance", and payments on them count here.
     provisional = provisional_charge_ids(student_user_id, term, aids) if (ea is None and newest) else set()
-    charges = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE student_id IN :aids", aids=aids)} if aids else {}
+    charge_rows = _q("SELECT id, total_amount, description FROM assessments WHERE student_id IN :aids", aids=aids).fetchall() if aids else []
+    charges = {r[0]: money(r[1]) for r in charge_rows}
+    descriptions = {r[0]: r[2] for r in charge_rows}
     this_term = current | provisional
     previous_ids = {k for k in charges if k not in this_term and k not in later}
     total = sum((charges[k] for k in current), Decimal('0.00'))
+    # 2026-12: Tuition / Other Charges are the same charges as `total`, split for display
+    item_order = [i.assessment_id for i in sorted(ea.items, key=lambda i: i.id or 0)] if ea else []
+    breakdown = assessment_breakdown([(descriptions[k], charges[k]) for k in item_order if k in charges])
     provisional_total = sum((charges[k] for k in provisional), Decimal('0.00'))
 
     zero = Decimal('0.00')
@@ -486,28 +637,35 @@ def summary(student_user_id, term_id):
                         latest = p
 
     def owed(ids):
+        """(due, excess, allocated payments, {charge: due}). 2026-12: the charges of one term
+        assessment are one account - credits, then payments, overflow from the charge they are
+        linked to onto the term's other charges (allocate_group); single charges as before."""
         due = excess = allocated = zero
-        for k in ids:
-            credit = credit_on.get(k, zero)
-            paid = paid_on.get(k, zero)
-            after_credit = max(charges[k] - credit, zero)
-            excess += max(credit - charges[k], zero)
-            allocated += min(max(paid, zero), after_credit)
-            net = after_credit - paid
-            if net >= 0:
-                due += net
-            else:
-                excess += -net
-        return due, excess, allocated
+        per = {}
+        for group in charge_groups(ids):
+            order = [(k, charges[k]) for k in group]
+            c_alloc, c_left = allocate_group(order, {k: credit_on.get(k, zero) for k in group})
+            rest = [(k, charges[k] - c_alloc[k]) for k in group]
+            p_alloc, p_left = allocate_group(rest, {k: paid_on.get(k, zero) for k in group})
+            for left in (c_left, p_left):
+                if left > 0:
+                    excess += left
+                else:
+                    due += -left
+            for k, r in rest:
+                per[k] = r - p_alloc[k]
+                due += per[k]
+                allocated += p_alloc[k]
+        return due, excess, allocated, per
 
-    term_due, term_excess, allocated = owed(this_term)
-    previous, previous_credit, _ = owed(previous_ids)
+    term_due, term_excess, allocated, _ = owed(this_term)
+    previous, previous_credit, _, previous_per = owed(previous_ids)
     previous_credit += loose_credit if loose_credit > 0 else zero
     # previous balance kept identifiable by its original term
     labels = charge_term_labels(previous_ids)
     by_term = {}
     for k in previous_ids:
-        d, _, _ = owed([k])
+        d = previous_per.get(k, zero)
         if d > 0:
             key = labels.get(k) or 'Earlier charges (no term recorded)'
             by_term[key] = by_term.get(key, zero) + d
@@ -528,6 +686,8 @@ def summary(student_user_id, term_id):
     ver_status = 'For Verification' if unverified else ('Payment Verified' if verified else None)
     return {
         'assessment': ea, 'total_assessment': total, 'previous_balance': previous, 'discounts': discounts,
+        'tuition': breakdown['tuition'], 'other_charges': breakdown['other_charges'],
+        'tuition_items': breakdown['tuition_items'], 'other_items': breakdown['other_items'],
         'waivers': waivers, 'payments': payments, 'allocated_payments': allocated,
         'remaining': remaining, 'payment_status': pay_status,
         'verification_status': ver_status, 'unverified_count': unverified, 'verified_count': verified,
@@ -638,15 +798,28 @@ def new_submission_token():
 
 
 def resync_assessment(assessment_id):
-    """amount_paid / balance / status recomputed from the payment rows."""
-    row = _q("SELECT a.total_amount, COALESCE(SUM(p.amount_paid), 0) FROM assessments a "
-             "LEFT JOIN payments p ON p.assessment_id = a.id WHERE a.id = :a GROUP BY a.id, a.total_amount", a=assessment_id).fetchone()
-    if not row:
+    """amount_paid / balance / status recomputed from the payment rows.
+
+    2026-12: for a charge of a term assessment the whole term account is recomputed, because a
+    payment beyond its own charge is allocated to the term's other charges (allocate_group).
+    A single charge's amount_paid is the money linked to it, as before."""
+    group = _group_members(assessment_id)
+    amounts, linked = _linked_totals(group)
+    if not amounts:
         return
-    total, paid = money(row[0]), money(row[1])
-    balance = max(Decimal('0.00'), total - paid)
-    status = 'paid' if paid >= total and total > 0 else ('partial' if paid > 0 else 'unpaid')
-    _q("UPDATE assessments SET amount_paid = :p, balance = :b, status = :s WHERE id = :a", p=paid, b=balance, s=status, a=assessment_id)
+    if len(group) > 1:
+        alloc, left = allocate_group([(k, amounts.get(k, Decimal('0.00'))) for k in group], linked)
+        if left > 0:                      # beyond the whole term: kept on the payable charge (unapplied credit)
+            alloc[group[0]] += left
+    else:
+        alloc = {group[0]: linked.get(group[0], Decimal('0.00'))}
+    for k in group:
+        if k not in amounts:
+            continue
+        total, paid = amounts[k], alloc[k]
+        balance = max(Decimal('0.00'), total - paid)
+        status = 'paid' if paid >= total and total > 0 else ('partial' if paid > 0 else 'unpaid')
+        _q("UPDATE assessments SET amount_paid = :p, balance = :b, status = :s WHERE id = :a", p=paid, b=balance, s=status, a=k)
 
 
 def _payment_input(actor, amount, payment_date, method, receipt_number, token):
@@ -693,12 +866,14 @@ def record_payment(actor, applicant_id, assessment_id, amount, payment_date, met
     blocked = pre_enrollment_charge_block(applicant_id, assessment_id)
     if blocked:
         raise FinanceError(blocked)
-    paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
-    remaining = money(a['total_amount']) - paid
+    # 2026-12: a term's other assessment fees are part of the Tuition - one balance for the term
+    _, remaining = group_balance(assessment_id)
+    label = a['description'] if len(_group_members(assessment_id)) == 1 else \
+        '%s (incl. other assessment fees)' % a['description']
     if remaining <= 0:
-        raise FinanceError(f"'{a['description']}' is already fully paid.")
+        raise FinanceError(f"'{label}' is already fully paid.")
     if amt > remaining:
-        raise FinanceError(f"Payment of {peso(amt)} exceeds the remaining balance of {peso(remaining)} for '{a['description']}'.")
+        raise FinanceError(f"Payment of {peso(amt)} exceeds the remaining balance of {peso(remaining)} for '{label}'.")
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
              "VALUES (:s, :a, :amt, :d, :m, :r, :o, :c)", s=applicant_id, a=assessment_id, amt=amt, d=pdate, m=method,
              r=(remark or '')[:100] or None, o=receipt_number, c=actor.name)
@@ -977,8 +1152,9 @@ def tuition_ceiling(student_user_id, applicant_id, term):
     if ea is not None:
         ids = [i.assessment_id for i in ea.items if is_tuition(i.description)]
         if ids:
-            total = money(_q("SELECT COALESCE(SUM(total_amount), 0) FROM assessments WHERE id IN :ids", ids=ids).scalar())
-            paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id IN :ids", ids=ids).scalar())
+            alloc = charge_allocation([i.assessment_id for i in ea.items])
+            total = sum((alloc[k][0] for k in ids if k in alloc), Decimal('0.00'))
+            paid = sum((alloc[k][1] for k in ids if k in alloc), Decimal('0.00'))
             return max(total - paid, money(0)), 'assessment'
     form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term.id).first()
     if form is not None:
@@ -1038,8 +1214,10 @@ def _tuition_targets(ea):
                  "LEFT JOIN payments p ON p.assessment_id = a.id WHERE a.id = :a GROUP BY a.id, a.description, a.total_amount FOR UPDATE",
                  a=item.assessment_id).mappings().first()
         if row:
+            # 2026-12: the term's other fees are part of the Tuition, so what the down payment can
+            # still cover is the term account's balance (an excess flows to the other fees)
             out.append({'id': row['id'], 'description': row['description'],
-                        'remaining': money(row['total_amount']) - money(row['paid'])})
+                        'remaining': group_balance(row['id'])[1]})
     return sorted(out, key=lambda c: -c['remaining'])
 
 
@@ -1320,7 +1498,9 @@ def adjust_charge(actor, assessment_id, new_amount, reason, description=None):
     row = _q("SELECT id, student_id, description, total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id).mappings().first()
     if not row:
         raise FinanceError('Charge not found.')
-    paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
+    # 2026-12: what is allocated to THIS charge (money linked to it beyond its amount belongs
+    # to the term's other fees, see allocate_group)
+    paid = charge_allocation([assessment_id]).get(int(assessment_id), (None, Decimal('0.00')))[1]
     if new < paid:
         raise FinanceError('%s is already paid/credited on "%s"; the charge cannot be set below that. Reverse the payment first.'
                            % (peso(paid), row['description']))
@@ -1512,9 +1692,9 @@ def active_deferral(student_user_id, term_id):
 
 
 def _charge_owed(assessment_id):
-    row = _q("SELECT total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id).scalar()
-    paid = money(_q("SELECT COALESCE(SUM(amount_paid), 0) FROM payments WHERE assessment_id = :a", a=assessment_id).scalar())
-    return max(money(row) - paid, money(0))
+    _q("SELECT total_amount FROM assessments WHERE id = :a FOR UPDATE", a=assessment_id)
+    amount, paid = charge_allocation([assessment_id]).get(int(assessment_id), (Decimal('0.00'), Decimal('0.00')))
+    return max(amount - paid, money(0))
 
 
 def create_financial_exception(actor, applicant_id, term_id, exception_type, amount, reason, period_start=None,
@@ -1819,5 +1999,7 @@ def student_charges(student_user_id):
                                 "FROM assessments a LEFT JOIN payments p ON p.assessment_id = a.id WHERE a.student_id IN :ids "
                                 "GROUP BY a.id, a.description, a.total_amount ORDER BY a.id", ids=ids).mappings()]
     labels = charge_term_labels([r['id'] for r in rows])
+    alloc = charge_allocation([r['id'] for r in rows])
     return [{'id': r['id'], 'description': r['description'], 'amount': money(r['total_amount']),
-             'owed': max(money(r['total_amount']) - money(r['paid']), money(0)), 'term': labels.get(r['id'])} for r in rows]
+             'owed': max(money(r['total_amount']) - alloc.get(r['id'], (0, money(r['paid'])))[1], money(0)),
+             'term': labels.get(r['id'])} for r in rows]

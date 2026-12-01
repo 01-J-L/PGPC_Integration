@@ -329,7 +329,8 @@ def _render_print(f):
     ea = EnrollmentAssessment.query.filter_by(student_user_id=f.student_user_id,
                                               academic_term_id=f.academic_term_id).first()
     if ea is not None and ea.items:
-        items, provisional = [(i.description, i.amount) for i in ea.items], False
+        # 2026-12: the official figures, read from the ledger exactly as finance.summary() totals them
+        items, provisional = finance.term_fee_items(ea), False
     else:
         # draft (or not yet assessed): the fees Accounting's rules will charge, marked provisional
         try:
@@ -338,10 +339,11 @@ def _render_print(f):
             items = []
         provisional = True
     fees, fee_total = official.fee_rows(items)
+    breakdown = official.fee_breakdown(items)       # Tuition / Other Assessment Fees / Total Assessment
     copies = official.COPIES if request.args.get('copies') != 'student' else official.COPIES[:1]
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
                            section_label=service.section_label, printed_at=datetime.now(), official=official,
-                           fees=fees, fee_total=fee_total, fees_provisional=provisional, copies=copies,
+                           fees=fees, fee_total=fee_total, breakdown=breakdown, fees_provisional=provisional, copies=copies,
                            residency=official.residency_label(finance.residency_of(f.applicant)),
                            with_permit=request.args.get('permit', '1') != '0')
 

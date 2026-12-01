@@ -1,0 +1,50 @@
+{#- 2026-12: financial summary of the student's Statement of Account, shown ABOVE the Payments table.
+    Expects `account` from website.finance.student_view (enrolled_view or history_view). Every figure
+    is computed on the server by finance.service.summary() / finance.statement.summarize(); this
+    template only displays them (no arithmetic here).
+
+        TUITION + OTHER CHARGES = TOTAL ASSESSMENT
+        REMAINING BALANCE = from the ledger (never negative; an excess is an unapplied credit) -#}
+{% macro row(key, label, amount, strong=False, deduction=False, sub=False, extra='') -%}
+<div class="soa-row flex items-baseline justify-between gap-2 {{ 'pl-6 sm:pl-8 pr-[12px] sm:pr-4 py-2' if sub else 'pl-[12px] pr-[12px] sm:pl-4 sm:pr-4 py-3' }} {{ extra }}" data-soa="{{ key }}">
+    <dt class="min-w-0 break-words {{ 'text-xs text-gray-500' if sub else ('font-bold text-gray-900 uppercase sm:tracking-wide' if strong else 'font-semibold text-gray-700 uppercase sm:tracking-wide') }}">{{ label }}</dt>
+    <dd class="shrink-0 text-right tabular-nums whitespace-nowrap {{ 'text-xs text-gray-600' if sub else ('text-base sm:text-lg font-bold text-gray-900' if strong else 'font-semibold text-gray-900') }}{{ ' text-green-700' if deduction and not sub else '' }}">{{ ('(' ~ (amount|peso) ~ ')') if deduction else amount|peso }}</dd>
+</div>
+{%- endmacro %}
+<section id="soa-summary" class="mb-8" aria-labelledby="soa-summary-title">
+    <h3 id="soa-summary-title" class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Financial Summary{% if account.term_label %} <span class="normal-case font-normal text-gray-500">&middot; {{ account.term_label }}</span>{% endif %}</h3>
+    <dl class="soa-summary rounded-lg border border-gray-200 bg-white text-sm divide-y divide-gray-100 max-w-2xl">
+        {{ row('tuition', 'Tuition', account.tuition) }}
+        {{ row('other-charges', 'Other Charges', account.other_charges) }}
+        {% if account.other_items %}
+        <div class="pl-[12px] pr-[12px] sm:pl-4 sm:pr-4 pb-3 -mt-1 border-t-0" data-soa="other-items">
+            <details class="soa-details group">
+                <summary class="cursor-pointer select-none text-xs font-medium text-blue-700 hover:underline py-1 no-print-marker">
+                    View other charges ({{ account.other_items|length }} fee{{ '' if account.other_items|length == 1 else 's' }})
+                </summary>
+                <ul class="mt-1 space-y-1" id="soa-other-items">
+                    {% for it in account.other_items %}
+                    <li class="flex items-baseline justify-between gap-3 text-xs text-gray-600"><span class="min-w-0 break-words">{{ it.description }}</span><span class="shrink-0 tabular-nums whitespace-nowrap">{{ it.amount|peso }}</span></li>
+                    {% endfor %}
+                </ul>
+            </details>
+        </div>
+        {% endif %}
+        {{ row('total-assessment', 'Total Assessment', account.total_assessment, strong=True, extra='soa-rule border-t-2 border-dashed border-gray-300') }}
+        {% if account.previous_balance %}{{ row('previous-balance', 'Previous Balance', account.previous_balance) }}
+            {% for label, amt in account.previous_by_term or [] %}{{ row('previous-term', label, amt, sub=True) }}{% endfor %}
+        {% endif %}
+        {% if account.provisional_charges %}{{ row('provisional', 'Charges Before Official Assessment', account.provisional_charges) }}{% endif %}
+        {{ row('total-payments', 'Total Payments', account.total_payments, deduction=True) }}
+        {% for line in account.payment_lines or [] %}{{ row('payment-line', line.label, line.amount, deduction=True, sub=True) }}{% endfor %}
+        {% if account.unverified_payments %}<p class="pl-6 sm:pl-8 pr-[12px] sm:pr-4 pb-2 text-xs text-amber-700" data-soa="unverified-note">Includes {{ account.unverified_payments|peso }} waiting for verification by Accounting.</p>{% endif %}
+        {% if account.discounts %}{{ row('discounts', 'Discounts', account.discounts, deduction=True) }}{% endif %}
+        {% if account.waivers %}{{ row('waivers', 'Waived (not a payment)', account.waivers, deduction=True) }}{% endif %}
+        {{ row('remaining', 'Remaining Balance', account.remaining, strong=True, extra='soa-rule border-t-2 border-dashed border-gray-300 bg-gray-50 rounded-b-lg') }}
+    </dl>
+    {% if account.unapplied_credit %}
+    <p class="mt-3 max-w-2xl flex items-baseline justify-between gap-3 px-4 py-2 rounded-lg bg-green-50 border border-green-200 text-sm text-green-800" id="soa-unapplied-credit">
+        <span class="min-w-0 break-words">Unapplied Credit (advance payment, kept on your account)</span><span class="shrink-0 tabular-nums whitespace-nowrap font-semibold">{{ account.unapplied_credit|peso }}</span>
+    </p>
+    {% endif %}
+</section>

@@ -279,15 +279,10 @@ def view_student_statement():
         if term is not None:
             account = _sv.for_student(student_user_id, term)
         elif student_info.get('application_status') == 'Enrolled':
-            # no active term: earlier terms' charges, read-only (enrolled students only)
-            cursor.execute("SELECT * FROM assessments WHERE student_id = %s ORDER BY created_at DESC LIMIT 10", (applicant_id_db,))
-            assessments = cursor.fetchall()
-            cursor.execute("SELECT * FROM payments WHERE student_id = %s ORDER BY payment_date DESC LIMIT 10", (applicant_id_db,))
-            payments = cursor.fetchall()
-            cursor.execute("SELECT SUM(balance) as total_bal FROM assessments WHERE student_id = %s", (applicant_id_db,))
-            bal_res = cursor.fetchone()
-            total_balance = float(bal_res['total_bal']) if bal_res['total_bal'] else 0.0
-            account = None
+            # no active term: the whole account, read-only (enrolled students only).
+            # 2026-12: built from the ledger by the finance module (Decimal, reversals and
+            # credits handled) instead of SUM(assessments.balance) as a float.
+            account = _sv.for_history(student_user_id)
         else:
             account = {'stage': 'none'}
 

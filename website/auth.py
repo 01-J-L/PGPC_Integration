@@ -3439,9 +3439,13 @@ def update_payment(student_id_db):
         # (only the single down payment); show which term each charge belongs to.
         locked_ids, _ = finance.pre_enrollment_locked_ids(student_id_db)
         labels = finance.charge_term_labels([a['id'] for a in assessments])
+        # 2026-12: a term's other assessment fees are part of the Tuition - ONE payable item
+        # per term (the Tuition Fee charge, with the whole term's balance)
+        payables = finance.payable_items([a['id'] for a in assessments])
         for a in assessments:
             a['locked_pre_enrollment'] = a['id'] in locked_ids
             a['term_label'] = labels.get(a['id'])
+            a['pay'] = payables.get(a['id'])
 
     return render_template('update_payment.html',
                            student=student,
@@ -8387,7 +8391,6 @@ def logout():
     resp = redirect(target, code=303)
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     resp.headers['Pragma'] = 'no-cache'
-    resp.headers['Clear-Site-Data'] = '"cache"'
     return resp
 
 # --- IN auth.py ---

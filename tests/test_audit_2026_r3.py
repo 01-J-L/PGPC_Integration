@@ -57,6 +57,6 @@ def test_r3_regform_prints_the_official_format(app, client, dbx, world, fees):
     fid = dbx.one("SELECT id FROM registration_forms WHERE applicant_id=%s", (s['applicant_id'],))['id']
     html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
     for text in ('CERTIFICATE OF REGISTRATION', 'Student&#39;s Copy', 'Registrar&#39;s Copy', 'Assessment Fees',
-                 'Total Assessment Fees', 'PAYMENT / TEST PERMIT', 'size: 8.5in 13in'):
+                 'Total Assessment', 'Other Charges', 'PAYMENT / TEST PERMIT', 'size: 8.5in 13in'):
         assert text in html, text
     assert 'Tuition test' in html and '4,200.75' in html                 # the assessed fees and their total

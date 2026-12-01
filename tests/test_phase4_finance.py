@@ -238,8 +238,10 @@ def test_payment_validations(app, client, dbx, world, fees):
     from website.finance.service import FinanceError
     s = finalized(client, dbx, world)
     tuition, misc = charge_ids(dbx, s)
+    # 2026-12: the term's other assessment fees are part of the Tuition, so the limit is the whole
+    # term balance (Tuition 3,000.50 + Misc 1,200.25), not the Tuition Fee charge alone
     with pytest.raises(FinanceError, match='exceeds the remaining balance'):
-        pay(app, s, tuition, '3000.51')
+        pay(app, s, tuition, '4200.76')
     with pytest.raises(FinanceError, match='greater than zero'):
         pay(app, s, tuition, '0')
     for bad in ('abc', 'NaN', 'Infinity', '1e400'):

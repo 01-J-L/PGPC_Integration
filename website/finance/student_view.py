@@ -6,13 +6,18 @@ the requirement. The tuition assessment and its balance are not put into the vie
 at all, so no template can show them by accident (backend data handling, not frontend
 hiding).
 
-Once ENROLLED (checked in for the term) the student gets the full Statement of Account:
+Once ENROLLED (checked in for the term) the student gets the full Statement of Account
+(2026-12: Tuition / Other Charges breakdown, shown above the Payments table):
 
-    Total Assessment                 P20,000.00
-    Less: Enrollment Payment         (P3,000.00)
-    Less: Other Payments             (P    0.00)
+    Tuition                          P15,000.00
+    Other Charges                     P2,000.00   (every non-tuition assessment fee, itemized)
+    Total Assessment                 P17,000.00   (= Tuition + Other Charges)
+    Total Payments                   (P3,000.00)  (incl. the Enrollment Down Payment)
     Less: Discounts                  (P    0.00)
-    Remaining Balance                P17,000.00
+    Remaining Balance                P14,000.00
+
+With no open term, an enrolled student sees the whole account (history_view), built from
+the same ledger as Accounting's Statement of Account (finance.statement).
 
 All figures come from finance.service.summary(), the same function Accounting's pages
 use, so the student and Accounting always see the same balance. The enrollment payment
@@ -33,7 +38,13 @@ ENROLLING_KEYS = ('stage', 'term_label', 'required', 'required_label', 'amount_p
 ENROLLED_KEYS = ('stage', 'term_label', 'total_assessment', 'previous_balance', 'enrollment_payment',
                  'other_payments', 'discounts', 'remaining', 'payment_status', 'verification_status', 'lines',
                  'payments', 'assessment_generated', 'unapplied_credit', 'down_payment', 'previous_by_term',
-                 'allocated_payments', 'waivers')
+                 'allocated_payments', 'waivers',
+                 # 2026-12 tuition / other charges breakdown (summary block above the Payments table)
+                 'tuition', 'other_charges', 'other_items', 'total_payments', 'payment_lines',
+                 'provisional_charges', 'verified_payments', 'unverified_payments')
+# 2026-12: no active term - the student's whole ledger, from the statement module
+HISTORY_KEYS = ('stage', 'tuition', 'other_charges', 'other_items', 'total_assessment', 'total_payments',
+                'discounts', 'adjustments', 'remaining', 'unapplied_credit', 'payment_status', 'payments', 'charges')
 
 ZERO = Decimal('0.00')
 
@@ -85,10 +96,17 @@ def enrolled_view(s, down_payment, payments, term_label='', dp_status=None):
     if s['previous_balance']:
         lines.append(('Previous Balance', service.money(s['previous_balance']), False))
     if s.get('provisional_charges'):
-        lines.append(('Other Charges', service.money(s['provisional_charges']), False))
-    lines.append(('Less: %s' % (dp_status['description'] if dp_status else 'Enrollment Down Payment'), dp, True))
+        # 2026-12: no longer labelled "Other Charges" - that name now means the term's
+        # non-tuition assessment fees. These are charges made before the official assessment.
+        lines.append(('Charges Before Official Assessment', service.money(s['provisional_charges']), False))
+    dp_label = 'Less: %s' % (dp_status['description'] if dp_status else 'Enrollment Down Payment')
+    lines.append((dp_label, dp, True))
+    # what Total Payments is made of - only worth listing when it includes the down payment
+    payment_lines = [{'label': dp_label, 'amount': dp}] if dp else []
     if other:
         lines.append(('Less: Other Payments', other, True))
+        if dp:
+            payment_lines.append({'label': 'Less: Other Payments', 'amount': other})
     if s['discounts']:
         lines.append(('Less: Discounts', service.money(s['discounts']), True))
     if s.get('waivers'):
@@ -112,14 +130,67 @@ def enrolled_view(s, down_payment, payments, term_label='', dp_status=None):
         'previous_by_term': s.get('previous_by_term') or [],
         'allocated_payments': service.money(s.get('allocated_payments')),
         'waivers': service.money(s.get('waivers')),
+        # 2026-12: Tuition + Other Charges = Total Assessment (same charges, from summary())
+        'tuition': service.money(s.get('tuition')),
+        'other_charges': service.money(s.get('other_charges')),
+        'other_items': [{'description': d, 'amount': service.money(a)} for d, a in (s.get('other_items') or [])],
+        'total_payments': paid,
+        'payment_lines': payment_lines,
+        'provisional_charges': service.money(s.get('provisional_charges')),
+        'verified_payments': service.money(s.get('verified_payments')),
+        'unverified_payments': max(paid - service.money(s.get('verified_payments')), ZERO),
     }
     return {k: view[k] for k in ENROLLED_KEYS}
 
 
+def history_view(charges, payment_rows):
+    """Pure: the student's whole account when no term is open (2026-12).
+
+    `charges` are the student's assessments rows (statement._charges) and `payment_rows`
+    finance.service.payment_rows() rows. Totals come from statement.summarize(), the ledger
+    Accounting's Statement of Account uses - never from the cached assessments.balance
+    column and never with floats. Reversed payments and their reversal entries cancel out;
+    an excess is reported as unapplied credit, never a negative balance."""
+    from website.finance import statement
+    t = statement.summarize(statement.build_entries(charges, payment_rows))
+    bd = service.assessment_breakdown([(c['description'], c['total_amount']) for c in charges])
+    public = [p for p in payment_rows if p.get('category_method') not in service.CREDIT_METHODS
+              and p.get('payment_method') not in service.CREDIT_METHODS]
+    public.sort(key=lambda p: (str(p.get('payment_date') or ''), p.get('id') or 0), reverse=True)
+    view = {
+        'stage': 'history',
+        'tuition': bd['tuition'],
+        'other_charges': bd['other_charges'],
+        'other_items': [{'description': d, 'amount': a} for d, a in bd['other_items']],
+        'total_assessment': t['charges'],
+        'total_payments': t['payments'],
+        'discounts': t['discounts'],
+        'adjustments': t['adjustments'],
+        'remaining': t['remaining'],
+        'unapplied_credit': t['unapplied_credit'],
+        'payment_status': t['status'],
+        'payments': [_public_payment(p) for p in public],
+        'charges': [{'description': c['description'], 'amount': service.money(c['total_amount']),
+                     'date': statement._d(c['created_at'])} for c in charges],
+    }
+    return {k: view[k] for k in HISTORY_KEYS}
+
+
+def for_history(student_user_id):
+    """history_view() for a student account (every application of the student)."""
+    from website.finance import statement
+    aids = service._student_applicant_ids(student_user_id)
+    return history_view(statement._charges(aids), service.payment_rows(aids) if aids else [])
+
+
 def _public_payment(p):
     """Only what the student needs of one payment row."""
+    amount = service.money(p.get('amount_paid'))
+    # 2026-12: a reversal (contra) entry is shown as "(P5,000.00)" with status Reversal, never as
+    # a negative peso amount; `amount` keeps the sign for the logic, `display_amount` is for display.
     return {'id': p.get('id'), 'date': p.get('payment_date'), 'receipt_number': p.get('receipt_number'),
-            'method': p.get('payment_method'), 'amount': service.money(p.get('amount_paid')),
+            'method': p.get('payment_method'), 'amount': amount, 'display_amount': abs(amount),
+            'negative': amount < 0,
             'verification': 'Verified' if p.get('verification') == 'verified' else 'For Verification',
             'reversed': bool(p.get('is_reversed')), 'reversal': bool(p.get('is_reversal')),
             'description': p.get('description') or service.payment_description(p),

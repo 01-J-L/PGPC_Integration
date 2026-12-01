@@ -35,7 +35,16 @@ tailwind.config = {
         .main-content-wrapper { margin: 0 !important; overflow: visible !important; }
         .balance-card { background: white !important; color: black !important; border: 1px solid #000; }
         .bg-white { box-shadow: none !important; border: none !important; }
+        #payments-cards { display: none !important; }
+        #payments-table-wrap { display: block !important; overflow: visible !important; }
+        .soa-details > summary { display: none; }
     }
+    /* 2026-12 mobile: amounts never wrap or overlap their labels; nothing pushes the page sideways */
+    .soa-summary dd, #payments-cards .tabular-nums { font-variant-numeric: tabular-nums; }
+    .main-content-wrapper main { overflow-x: hidden; }
+    /* NOTE: base.html also loads Bootstrap 5, whose spacing utilities (p-1..5, px-*, gap-*) are
+       !important and would override the Tailwind classes of the same name at every width; the
+       summary and payments blocks use p-[..] / sm:* / p-6+ so the intended spacing applies. */
     .sidebar-scroll::-webkit-scrollbar { width: 4px; }
     .sidebar-scroll::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 4px; }
 </style>
@@ -100,25 +109,25 @@ tailwind.config = {
             </div>
         </header>
 
-        <main class="flex-1 overflow-y-auto p-4 md:p-8 bg-gray-50 relative z-0">
+        <main class="flex-1 overflow-y-auto p-[12px] sm:p-6 md:p-8 bg-gray-50 relative z-0">
             <div class="max-w-5xl mx-auto">
-                <div class="flex justify-end mb-6 no-print">
-                    <button onclick="window.print()" class="flex items-center gap-2 bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-900 transition-colors shadow-sm">
+                <div class="flex flex-wrap justify-end gap-2 sm:gap-3 mb-4 sm:mb-6 no-print">
+                    <button type="button" onclick="window.print()" class="min-h-[44px] flex items-center gap-2 bg-gray-800 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-900 transition-colors shadow-sm">
                         <i class="ri-printer-line"></i> <span>Print Statement</span>
                     </button>
-                    <a href="{{ url_for('auth.student_view_payment_history') }}" class="ml-3 flex items-center gap-2 bg-white text-gray-700 border border-gray-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors shadow-sm">
+                    <a href="{{ url_for('auth.student_view_payment_history') }}" class="min-h-[44px] flex items-center gap-2 bg-white text-gray-700 border border-gray-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors shadow-sm">
                         <i class="ri-history-line"></i> <span>View Full History</span>
                     </a>
                 </div>
 
-                <div class="bg-white p-6 sm:p-8 rounded-xl shadow-sm border border-gray-200">
-                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 border-b border-gray-100 pb-6">
-                        <div>
-                            <h1 class="text-2xl font-bold text-gray-900">Statement of Account</h1>
+                <div class="bg-white p-[14px] sm:p-8 rounded-xl shadow-sm border border-gray-200">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 sm:mb-8 gap-4 border-b border-gray-100 pb-6">
+                        <div class="min-w-0">
+                            <h1 class="text-xl sm:text-2xl font-bold text-gray-900">Statement of Account</h1>
                             <p class="text-gray-600 text-sm mt-1">Student: <span class="font-semibold">{{ student.first_name }} {{ student.last_name }}</span></p>
                             <p class="text-xs text-gray-400 mt-0.5">{{ student.program_choice }}</p>
                         </div>
-                        <div class="text-right">
+                        <div class="md:text-right">
                              <p class="text-xs text-gray-400 uppercase tracking-wide font-semibold">Date Generated</p>
                              <p class="text-sm font-medium text-gray-800">{{ now.strftime('%B %d, %Y') }}</p>
                         </div>
@@ -158,97 +167,39 @@ tailwind.config = {
                     {% include '_student_payments_table.html' %}
                     {% elif account and account.stage == 'enrolled' %}
                     <div class="balance-card p-6 rounded-lg shadow-md mb-8 relative overflow-hidden">
-                        <div class="relative z-10">
+                        <div class="relative z-10 min-w-0">
                             <p class="text-blue-100 text-xs font-bold uppercase tracking-wider mb-1">Remaining Balance{% if account.term_label %} &middot; {{ account.term_label }}{% endif %}</p>
-                            <h2 class="text-4xl font-bold">{{ account.remaining|peso }}</h2>
+                            <h2 class="soa-hero-amount text-[1.75rem] leading-tight sm:text-4xl font-bold tabular-nums whitespace-nowrap">{{ account.remaining|peso }}</h2>
                             <p class="text-blue-100 text-xs mt-1">{{ account.payment_status }}{% if account.verification_status %} &middot; {{ account.verification_status }}{% endif %}</p>
                         </div>
                     </div>
-                    <table class="w-full max-w-lg text-sm mb-8" id="soa-computation">
-                        <tbody>
-                        {% for line in account.lines %}
-                        <tr class="border-b border-gray-100"><td class="py-2 {{ 'pl-4 text-gray-600' if line.deduction else 'font-semibold text-gray-800' }}">{{ line.label }}</td>
-                            <td class="py-2 text-right {{ 'text-green-700' if line.deduction else 'text-gray-900 font-semibold' }}">{{ ('(' ~ (line.amount|peso) ~ ')') if line.deduction else line.amount|peso }}</td></tr>
-                        {% endfor %}
-                        <tr><td class="py-2 font-bold text-gray-900">Remaining Balance</td><td class="py-2 text-right font-bold text-gray-900">{{ account.remaining|peso }}</td></tr>
-                        {% for label, amt in account.previous_by_term %}<tr class="text-xs text-gray-500"><td class="py-1 pl-4">Previous balance &middot; {{ label }}</td><td class="py-1 text-right">{{ amt|peso }}</td></tr>{% endfor %}
-                        {% if account.unapplied_credit %}<tr id="soa-unapplied-credit"><td class="py-2 text-green-800">Unapplied Credit (advance payment)</td><td class="py-2 text-right text-green-800">{{ account.unapplied_credit|peso }}</td></tr>{% endif %}
-                        </tbody>
-                    </table>
+                    {#- 2026-12: Tuition / Other Charges / Total Assessment / Total Payments / Remaining Balance,
+                        above the Payments table. One assessment, one ledger - no separate payment section. -#}
+                    {% include 'finance/_student_soa_summary.html' %}
                     {% include '_student_payments_table.html' %}
                     {% elif account and account.stage == 'none' %}
                     <p class="p-6 text-center text-gray-500 text-sm">There is no open enrollment term. Your statement appears here once you are enrolling.</p>
-                    {% else %}
+                    {% elif account and account.stage == 'history' %}
+                    {#- 2026-12: no open term - the whole account from the ledger (finance.student_view.history_view). -#}
                     <div class="balance-card p-6 rounded-lg shadow-md mb-8 relative overflow-hidden">
-                        <div class="relative z-10">
+                        <div class="relative z-10 min-w-0">
                             <p class="text-blue-100 text-xs font-bold uppercase tracking-wider mb-1">Total Outstanding Balance</p>
-                            <h2 class="text-4xl font-bold">₱ {{ "{:,.2f}".format(total_balance) }}</h2>
+                            <h2 class="soa-hero-amount text-[1.75rem] leading-tight sm:text-4xl font-bold tabular-nums whitespace-nowrap">{{ account.remaining|peso }}</h2>
+                            <p class="text-blue-100 text-xs mt-1">{{ account.payment_status }}</p>
                         </div>
                     </div>
-
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                        <!-- Assessments -->
-                        <div>
-                            <h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-4">Assessment Details</h3>
-                            <div class="overflow-x-auto border border-gray-200 rounded-lg">
-                                <table class="min-w-full text-sm text-left">
-                                    <thead class="bg-gray-50 text-gray-500 uppercase font-semibold text-xs border-b border-gray-200">
-                                        <tr>
-                                            <th class="px-4 py-3">Description</th>
-                                            <th class="px-4 py-3 text-right">Total</th>
-                                            <th class="px-4 py-3 text-right">Balance</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="divide-y divide-gray-100">
-                                        {% for item in assessments %}
-                                        <tr class="hover:bg-gray-50">
-                                            <td class="px-4 py-3 font-medium text-gray-800">
-                                                {{ item.description }}
-                                                <div class="text-[10px] text-gray-400 font-normal">{{ item.created_at.strftime('%Y-%m-%d') }}</div>
-                                            </td>
-                                            <td class="px-4 py-3 text-right text-gray-500">₱{{ "{:,.2f}".format(item.total_amount) }}</td>
-                                            <td class="px-4 py-3 text-right font-bold {{ 'text-red-600' if item.balance > 0 else 'text-green-600' }}">
-                                                ₱{{ "{:,.2f}".format(item.balance) }}
-                                            </td>
-                                        </tr>
-                                        {% else %}
-                                        <tr><td colspan="3" class="px-4 py-6 text-center text-gray-400 text-xs italic">No assessments found.</td></tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-
-                        <!-- Payments -->
-                        <div>
-                            <h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-4">Recent Payments</h3>
-                            <div class="overflow-x-auto border border-gray-200 rounded-lg">
-                                <table class="min-w-full text-sm text-left">
-                                    <thead class="bg-gray-50 text-gray-500 uppercase font-semibold text-xs border-b border-gray-200">
-                                        <tr>
-                                            <th class="px-4 py-3">Date</th>
-                                            <th class="px-4 py-3">Ref</th>
-                                            <th class="px-4 py-3 text-right">Amount</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="divide-y divide-gray-100">
-                                        {% for pay in payments %}
-                                        <tr class="hover:bg-gray-50">
-                                            <td class="px-4 py-3 text-gray-700">{{ pay.payment_date.strftime('%b %d, %Y') }}</td>
-                                            <td class="px-4 py-3 text-gray-500">
-                                                {{ pay.payment_method }}
-                                                {% if pay.remark %}<span class="block text-[10px] text-gray-400 truncate max-w-[100px]">{{ pay.remark }}</span>{% endif %}
-                                            </td>
-                                            <td class="px-4 py-3 text-right font-bold text-green-600">-₱{{ "{:,.2f}".format(pay.amount_paid) }}</td>
-                                        </tr>
-                                        {% else %}
-                                        <tr><td colspan="3" class="px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</td></tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
+                    {% include 'finance/_student_soa_summary.html' %}
+                    <h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Assessment Details</h3>
+                    <ul class="mb-8 rounded-lg border border-gray-200 divide-y divide-gray-100 text-sm" id="history-charges">
+                        {% for c in account.charges %}
+                        <li class="flex items-baseline justify-between gap-3 px-4 py-2"><span class="min-w-0 break-words text-gray-800">{{ c.description }}{% if c.date %}<span class="block text-[11px] text-gray-400">{{ c.date.strftime('%b %d, %Y') }}</span>{% endif %}</span><span class="shrink-0 tabular-nums whitespace-nowrap text-gray-900">{{ c.amount|peso }}</span></li>
+                        {% else %}
+                        <li class="px-4 py-6 text-center text-gray-400 text-xs italic">No assessments found.</li>
+                        {% endfor %}
+                    </ul>
+                    {% include '_student_payments_table.html' %}
+                    {% else %}
+                    <p class="p-6 text-center text-gray-500 text-sm">No statement is available yet.</p>
                     {% endif %}
                 </div>
             </div>
@@ -263,6 +214,8 @@ tailwind.config = {
         function toggleSidebar() { sidebar.classList.toggle('-translate-x-full'); sidebarOverlay.classList.toggle('hidden'); }
         if (sidebarToggle) sidebarToggle.addEventListener('click', toggleSidebar);
         if (sidebarOverlay) sidebarOverlay.addEventListener('click', toggleSidebar);
+        // print the itemized other charges too
+        window.addEventListener('beforeprint', function () { document.querySelectorAll('.soa-details').forEach(function (d) { d.setAttribute('open', ''); }); });
     });
 </script>
 {% endblock %}

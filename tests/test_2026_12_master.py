@@ -144,7 +144,7 @@ def test_tuition_not_set_keeps_the_down_payment_as_advance_until_a_valid_assessm
     assert dbx.one("SELECT COUNT(*) n FROM finance_audit_log WHERE action='apply_down_payment' AND payment_id=%s", (pid,))['n'] == 1
 
 
-def test_assessment_lower_than_the_down_payment_keeps_the_excess_as_credit(app, client, dbx, world):
+def test_down_payment_beyond_the_tuition_fee_pays_the_other_assessment_fees(app, client, dbx, world):
     tuition = rule(dbx, world, 'Tuition Fee', 3000)
     rule(dbx, world, 'Misc Fee', 1200)
     s = student_in(dbx, world, section='1A')
@@ -154,12 +154,14 @@ def test_assessment_lower_than_the_down_payment_keeps_the_excess_as_credit(app, 
     enroll_and_assess(dbx, s, world['t1'])
     sm = summary(app, s, world['t1'])
     assert sm['total_assessment'] == Decimal('3200.00')
-    assert sm['allocated_payments'] == Decimal('2000.00')                         # only the amount due on the tuition
-    assert sm['unapplied_credit'] == Decimal('1000.00')                           # the excess is kept, not lost
-    assert sm['remaining'] == Decimal('1200.00')                                  # the misc fee is still owed (not silently paid)
+    # 2026-12: the other assessment fees are part of the Tuition (one account per term), so the
+    # part of the down payment beyond the Tuition Fee pays the Misc Fee instead of becoming credit
+    assert sm['allocated_payments'] == Decimal('3000.00')
+    assert sm['unapplied_credit'] == 0
+    assert sm['remaining'] == Decimal('200.00')
     log = json.loads(dbx.one("SELECT details FROM finance_audit_log WHERE action='apply_down_payment' AND applicant_id=%s",
                              (s['applicant_id'],))['details'])
-    assert log['allocated'] == '2000.00' and log['unapplied_credit'] == '1000.00'
+    assert log['allocated'] == '3000.00' and log['unapplied_credit'] == '0.00'
 
 
 # ---------------------------------------------------------------------------

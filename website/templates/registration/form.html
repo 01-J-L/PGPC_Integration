@@ -204,7 +204,17 @@
         <div class="text-sm space-y-2">
             {% if term_summary.assessment %}
             <p class="text-gray-600">Charges ({{ term_summary.assessment.residency|replace('_', '-') }}):</p>
-            <ul class="text-xs text-gray-700 space-y-0.5">{% for it in term_summary.assessment.items %}<li class="flex justify-between"><span>{{ it.description }}</span><span>{{ it.amount|peso }}</span></li>{% else %}<li class="text-orange-700">No fee rule matched. Accounting must set up the fees.</li>{% endfor %}</ul>
+            {#- 2026-12: Tuition separately, then every other assessment fee, from finance.summary() -#}
+            {% if term_summary.assessment.items %}
+            <dl class="text-xs text-gray-700 space-y-0.5" id="regform-fee-breakdown">
+                <div class="flex justify-between gap-3 font-semibold" data-fee="tuition"><dt>Tuition</dt><dd class="tabular-nums whitespace-nowrap">{{ term_summary.tuition|peso }}</dd></div>
+                {% for d, a in term_summary.tuition_items if term_summary.tuition_items|length > 1 %}<div class="flex justify-between gap-3 pl-3 text-gray-500"><dt>{{ d }}</dt><dd class="tabular-nums whitespace-nowrap">{{ a|peso }}</dd></div>{% endfor %}
+                <p class="pt-1 font-semibold">Other Assessment Fees:</p>
+                {% for d, a in term_summary.other_items %}<div class="flex justify-between gap-3 pl-3" data-fee="other"><dt class="min-w-0 break-words">{{ d }}</dt><dd class="tabular-nums whitespace-nowrap">{{ a|peso }}</dd></div>{% else %}<p class="pl-3 text-gray-500">None</p>{% endfor %}
+                <div class="flex justify-between gap-3 pl-3 font-semibold border-t border-gray-100 pt-0.5" data-fee="other-charges"><dt>Other Charges</dt><dd class="tabular-nums whitespace-nowrap">{{ term_summary.other_charges|peso }}</dd></div>
+                <div class="flex justify-between gap-3 font-bold border-t border-gray-300 pt-1" data-fee="total"><dt>Total Assessment</dt><dd class="tabular-nums whitespace-nowrap">{{ term_summary.total_assessment|peso }}</dd></div>
+            </dl>
+            {% else %}<p class="text-xs text-orange-700">No fee rule matched. Accounting must set up the fees.</p>{% endif %}
             {% endif %}
             <p class="pt-2 border-t border-gray-100"><span class="text-gray-600">Payment policy:</span> {% if policy_ok %}<span class="text-green-700 font-medium"><i class="ri-check-line"></i> {{ policy_why }}</span>{% else %}<span class="text-orange-700 font-medium">{{ policy_why }}</span>{% endif %}</p>
         </div>

@@ -55,6 +55,7 @@ def residency_label(residency):
 
 
 def _is_tuition(description):
+    # the same rule as finance.service.is_tuition (kept here so this module stays DB-free)
     return 'tuition' in (description or '').lower()
 
 
@@ -65,6 +66,26 @@ def fee_rows(items):
     ordered = sorted(enumerate(rows), key=lambda t: (_is_tuition(t[1][0]), t[1][1], t[0]))
     out = [r for _, r in ordered]
     return out, sum((a for _, a in out), Decimal('0.00'))
+
+
+def fee_breakdown(items):
+    """2026-12: the Reg. Form's assessment block, split the way the Statement of Account is.
+
+        Tuition                 (each Tuition Fee charge, separately identifiable)
+        Other Assessment Fees   (every other fee, its own description and amount)
+        Other Charges           = SUM(other assessment fees)
+        Total Assessment        = Tuition + Other Charges
+
+    `items` is [(description, amount)] of the official assessment (or, before it exists, of
+    Accounting's matching fee rules). Fees keep the sheet's order (smallest first). Pure."""
+    rows, total = fee_rows(items)
+    tuition_rows = [r for r in rows if _is_tuition(r[0])]
+    other_rows = [r for r in rows if not _is_tuition(r[0])]
+    tuition = sum((a for _, a in tuition_rows), Decimal('0.00'))
+    other = sum((a for _, a in other_rows), Decimal('0.00'))
+    assert tuition + other == total            # one set of charges, split - never added twice
+    return {'tuition': tuition, 'tuition_rows': tuition_rows, 'other_rows': other_rows,
+            'other_charges': other, 'total': total}
 
 
 def student_number(applicant):

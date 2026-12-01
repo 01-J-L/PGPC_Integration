@@ -1,20 +1,53 @@
-{#- Payments of the term in the student's view model (account.payments). -#}
-<h3 class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Payments</h3>
-<div class="overflow-x-auto border border-gray-200 rounded-lg">
-    <table class="min-w-full text-sm text-left">
+{#- Payments of the term in the student's view model (account.payments).
+    2026-12 (mobile): phones (< 640px) get one card per payment so the date, O.R. number,
+    method, status and amount stay readable without sideways scrolling; wider screens get
+    the table (still horizontally scrollable inside its own box if it ever has to be). -#}
+{% macro status_text(pay) %}{{ 'Reversed' if pay.reversed else ('Reversal' if pay.reversal else pay.verification) }}{% endmacro %}
+{% macro amount_text(pay) %}{{ ('(' ~ (pay.display_amount|peso) ~ ')') if pay.negative else pay.display_amount|peso }}{% endmacro %}
+{% macro status_class(pay) %}{{ 'bg-gray-100 text-gray-600' if pay.reversed or pay.reversal else ('bg-green-100 text-green-800' if pay.verification == 'Verified' else 'bg-amber-100 text-amber-800') }}{% endmacro %}
+<section id="student-payments" aria-labelledby="student-payments-title">
+<h3 id="student-payments-title" class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Payments</h3>
+
+<ul class="sm:hidden space-y-3" id="payments-cards" aria-label="Payments">
+    {% for pay in account.payments %}
+    <li class="rounded-lg border border-gray-200 p-3 text-sm {{ 'text-gray-400' if pay.reversed else '' }}">
+        <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+                <p class="font-medium text-gray-900 break-words {{ 'line-through' if pay.reversed else '' }}">{{ pay.description }}</p>
+                {% if pay.dp_status %}<p class="text-[11px] text-indigo-700">{{ pay.dp_status }}</p>{% endif %}
+            </div>
+            <p class="shrink-0 text-right font-semibold tabular-nums whitespace-nowrap {{ 'line-through' if pay.reversed else 'text-gray-900' }}">{{ amount_text(pay) }}</p>
+        </div>
+        <dl class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+            <dt class="text-gray-500">Date</dt><dd class="text-right text-gray-800">{{ pay.date.strftime('%b %d, %Y') if pay.date else '—' }}</dd>
+            <dt class="text-gray-500">O.R. No.</dt><dd class="text-right text-gray-800 break-all">{{ pay.receipt_number or '—' }}</dd>
+            <dt class="text-gray-500">Method</dt><dd class="text-right text-gray-800">{{ pay.method or '—' }}</dd>
+            <dt class="text-gray-500">Status</dt><dd class="text-right"><span class="inline-block px-2 py-0.5 rounded-full font-medium {{ status_class(pay) }}">{{ status_text(pay) }}</span></dd>
+        </dl>
+        {% if pay.id and not pay.reversal and pay.amount > 0 %}
+        <a class="mt-2 inline-flex items-center gap-1 min-h-[44px] text-sm text-blue-700 hover:underline no-print" href="{{ url_for('views.my_receipt', payment_id=pay.id) }}"><i class="ri-receipt-line" aria-hidden="true"></i> View receipt</a>
+        {% endif %}
+    </li>
+    {% else %}
+    <li class="rounded-lg border border-gray-200 px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</li>
+    {% endfor %}
+</ul>
+
+<div class="hidden sm:block relative overflow-x-auto border border-gray-200 rounded-lg" id="payments-table-wrap">
+    <table class="min-w-full text-sm text-left" id="payments-table">
         <thead class="bg-gray-50 text-gray-500 uppercase font-semibold text-xs border-b border-gray-200">
-            <tr><th class="px-4 py-3">Date</th><th class="px-4 py-3">O.R. No.</th><th class="px-4 py-3">Description</th><th class="px-4 py-3">Method</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Amount</th><th class="px-4 py-3"><span class="sr-only">Receipt</span></th></tr>
+            <tr><th scope="col" class="px-3 lg:px-4 py-3 whitespace-nowrap">Date</th><th scope="col" class="px-3 lg:px-4 py-3 whitespace-nowrap">O.R. No.</th><th scope="col" class="px-3 lg:px-4 py-3">Description</th><th scope="col" class="px-3 lg:px-4 py-3">Method</th><th scope="col" class="px-3 lg:px-4 py-3">Status</th><th scope="col" class="px-3 lg:px-4 py-3 text-right">Amount</th><th scope="col" class="px-3 lg:px-4 py-3 no-print"><span class="sr-only">Receipt</span></th></tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
             {% for pay in account.payments %}
             <tr class="{{ 'text-gray-400 line-through' if pay.reversed else '' }}">
-                <td class="px-4 py-3">{{ pay.date.strftime('%b %d, %Y') if pay.date else '' }}</td>
-                <td class="px-4 py-3">{{ pay.receipt_number or '—' }}</td>
-                <td class="px-4 py-3">{{ pay.description }}{% if pay.dp_status %}<span class="block text-[10px] text-indigo-700">{{ pay.dp_status }}</span>{% endif %}</td>
-                <td class="px-4 py-3">{{ pay.method or '' }}</td>
-                <td class="px-4 py-3">{{ 'Reversed' if pay.reversed else ('Reversal' if pay.reversal else pay.verification) }}</td>
-                <td class="px-4 py-3 text-right font-semibold">{{ pay.amount|peso }}</td>
-                <td class="px-4 py-3 text-right">{% if pay.id and not pay.reversal and pay.amount > 0 %}<a class="text-xs text-blue-700 hover:underline" href="{{ url_for('views.my_receipt', payment_id=pay.id) }}">Receipt</a>{% endif %}</td>
+                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.date.strftime('%b %d, %Y') if pay.date else '' }}</td>
+                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.receipt_number or '—' }}</td>
+                <td class="px-3 lg:px-4 py-3 min-w-[9rem]">{{ pay.description }}{% if pay.dp_status %}<span class="block text-[10px] text-indigo-700">{{ pay.dp_status }}</span>{% endif %}</td>
+                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.method or '' }}</td>
+                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ status_text(pay) }}</td>
+                <td class="px-3 lg:px-4 py-3 text-right font-semibold tabular-nums whitespace-nowrap">{{ amount_text(pay) }}</td>
+                <td class="px-3 lg:px-4 py-3 text-right no-print">{% if pay.id and not pay.reversal and pay.amount > 0 %}<a class="text-xs text-blue-700 hover:underline" href="{{ url_for('views.my_receipt', payment_id=pay.id) }}">Receipt</a>{% endif %}</td>
             </tr>
             {% else %}
             <tr><td colspan="7" class="px-4 py-6 text-center text-gray-400 text-xs italic">No payments recorded yet.</td></tr>
@@ -22,3 +55,4 @@
         </tbody>
     </table>
 </div>
+</section>

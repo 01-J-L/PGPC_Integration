@@ -20,7 +20,12 @@
         <tr><th scope="row" class="py-1.5 text-left font-normal text-gray-600">Charges recorded for this enrollment <span class="text-xs text-amber-700">(provisional, before the official assessment)</span></th><td class="py-1.5 text-right font-medium">{{ term_summary.provisional_charges|peso }}</td></tr>
         {% endif %}
     {% else %}
-        <tr><th scope="row" class="py-1.5 text-left font-normal text-gray-600">Total Assessment</th><td class="py-1.5 text-right font-medium">{{ term_summary.total_assessment|peso }}</td></tr>
+        {% if term_summary.tuition is defined %}
+        {#- 2026-12: the same charges as Total Assessment, split (not added again) -#}
+        <tr data-fee="tuition"><th scope="row" class="py-1.5 text-left font-normal text-gray-600">Tuition</th><td class="py-1.5 text-right font-medium">{{ term_summary.tuition|peso }}</td></tr>
+        <tr data-fee="other-charges"><th scope="row" class="py-1.5 text-left font-normal text-gray-600">Other Charges <span class="text-xs text-gray-500">(other assessment fees)</span></th><td class="py-1.5 text-right font-medium">{{ term_summary.other_charges|peso }}</td></tr>
+        {% endif %}
+        <tr><th scope="row" class="py-1.5 text-left font-{{ 'semibold text-gray-800' if term_summary.tuition is defined else 'normal text-gray-600' }}">Total Assessment</th><td class="py-1.5 text-right font-medium">{{ term_summary.total_assessment|peso }}</td></tr>
     {% endif %}
         <tr><th scope="row" class="py-1.5 text-left font-normal text-gray-600">Previous Balance <span class="text-xs text-gray-500">(unpaid charges of earlier terms)</span></th><td class="py-1.5 text-right font-medium">{{ term_summary.previous_balance|peso }}</td></tr>
         {% for label, amt in term_summary.previous_by_term or [] %}

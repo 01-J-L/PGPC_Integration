@@ -48,6 +48,11 @@
         table.subj td.desc { border-left: 1px solid #000; line-height: 1.1; }
         table.fee td { height: 0.168in; font-weight: normal; white-space: nowrap; overflow: hidden; }
         table.fee td.amt { text-align: right; border-left: 1px solid #000; }
+        /* 2026-12: Tuition, then each other assessment fee, then the Other Charges subtotal */
+        table.fee tr.tuition td { font-weight: bold; }
+        table.fee tr.grp td { font-weight: bold; font-style: italic; }
+        table.fee tr.oth td.d { padding-left: 5px; padding-right: 1px; letter-spacing: -0.2px; }
+        table.fee tr.sub td { font-weight: bold; border-top: 1px solid #000; }
         .sigcol { flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 0.2in 0 0.02in; }
         .sig { font-size: 8pt; }
         .sig .line { border-bottom: 1px solid #000; height: 0.16in; }
@@ -131,13 +136,20 @@
                 </td>
                 <td class="box" colspan="2">
                     <table class="inner fee"><colgroup><col style="width:1.37in"><col style="width:0.7in"></colgroup>
-                    <tr><td></td><td class="amt"></td></tr>
-                    {% for desc, amt in fees %}<tr><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}
+                    {#- 2026-12: Tuition separately, every other assessment fee by name, Other Charges subtotal.
+                        `breakdown` = official_form.fee_breakdown(the official assessment items). -#}
+                    {% set bd = breakdown if breakdown is defined and breakdown else official.fee_breakdown(fees) %}
+                    {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">0.00</td></tr>{% endfor %}
+                    {% if bd.other_rows %}
+                    <tr class="grp"><td>Other Assessment Fees:</td><td class="amt"></td></tr>
+                    {% for desc, amt in bd.other_rows %}<tr class="oth" data-fee="other"><td class="d">{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}
+                    <tr class="sub" data-fee="other-charges"><td>Other Charges</td><td class="amt">{{ "{:,.2f}".format(bd.other_charges) }}</td></tr>
+                    {% endif %}
                     </table>
                 </td>
             </tr></tbody>
             <tfoot><tr><td style="text-align:center">TOTAL</td><td></td><td style="text-align:center">{{ f.total_units|fmt_units }}</td>
-                <td style="text-align:center">Total Assessment Fees</td><td style="text-align:right">{{ "{:,.2f}".format(fee_total) }}</td></tr></tfoot>
+                <td style="text-align:center">Total Assessment</td><td style="text-align:right" data-fee="total">{{ "{:,.2f}".format(bd.total if bd is defined else fee_total) }}</td></tr></tfoot>
         </table>
         <div class="sigcol">
             {% for label, who in official.SIGNATURES %}
