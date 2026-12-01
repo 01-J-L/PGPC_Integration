@@ -24,6 +24,31 @@ KINDS = {'manual': 'Approved by an office', 'regform': 'Registration form finali
          'payment': 'Enrollment payment policy (automatic)'}
 APPLIES = {'all': 'All students', 'new': 'New students only', 'existing': 'Existing students only'}
 CHECKIN_STATUSES = ('Enrolling', 'Enrolled')
+# 2026-12 (G): Accounting may pre-clear students who have not submitted the enrollment form yet
+PRECLEAR_STATUS = 'Eligible for Enrollment'
+
+
+def norm_role(role):
+    """Role strings are compared lower-case and trimmed ('Accounting ' == 'accounting')."""
+    return (role or '').strip().lower()
+
+
+def auto_status(item):
+    """Read-only label for a line the office cannot tick by hand (payment computed from payments)."""
+    if item['met']:
+        return 'Auto \u2014 met'
+    return 'Auto \u2014 waiting for down payment'
+
+
+def line_notice(req, policy_mode, role=None):
+    """Warning shown on the settings page (and printed by scripts/diagnose_checklist.py) when a line
+    assigned to an office can never be approved by it by hand. Pure apart from its arguments."""
+    if req.kind == 'payment' and policy_mode != 'clearance' and (role is None or norm_role(role) in req.roles):
+        return ('This line is met automatically from payments under the current policy (%s). Accounting can only '
+                "approve it when the policy is 'Accounting clearance'." % policy_mode)
+    if req.kind == 'regform':
+        return 'Met automatically when the registration form is finalized; no office approves it by hand.'
+    return None
 
 
 class CheckinError(Exception):
@@ -179,6 +204,7 @@ def checklist(applicant, term_id, actor_role=None):
     Returns a dict: items, ready (all required lines met), blockers (labels),
     checkin (active EnrollmentCheckin or None), history, form, summary, policy."""
     from website.finance import service as finance
+    actor_role = norm_role(actor_role) or None
     kind = student_kind(applicant, term_id)
     form = _form(applicant.student_user_id, term_id)
     fin = finance.summary(applicant.student_user_id, term_id)
@@ -206,10 +232,13 @@ def checklist(applicant, term_id, actor_role=None):
                 'Revoked by %s: %s' % (row.revoked_by, row.revoke_reason) if row and row.status == 'revoked' else 'Waiting for approval.')
         # who may tick it: manual lines, and the clearance line while the policy is 'Accounting clearance'
         approvable = req.kind == 'manual' or (req.kind == 'payment' and policy['mode'] == 'clearance')
+        # 2026-12 (G): 'mine' = the line is assigned to this office, even when it cannot tick it by
+        # hand (payment line outside 'Accounting clearance'); such lines are shown read-only.
+        mine = actor_role is not None and actor_role in req.roles and req.kind != 'regform'
         items.append({
             'req': req, 'met': met, 'required': req.is_required, 'detail': detail, 'row': row,
-            'approved': approved, 'approvable': approvable,
-            'can_act': approvable and actor_role in req.roles,
+            'approved': approved, 'approvable': approvable, 'mine': mine,
+            'can_act': approvable and mine,
             'by': row.approved_by if approved else None, 'at': row.approved_at if approved else None,
         })
         if req.is_required and not met:
@@ -242,7 +271,7 @@ def _requirement(code):
 
 
 def _check_can_act(actor, req, applicant, term_id):
-    if actor.role not in req.roles:
+    if norm_role(actor.role) not in req.roles:
         raise CheckinError('Only %s can approve "%s".' % (' or '.join(req.roles), req.label))
     if req.kind == 'regform':
         raise CheckinError('"%s" is met automatically when the registration form is finalized.' % req.label)
@@ -610,6 +639,84 @@ def undo_check_in(actor, applicant_id, term_id, reason):
 
 
 # ---------------------------------------------------------------------------
+# 2026-12 (D): the registrar returns (rejects) a submitted enrollment
+# ---------------------------------------------------------------------------
+
+RETURN_REASON_MAX = 1000
+
+
+def return_enrollment(actor, applicant_id, term_id, reason):
+    """Send an 'Enrolling' student back to 'Eligible for Enrollment' with a reason.
+
+    Kept: program_choice, enrollment_year_level and section_id (what was submitted) and every
+    checklist approval of the term (history). Released: the section seat (seats count only
+    Enrolling / Enrolled students; sections.current_students is recomputed). A finalized
+    registration form of the term is reopened through registration.service.reopen so it is
+    finalized again (the automatic regform line) before the next check-in."""
+    from website.enrollment_status import ELIGIBLE, check_transition
+    from website.models import EnrollmentReturn
+    if norm_role(actor.role) not in CHECKIN_ROLES:
+        raise CheckinError('Only the registrar or an administrator can return an enrollment.')
+    reason = (reason or '').strip()
+    if not reason:
+        raise CheckinError('Give the reason the enrollment is returned; the student sees it.')
+    applicant = _applicant(applicant_id, lock=True)
+    term = _term(term_id)
+    if is_checked_in(applicant.student_user_id, term.id):
+        raise CheckinError('The student is checked in for this term. Undo the check-in first.')
+    if applicant.application_status != 'Enrolling':
+        raise CheckinError('Only a submitted enrollment (status Enrolling) can be returned (status: %s).'
+                           % applicant.application_status)
+    why = check_transition(applicant.application_status, ELIGIBLE, True)
+    if why:
+        raise CheckinError(why)
+    reopened = False
+    form = _form(applicant.student_user_id, term.id)
+    if form is not None and form.status == 'finalized':
+        from website.registration import service as regsvc
+        try:
+            regsvc.reopen(form.id, actor, 'Enrollment returned to the student: ' + reason[:400])
+        except regsvc.RegformError as e:
+            raise CheckinError(*getattr(e, 'messages', [str(e)]))
+        reopened = True
+    old_section = applicant.section_id
+    now = datetime.now()
+    note = '\n[%s] Enrollment returned by %s: %s' % (now.strftime('%Y-%m-%d'), actor.name, reason)
+    applicant.application_status = ELIGIBLE
+    applicant.admin_notes = ((applicant.admin_notes or '') + note)[-60000:]
+    _q("UPDATE applicants SET last_updated_at = NOW() WHERE applicant_id = :a", a=applicant.applicant_id)
+    db.session.add(EnrollmentReturn(
+        applicant_id=applicant.applicant_id, student_user_id=applicant.student_user_id, academic_term_id=term.id,
+        reason=reason[:RETURN_REASON_MAX], program_choice=applicant.program_choice,
+        year_level=applicant.enrollment_year_level, section_id=old_section, regform_reopened=reopened,
+        returned_by=actor.name or '', returned_role=norm_role(actor.role), returned_at=now))
+    _q("""INSERT INTO student_enrollment_records (student_user_id, academic_term_id, year_level, enrollment_semester, enrollment_status)
+          VALUES (:s, :t, :y, :sem, :st)
+          ON DUPLICATE KEY UPDATE enrollment_status = VALUES(enrollment_status)""",
+       s=applicant.student_user_id, t=term.id, y=applicant.enrollment_year_level, sem=applicant.enrollment_semester,
+       st=ELIGIBLE)
+    db.session.flush()
+    from website.sections.placement import sync_current_students
+    sync_current_students([old_section])
+    _audit('return_enrollment', actor, applicant, term.id, {'reason': reason, 'section_id': old_section,
+                                                            'program': applicant.program_choice,
+                                                            'year_level': applicant.enrollment_year_level,
+                                                            'regform_reopened': reopened})
+    return {'name': '%s %s' % (applicant.first_name, applicant.last_name), 'email': applicant.email_address,
+            'regform_reopened': reopened, 'applicant_id': applicant.applicant_id}
+
+
+def latest_return(applicant, term):
+    """The return shown to the student: only while they are Eligible again in that same term."""
+    from website.enrollment_status import ELIGIBLE
+    from website.models import EnrollmentReturn
+    if applicant is None or term is None or applicant.application_status != ELIGIBLE:
+        return None
+    return EnrollmentReturn.query.filter_by(applicant_id=applicant.applicant_id, academic_term_id=term.id) \
+        .order_by(EnrollmentReturn.id.desc()).first()
+
+
+# ---------------------------------------------------------------------------
 # registrar queue
 # ---------------------------------------------------------------------------
 
@@ -623,7 +730,7 @@ def matches_search(applicant, search, control_number=None):
     return any(q in (h or '').lower() for h in hay)
 
 
-def approvals_for(role, term, search=None, show='pending', filters=None):
+def approvals_for(role, term, search=None, show='pending', filters=None, include_eligible=False):
     """Checklist lines this office may approve, per student enrolling in the term (not yet checked in).
 
     2026-11 audit (2.4 / 3.5): `filters` (website.checkin.filters) narrows the students by
@@ -636,14 +743,45 @@ def approvals_for(role, term, search=None, show='pending', filters=None):
     if 'approval_status' not in f or f['approval_status'] is None:
         f['approval_status'] = 'pending' if show == 'pending' else ''
     out = []
-    for r in queue(term, role=role):
+    for r in queue(term, role=role, include_eligible=include_eligible):
         if r['state'] == 'checked_in':
             continue
         if not F.row_matches({'applicant': r['applicant'], 'cl': r['cl']}, {k: v for k, v in f.items() if k != 'checklist_status'}):
             continue
-        mine = F.filter_items([i for i in r['cl']['items'] if i['can_act']], f.get('approval_status') or '')
+        # 2026-12 (G): every line assigned to the office; lines it cannot tick are shown read-only
+        mine = F.filter_items([i for i in r['cl']['items'] if i['mine']], f.get('approval_status') or '')
         if mine:
             out.append({'applicant': r['applicant'], 'items': mine, 'cl': r['cl']})
+    return out
+
+
+def approvals_empty_reasons(role, term, include_eligible=False):
+    """Why the Checklist Approvals page of `role` has no rows (2026-12, G step 4).
+    Never a blank table: each reason is a sentence for the page."""
+    role = norm_role(role)
+    if term is None:
+        return ['There is no active academic term.']
+    from website.finance import service as finance
+    mode = finance.get_policy()['mode']
+    lines = [r for r in requirements() if role in r.roles and r.kind != 'regform']
+    out = []
+    if not lines:
+        return ['No checklist line is assigned to %s. An administrator assigns lines under Enrollment Checklist.'
+                % role.title()]
+    base = Applicant.query.filter(Applicant.student_user_id.isnot(None))
+    enrolling = base.filter(Applicant.application_status == 'Enrolling').count()
+    eligible = base.filter(Applicant.application_status == PRECLEAR_STATUS).count()
+    if not enrolling:
+        out.append('No students are enrolling in %s %s.' % (term.year_name, term.semester))
+    if eligible and not include_eligible:
+        out.append('%d student(s) are Eligible for Enrollment but have not submitted the enrollment form yet; '
+                   'tick "Include not-yet-submitted" to pre-clear them.' % eligible)
+    if all(r.kind == 'payment' for r in lines) and mode != 'clearance':
+        out.append('Your lines are automatic under the current payment policy (%s); they are met from the '
+                   'payments and cannot be approved by hand.' % mode)
+    for r in lines:
+        if r.applies_to != 'all':
+            out.append('"%s" applies to %s.' % (r.label, APPLIES[r.applies_to]))
     return out
 
 
@@ -666,7 +804,7 @@ def filter_option_rows():
                                                               Applicant.student_user_id.isnot(None)).all()]
 
 
-def queue(term, only=None, role=None, search=None, filters=None):
+def queue(term, only=None, role=None, search=None, filters=None, include_eligible=False):
     """Students enrolling in (or checked in for) the term, with checklist progress.
     2026-11 audit (3.3): `filters` adds program / year level / academic year / semester /
     enrollment status / checklist status / student type / search, combined with AND."""
@@ -678,7 +816,8 @@ def queue(term, only=None, role=None, search=None, filters=None):
         f['q'] = search
     pre = {k: f.get(k) for k in ('program', 'year_level', 'academic_year', 'semester', 'section', 'enrollment_status', 'q')}
     rows = []
-    apps = Applicant.query.filter(Applicant.application_status.in_(CHECKIN_STATUSES),
+    statuses = CHECKIN_STATUSES + ((PRECLEAR_STATUS,) if include_eligible else ())
+    apps = Applicant.query.filter(Applicant.application_status.in_(statuses),
                                   Applicant.student_user_id.isnot(None)) \
         .order_by(Applicant.last_name, Applicant.first_name, Applicant.applicant_id.desc()).all()
     for a in apps:
@@ -711,7 +850,7 @@ def save_requirement(actor, data, requirement_id=None):
     label = (data.get('label') or '').strip()
     if not label:
         raise CheckinError('Enter a label.')
-    roles = [r for r in data.get('approver_roles', []) if r in ADMISSION_ROLES]
+    roles = list(dict.fromkeys(norm_role(r) for r in data.get('approver_roles', []) if norm_role(r) in ADMISSION_ROLES))
     applies = data.get('applies_to') or 'all'
     if applies not in APPLIES:
         raise CheckinError('Choose who the item applies to.')

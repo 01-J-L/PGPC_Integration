@@ -1,0 +1,35 @@
+{#- 2026-12 (B): the one Senior High School strand field (select + "Others" text box), used by
+    new_student.html, admin_new_applicants.html and edit_application.html. Expects SHS_STRANDS
+    (global) and, optionally, `strand_value` (the stored strand, for the edit form) and
+    `strand_select_class`. The server checks the value again (website/strands.py). -#}
+{%- set _sv = strand_value if strand_value is defined else '' -%}
+{%- set _choice = strand_choice(_sv) -%}
+{%- set _cls = strand_select_class if strand_select_class is defined else 'w-full px-4 py-2 border border-gray-300 rounded' -%}
+<div class="strand-field">
+    <select name="senior_high_school_track_strand" class="{{ _cls }} strand-select" required aria-label="Senior High School strand">
+        <option value="">Select strand</option>
+        {%- for code, label in SHS_STRANDS %}
+        <option value="{{ code }}" {% if _choice[0] == code %}selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+        <option value="OTHERS" {% if _choice[0] == 'OTHERS' %}selected{% endif %}>Others</option>
+    </select>
+    <div class="strand-other-wrap mt-2 {{ '' if _choice[0] == 'OTHERS' else 'hidden' }}">
+        <label class="block text-xs text-gray-600 mb-1">Type your strand <span class="text-red-500">*</span></label>
+        <input type="text" name="senior_high_school_track_strand_other" maxlength="100" value="{{ _choice[1] }}"
+               placeholder="e.g. Home Economics" class="{{ _cls }} strand-other" {% if _choice[0] == 'OTHERS' %}required{% endif %}>
+    </div>
+</div>
+<script>
+(function () {
+    var wrap = document.currentScript.previousElementSibling;
+    var sel = wrap.querySelector('.strand-select'), box = wrap.querySelector('.strand-other-wrap'), txt = wrap.querySelector('.strand-other');
+    function sync() {
+        var on = sel.value === 'OTHERS';
+        box.classList.toggle('hidden', !on);
+        txt.required = on;
+        if (!on) txt.value = '';
+    }
+    sel.addEventListener('change', sync);
+    txt.addEventListener('blur', function () { txt.value = txt.value.replace(/\s+/g, ' ').trim(); });
+})();
+</script>

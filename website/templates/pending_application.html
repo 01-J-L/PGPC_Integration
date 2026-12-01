@@ -149,39 +149,7 @@ tailwind.config = {
     <div id="sidebar-overlay" class="fixed inset-0 bg-black/50 z-40 hidden lg:hidden"></div>
 
     <!-- Sidebar -->
-    <aside id="sidebar" class="w-64 bg-white border-r border-gray-200 flex-shrink-0 fixed lg:static inset-y-0 left-0 z-50 transform -translate-x-full lg:translate-x-0 transition-transform duration-300 sidebar-scroll overflow-y-auto flex flex-col">
-        <div class="h-16 flex items-center px-6 border-b border-gray-200">
-            <a href="{{ url_for('views.home') }}" class="flex items-center gap-2">
-                <img src="{{ url_for('static', filename='logopgpc.png') }}" alt="Logo" class="w-8 h-8 object-contain">
-                <span class="text-blue-900 font-['Georgia'] text-lg">PGPC Dashboard</span>
-            </a>
-        </div>
-        <nav class="flex-1 p-4 space-y-1">
-            <a href="{{ url_for('views.application_status_page') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors bg-blue-50 text-blue-700">
-                <i class="ri-dashboard-line text-lg"></i><span>Dashboard</span>
-            </a>
-            <a href="{{ url_for('views.view_student_statement') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
-                <i class="ri-wallet-3-line text-lg"></i><span>Statement of Account</span>
-            </a>
-            <a href="{{ url_for('auth.view_student_grades') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
-                <i class="ri-book-read-line text-lg"></i><span>My Grades</span>
-            </a>
-            <a href="{{ url_for('views.student_resources') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
-                <i class="ri-download-cloud-2-line text-lg"></i><span>Downloads</span>
-            </a>
-            <a href="{{ url_for('auth.student_messenger') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
-                <i class="ri-messenger-line text-lg"></i><span>Messenger</span>
-            </a>
-             <a href="{{ url_for('auth.change_password_page') }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
-                <i class="ri-lock-password-line text-lg"></i><span>Change Password</span>
-            </a>
-        </nav>
-        <div class="p-4 border-t border-gray-200">
-            <a href="{{ url_for('auth.logout') }}" class="flex items-center justify-center space-x-2 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-200 w-full">
-                <i class="ri-logout-box-line"></i><span>Sign Out</span>
-            </a>
-        </div>
-    </aside>
+    {% set active_page = 'dashboard' %}{% include '_student_sidebar.html' %}
 
     <!-- Main Content -->
     <div class="flex-1 flex flex-col min-w-0 main-content-wrapper">
@@ -294,6 +262,12 @@ tailwind.config = {
                             </div>
                             
                             <div class="p-6">
+                                {% if enrollment_return and status == 'Eligible for Enrollment' %}
+                                <div id="enrollment-returned" class="mb-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900" role="alert">
+                                    <p class="font-semibold"><i class="ri-arrow-go-back-line mr-1"></i>Your enrollment was returned: {{ enrollment_return.reason }}</p>
+                                    <p class="mt-1">Please review and submit again.</p>
+                                </div>
+                                {% endif %}
                                 <div class="bg-gray-50 rounded-lg p-4 text-sm text-gray-700 border border-gray-200 leading-relaxed mb-6">
                                     <p class="font-bold text-gray-900 mb-2">Message:</p>
                                     {% if status == 'Pending' %}{{ global_content.status_msg_pending | safe }}
@@ -346,6 +320,9 @@ tailwind.config = {
                                 <!-- Action Buttons -->
                                 <div class="flex flex-wrap gap-3">
                                     <a href="{{ url_for('auth.student_documents') }}" class="bg-white border border-gray-300 text-gray-700 px-5 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-2"><i class="ri-folder-upload-line"></i> My Documents</a>
+                                    {% if can_edit_application %}
+                                    <a id="editApplicationBtn" href="{{ url_for('auth.edit_application_page', applicant_id=application.applicant_id) }}" class="bg-white border border-gray-300 text-gray-700 px-5 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-2"><i class="ri-edit-2-line"></i> Edit Application</a>
+                                    {% endif %}
                                     {% if status == 'Eligible for Enrollment' %}
                                     <form action="{{ url_for('auth.student_initiate_enrollment') }}" method="POST">
                                         <button type="submit" class="bg-blue-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2 shadow-sm">
@@ -375,6 +352,12 @@ tailwind.config = {
                                     </a>
                                     {% endif %}
                                 </div>
+                                {% if status == 'Enrolling' and not application.section_id %}
+                                <p id="section-not-available" class="mt-4 text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3 flex items-start gap-2">
+                                    <i class="ri-error-warning-line text-base mt-0.5"></i>
+                                    <span>Your section is not available yet; the Registrar will assign you.</span>
+                                </p>
+                                {% endif %}
                                 {% if status == 'Enrolling' %}
                                 <p class="mt-4 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-start gap-2">
                                     <i class="ri-information-line text-base mt-0.5"></i>

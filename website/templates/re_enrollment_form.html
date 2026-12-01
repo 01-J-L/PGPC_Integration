@@ -88,6 +88,29 @@
                                 </div>
                             </div>
 
+                            {#- 2026-12 (E): section by the progression setting (the server checks it again) -#}
+                            <div class="mt-6" id="section-plan">
+                                <label class="block text-sm font-bold text-gray-700 mb-1" for="section_id">Section</label>
+                                {% if section_plan and section_plan.mode == 'choose' and section_plan.options %}
+                                    <select name="section_id" id="section_id" required class="w-full border-gray-300 rounded-md shadow-sm text-sm">
+                                        <option value="">Choose your section</option>
+                                        {% for o in section_plan.options %}<option value="{{ o.id }}" {% if o.id == application.section_id %}selected{% endif %}>{{ o.name }} &mdash; {{ o.left }} seat(s) left</option>{% endfor %}
+                                    </select>
+                                    <p class="text-[11px] text-gray-500 mt-1">Only sections of your program and year level with seats left are listed.</p>
+                                {% elif section_plan and section_plan.mode == 'locked' and section_plan.section_id %}
+                                    {% set _o = section_plan.target %}
+                                    <input type="text" readonly value="{{ _o }}" class="w-full border-blue-200 rounded-md shadow-sm text-sm bg-white text-gray-800 font-bold cursor-not-allowed" id="section_locked">
+                                    <p class="text-[11px] text-gray-500 mt-1">You stay in your section letter.</p>
+                                {% elif section_plan and section_plan.problem %}
+                                    <p class="p-3 rounded-md border border-amber-300 bg-amber-50 text-sm text-amber-900" id="section_not_available">{{ not_available_message }}</p>
+                                {% else %}
+                                    <input type="text" readonly value="{{ current_section.section_name if current_section else 'To be assigned by the Registrar' }}" class="w-full border-blue-200 rounded-md shadow-sm text-sm bg-white text-gray-800 font-bold cursor-not-allowed">
+                                {% endif %}
+                                <div id="shift_sections" class="hidden mt-2">
+                                    <select name="section_id" id="shift_section_id" disabled class="w-full border-gray-300 rounded-md shadow-sm text-sm"></select>
+                                    <p class="text-[11px] text-gray-500 mt-1">Program change: choose a 1st Year section of the new program.</p>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -113,16 +136,32 @@
                 const hiddenYear = document.getElementById('hidden_year_level');
                 const warning = document.getElementById('shift_warning');
                 
+                const plan = document.getElementById('section-plan');
+                const shiftBox = document.getElementById('shift_sections');
+                const shiftSel = document.getElementById('shift_section_id');
+                const own = plan ? plan.querySelectorAll(':scope > select, :scope > input, :scope > p') : [];
                 if (selectedProgram !== originalProgram) {
                     displayYear.value = "1st Year";
                     hiddenYear.value = "1st Year";
                     warning.classList.remove('hidden');
                     displayYear.classList.add('text-orange-600', 'border-orange-300');
+                    // 2026-12 (E): shifters always choose a section of the new program
+                    own.forEach(el => { el.classList.add('hidden'); if (el.tagName === 'SELECT') { el.disabled = true; el.required = false; } });
+                    shiftBox.classList.remove('hidden'); shiftSel.disabled = false; shiftSel.required = true;
+                    shiftSel.innerHTML = '<option value="">Loading…</option>';
+                    fetch('{{ url_for('auth.student_shift_sections') }}?program=' + encodeURIComponent(selectedProgram))
+                        .then(r => r.json()).then(d => {
+                            shiftSel.innerHTML = '<option value="">Choose your section</option>';
+                            (d.sections || []).forEach(o => shiftSel.appendChild(new Option(o.name + ' — ' + o.left + ' seat(s) left', o.id)));
+                            if (!(d.sections || []).length) { shiftSel.innerHTML = '<option value="">No section available; the Registrar will assign you</option>'; shiftSel.required = false; }
+                        });
                 } else {
                     displayYear.value = "{{ projected_year }}";
                     hiddenYear.value = "{{ projected_year }}";
                     warning.classList.add('hidden');
                     displayYear.classList.remove('text-orange-600', 'border-orange-300');
+                    own.forEach(el => { el.classList.remove('hidden'); if (el.tagName === 'SELECT') { el.disabled = false; el.required = true; } });
+                    shiftBox.classList.add('hidden'); shiftSel.disabled = true; shiftSel.required = false;
                 }
             });
         }
@@ -137,4 +176,4 @@
   });
 </script>
 </body>
-{% endblock %}
+{% endblock %}

@@ -652,15 +652,32 @@ def application_status_page():
     except Exception as e_pay:
         print(f"[WARN] enrollment payment requirement unavailable: {e_pay}")
 
+    # 2026-12 (D): a returned enrollment shows the registrar's reason while the student is eligible again
+    enrollment_return = None
+    try:
+        if application_data and active_term and application_data.get('application_status') == 'Eligible for Enrollment':
+            from website.models import EnrollmentReturn as _ER
+            enrollment_return = _ER.query.filter_by(applicant_id=application_data['applicant_id'],
+                                                    academic_term_id=active_term['id']).order_by(_ER.id.desc()).first()
+    except Exception as e_ret:
+        print(f"[WARN] enrollment return unavailable: {e_ret}")
+
     return render_template(
         "pending_application.html", 
         application=application_data, 
+        enrollment_return=enrollment_return,
+        can_edit_application=bool(application_data) and _can_edit_app(application_data.get('application_status')),
         enrollment_payment=enrollment_payment,
         current_term_grades=current_term_grades,
         status_downloads=status_downloads,
         active_term=active_term,
         student_logged_in='student_id' in session
     )
+
+def _can_edit_app(status):
+    from website.enrollment_status import can_student_edit_application
+    return can_student_edit_application(status)
+
 
 # ----------------- EXISTING OR NOT -----------------
 @views.route('/existing_or_not', methods=['GET', 'POST'])
@@ -761,12 +778,28 @@ def enrollment_form_page(applicant_id):
             # Function imported from auth.py
             next_year, next_sem, is_graduating = _calculate_next_term(curr_year, curr_sem)
             # Round 3 (QA): already submitted for this term -> show the level that was saved
-            if (application.get('application_status') == 'Enrolling' and active_term
+            # (2026-12 D: also after the registrar returned the enrollment)
+            if (application.get('application_status') in ('Enrolling', 'Eligible for Enrollment') and active_term
                     and application.get('academic_year') == active_term['year_name']
                     and application.get('enrollment_semester') == active_term['semester']):
                 next_year, next_sem, is_graduating = curr_year, curr_sem, False
 
+            # 2026-12 (E): the section the student will get (locked) or may choose
+            section_plan = None
+            current_section = None
+            if active_term:
+                from .auth import _re_enrollment_plan, _re_enrollment_section_plan
+                from website.sections import progression as _prog
+                _p, _y, _m = _re_enrollment_plan(application, active_term, None)
+                _mode = _prog.get_mode(cursor)
+                section_plan = _re_enrollment_section_plan(cursor, application, _p, _y, _m, _mode)
+                if section_plan is None and application.get('section_id'):
+                    current_section = _prog.previous_section(cursor, application['section_id'])
+
             return render_template('re_enrollment_form.html', 
+                                   section_plan=section_plan,
+                                   current_section=current_section,
+                                   not_available_message='Your section is not available yet; the Registrar will assign you.',
                                    application=application, 
                                    active_term=active_term,
                                    active_school_year=active_term['year_name'] if active_term else application.get('academic_year'),

@@ -12,6 +12,11 @@
 
 {% block content %}
 <div class="max-w-6xl mx-auto">
+    {#- 2026-12 (F) -#}
+    <div class="flex justify-end mb-4">
+        <a href="{{ url_for('section_tools.arrange') }}" id="arrangeStudentsLink" class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] bg-white border border-gray-300 text-sm font-medium text-gray-700 rounded-md hover:bg-gray-50">
+            <i class="ri-shuffle-line"></i> Arrange Students (shuffle / rank by grade)</a>
+    </div>
     <!-- Generate Sections Form -->
     <div class="bg-white p-6 rounded-lg shadow-md border border-gray-100 mb-8">
         <h3 class="text-lg font-semibold text-gray-800 mb-4">Generate Sections</h3>

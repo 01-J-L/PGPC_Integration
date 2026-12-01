@@ -628,11 +628,8 @@
             if (action === 'drop' && hasGrades) {
                 confirmationText = "This student has grades recorded. Dropping them will only change their status. Are you sure you want to proceed?";
             } else if (action === 'reject') {
-                if (studentType === 'Existing') {
-                    confirmationText = "This will reject the enrollment and move the student to 'Dropped'. Are you sure?";
-                } else {
-                    confirmationText = "This will reject the enrollment and move the student to 'Not Enrolled'. Are you sure?";
-                }
+                // 2026-12 (D): the enrollment is returned; the student is 'Eligible for Enrollment' again
+                confirmationText = "This returns the enrollment to the student (status 'Eligible for Enrollment'). They see your reason and can submit again. Their approvals stay. Continue?";
             }
             
             // Get selected section override

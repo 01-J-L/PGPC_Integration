@@ -13,6 +13,10 @@
             <h2 class="font-semibold text-gray-800">{{ r.label if r else 'Add a checklist item' }}</h2>
             <span class="text-xs text-gray-500">{{ kinds[r.kind] if r else kinds['manual'] }}{% if r %} &middot; code {{ r.code }}{% endif %}</span>
         </div>
+        {% if r %}<p class="mb-3 text-xs text-gray-600">Approved by: <strong>{{ r.roles|map('title')|join(', ') if r.kind != 'regform' else 'automatic' }}</strong>
+            &middot; Applies to: <strong>{{ applies[r.applies_to] }}</strong> &middot; {{ 'Active' if r.is_active else 'Archived' }} &middot; order {{ r.sort_order }}</p>
+        {% set _note = (notices|default({})).get(r.id) %}
+        {% if _note and r.kind == 'payment' %}<div class="mb-3 p-3 text-sm rounded-md border border-amber-300 bg-amber-50 text-amber-900" role="note"><i class="ri-error-warning-line mr-1"></i>{{ _note }}</div>{% endif %}{% endif %}
         <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
             <div class="md:col-span-3"><label class="block text-xs text-gray-600 mb-1" for="label-{{ r.id if r else 'new' }}">Label</label>
                 <input id="label-{{ r.id if r else 'new' }}" name="label" value="{{ r.label if r else '' }}" class="{{ ic }}" required maxlength="150"></div>

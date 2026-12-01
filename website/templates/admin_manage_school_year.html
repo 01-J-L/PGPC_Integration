@@ -52,6 +52,27 @@
         </div>
     </div>
 
+    <!-- 2026-12 (E): section progression at re-enrollment -->
+    {% set _pm = settings.section_progression_mode if settings.section_progression_mode in ('locked', 'choose') else 'locked' %}
+    <div class="bg-white p-6 rounded-lg shadow-md border border-gray-100 mb-8" id="section-progression">
+        <h3 class="text-lg font-semibold text-gray-800 mb-1">Section Progression at Re-enrollment</h3>
+        <p class="text-sm text-gray-600 mb-4">Decides the section a continuing student gets when they re-enroll for the next term.
+            Shifters and students without a section always choose.</p>
+        <form action="{{ url_for('auth.admin_section_progression_mode') }}" method="POST" class="space-y-3">
+            <label class="flex items-start gap-3 p-3 rounded-md border {{ 'border-primary bg-blue-50' if _pm == 'locked' else 'border-gray-200' }}">
+                <input type="radio" name="mode" value="locked" class="mt-1" {% if _pm == 'locked' %}checked{% endif %}>
+                <span><strong>ON &mdash; Keep students in their section letter</strong>
+                    <span class="block text-xs text-gray-600">2A stays the A section: 2A &rarr; 2A for the 2nd semester, 2A &rarr; 3A for the next school year. If that section does not exist, is inactive or full, the student is flagged "Needs section" for the Registrar (never placed elsewhere silently).</span></span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-md border {{ 'border-primary bg-blue-50' if _pm == 'choose' else 'border-gray-200' }}">
+                <input type="radio" name="mode" value="choose" class="mt-1" {% if _pm == 'choose' %}checked{% endif %}>
+                <span><strong>OFF &mdash; Let students choose their section</strong>
+                    <span class="block text-xs text-gray-600">Students pick one of the active sections of their program and year that still has seats.</span></span>
+            </label>
+            <button type="submit" class="px-4 py-2 bg-primary text-white text-sm font-medium rounded-md shadow-sm hover:bg-primary/90">Save setting</button>
+        </form>
+    </div>
+
     <!-- Add New Academic Term Form -->
     <div class="bg-white p-6 rounded-lg shadow-md border border-gray-100 mb-8">
         <h3 class="text-lg font-semibold text-gray-800 mb-4">Add New Academic Term</h3>
@@ -135,4 +156,4 @@
         </div>
     </div>
 </div>
-{% endblock %}
+{% endblock %}

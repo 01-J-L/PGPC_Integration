@@ -11,9 +11,9 @@
 {% if not term %}
 <p class="p-6 bg-white rounded-xl border text-gray-600">There is no active academic term.</p>
 {% elif not lines %}
-<p class="p-6 bg-white rounded-xl border text-gray-600">No active checklist line is approved by {{ role|title }}. An administrator assigns lines under Enrollment Checklist.</p>
+<p class="p-6 bg-white rounded-xl border text-gray-600" id="approvals-empty">No checklist line is assigned to {{ role|title }}. An administrator assigns lines under Enrollment Checklist.</p>
 {% else %}
-{% set fields = ['program', 'year_level', 'section', 'academic_year', 'semester', 'approval_status', 'student_type', 'q'] %}
+{% set fields = ['program', 'year_level', 'section', 'academic_year', 'semester', 'approval_status', 'student_type', 'q', 'include_eligible'] %}
 {% include 'checkin/_filters.html' %}
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
     <table class="min-w-full text-sm">
@@ -24,12 +24,15 @@
         {% for r in rows %}{% for it in r['items'] %}
             <tr class="align-top" id="appr-{{ r.applicant.applicant_id }}-{{ it.req.code }}">
                 {% if loop.first %}<td class="px-4 py-2 font-medium text-gray-900" rowspan="{{ r['items']|length }}">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}
-                    <div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div></td>
+                    <div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div>
+                    {% if r.applicant.application_status != 'Enrolling' %}<span class="inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">{{ r.applicant.application_status }}</span>{% endif %}</td>
                 <td class="px-3 py-2" rowspan="{{ r['items']|length }}">{{ r.applicant.program_choice }}<div class="text-xs text-gray-500">{{ r.applicant.enrollment_year_level or '' }}</div></td>{% endif %}
                 <td class="px-3 py-2">{{ it.req.label }}{% if not it.required %} <span class="text-xs text-gray-500">(optional)</span>{% endif %}
                     <div class="text-xs {{ 'text-green-700' if it.met else 'text-gray-500' }}">{{ it.detail }}{% if it.approved and it.by %}{% if it.detail %} &middot; {% endif %}Approved by {{ it.by }}{% endif %}</div></td>
                 <td class="px-4 py-2 text-right whitespace-nowrap">
-                    {% if it.approved %}
+                    {% if not it.can_act %}
+                    <span class="inline-block text-xs px-2 py-1 rounded {{ 'bg-green-50 text-green-800' if it.met else 'bg-gray-100 text-gray-700' }}" title="Met automatically from the payments under the current payment policy ({{ r.cl.policy.mode }}). Only 'Accounting clearance' lets an office approve it by hand.">{{ auto_status(it) }}</span>
+                    {% elif it.approved %}
                     <form method="POST" action="{{ url_for('checkin.revoke_item', applicant_id=r.applicant.applicant_id, code=it.req.code) }}"
                           onsubmit="var x = prompt('Reason for revoking “{{ it.req.label|e }}”:'); if (!x) return false; this.reason.value = x; return true;">
                         <input type="hidden" name="term_id" value="{{ term.id }}"><input type="hidden" name="reason" value="">
@@ -48,7 +51,9 @@
                 </td>
             </tr>
         {% endfor %}{% else %}
-            <tr><td colspan="4" class="px-4 py-8 text-center text-gray-500">{{ 'Nothing is waiting for your approval.' if show == 'pending' and not (f.program or f.year_level or f.academic_year or f.semester or f.student_type or f.q) else 'No students match the filters.' }}</td></tr>
+            <tr><td colspan="4" class="px-4 py-8 text-center text-gray-500" id="approvals-empty">
+                {{ 'Nothing is waiting for your approval.' if show == 'pending' and not (f.program or f.year_level or f.academic_year or f.semester or f.student_type or f.q) else 'No students match the filters.' }}
+                {% if empty_reasons %}<ul class="mt-2 text-sm text-gray-600 list-disc list-inside text-left inline-block">{% for m in empty_reasons %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}</td></tr>
         {% endfor %}
         </tbody>
     </table>

@@ -991,6 +991,31 @@ def admin_manage_academic_term():
                            stats=stats, 
                            active_page='manage_academic_term')
 
+@auth.route('/admin/academic-term/progression-mode', methods=['POST'])
+def admin_section_progression_mode():
+    """2026-12 (E): Keep students in their section letter (locked) / Let students choose (choose)."""
+    if session.get('user_role') not in ['admin', 'registrar']:
+        return redirect(url_for('auth.admin'))
+    from website.sections import progression as _prog
+    mode = request.form.get('mode')
+    if mode not in _prog.MODES:
+        flash("Choose how sections progress.", "danger")
+        return redirect(url_for('auth.admin_manage_academic_term'))
+    conn = get_db_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        before = _prog.set_mode(cur, mode, session.get('user_name'), session.get('user_role'))
+        conn.commit()
+        flash("Section progression: %s." % _prog.MODE_LABELS[mode] + ("" if before != mode else " (unchanged)"), "success")
+    except Exception as e:
+        conn.rollback()
+        flash(f"The setting could not be saved: {e}", "danger")
+    finally:
+        cur.close()
+        conn.close()
+    return redirect(url_for('auth.admin_manage_academic_term') + '#section-progression')
+
+
 @auth.route('/admin/academic-term/add', methods=['POST'])
 def admin_add_academic_term():
     if session.get('user_role') not in ['admin', 'registrar']: return redirect(url_for('auth.admin'))
@@ -4434,8 +4459,12 @@ def admin_enrolling_applications():
     applications, stats = _get_all_applications_and_stats(school_year=selected_sy)
     programs = _get_program_list()
     sections = _get_all_sections() # <-- NEW
+    # 2026-12 (E): ?needs_section=1 lists the students the progression could not place
+    needs_section = request.args.get('needs_section') == '1'
+    rows = [app for app in applications if app.get('application_status') == 'Enrolling'
+            and (not needs_section or not app.get('section_id'))]
     return render_template('admin_enrolling.html', 
-                           applications=[app for app in applications if app.get('application_status') == 'Enrolling'],
+                           applications=rows, needs_section=needs_section,
                            stats=stats, programs=programs, sections=sections, # <-- Pass sections
                            all_school_years=all_sy, selected_school_year=selected_sy, 
                            page_title="Enrolling Applications", active_page='enrolling')
@@ -5064,11 +5093,31 @@ def admin_enrollment_action(applicant_id):
     if action == 'approve':
         return _check_in_json(applicant_id, academic_term_id, manual_section_id)
     if action == 'reject':
+        # 2026-12 (D): a returned enrollment goes back to 'Eligible for Enrollment' (it used to be
+        # set back to 'Enrolling', so the student never left the queue). One transaction:
+        # status, reason, seat release, registration form reopened, audit.
+        from website import db as _db
         from website.checkin import service as checkin_service
-        from website.models import Applicant as _Applicant
-        _a = checkin_service.db.session.get(_Applicant, applicant_id)
-        if _a and _a.student_user_id and checkin_service.is_checked_in(_a.student_user_id, int(academic_term_id)):
-            return jsonify({"success": False, "message": "The student is checked in for this term. Undo the check-in first."}), 400
+        try:
+            res = checkin_service.return_enrollment(_checkin_actor(), applicant_id, academic_term_id, rejection_reason)
+            _db.session.commit()
+        except checkin_service.CheckinError as e:
+            _db.session.rollback()
+            return jsonify({"success": False, "message": ' '.join(e.messages)}), 400
+        except Exception as e:
+            _db.session.rollback()
+            traceback.print_exc()
+            return jsonify({"success": False, "message": "The enrollment could not be returned and nothing was changed: %s" % e}), 500
+        try:
+            from website.enrollment_status import ELIGIBLE
+            if res.get('email'):
+                send_application_status_email(res['email'], res['name'], ELIGIBLE, applicant_id)
+        except Exception as err:     # noqa: BLE001 - a mail problem never undoes the return
+            print(f"[WARN] return e-mail not sent for applicant {applicant_id}: {err}")
+        msg = "Enrollment returned to the student (now Eligible for Enrollment). The reason is shown on their status page."
+        if res['regform_reopened']:
+            msg += " The registration form was reopened; finalize it again before the check-in."
+        return jsonify({"success": True, "message": msg, "reload": True})
 
     conn = None
     cursor = None
@@ -5105,16 +5154,7 @@ def admin_enrollment_action(applicant_id):
             new_status_record = 'Dropped'
             cursor.execute("UPDATE applicants SET application_status = 'Dropped', last_updated_at = NOW() WHERE applicant_id = %s", (applicant_id,))
         
-        # ==========================================
-        # ACTION: REJECT (Send back to student)
-        # ==========================================
-        elif action == 'reject':
-            new_status_record = 'Enrolling' # Student can fix and re-submit
-            cursor.execute("UPDATE applicants SET application_status = 'Enrolling', last_updated_at = NOW() WHERE applicant_id = %s", (applicant_id,))
-            if rejection_reason:
-                current_notes = app_data.get('admin_notes', '') or ''
-                new_note = f"\n[{datetime.datetime.now().strftime('%Y-%m-%d')}] Enrollment Rejected: {rejection_reason}"
-                cursor.execute("UPDATE applicants SET admin_notes = %s WHERE applicant_id = %s", (current_notes + new_note, applicant_id))
+        # (2026-12: 'reject' is handled above by checkin.service.return_enrollment)
 
         # 3. Update the Official Term Record (History)
         # P1-06: upsert, so a term record always exists after a registrar decision.
@@ -7108,10 +7148,13 @@ def edit_application_page(applicant_id):
             flash("Application not found or you do not have permission to edit it.", "danger")
             return redirect(url_for('views.application_status_page'))
         
-        # Check if application is in an editable state
-        if application['application_status'] not in ['Pending', 'In Review']:
+        # 2026-12 (A): editable until the application reaches 'Enrolling' (one rule, also used by the
+        # status page's Edit button); once evaluated, the program is locked.
+        from website.enrollment_status import can_student_edit_application, is_program_locked, is_evaluated
+        if not can_student_edit_application(application['application_status']):
             flash(f"This application cannot be edited because its status is '{application['application_status']}'.", "warning")
             return redirect(url_for('views.application_status_page'))
+        program_locked = is_program_locked(application['application_status'])
 
         if request.method == 'POST':
             # --- Handle Form Submission (UPDATE logic) ---
@@ -7133,10 +7176,33 @@ def edit_application_page(applicant_id):
                 'tertiary_school', 'tertiary_school_address', 'tertiary_course',
                 'tertiary_year_from', 'tertiary_year_to'
             ]
+            # 2026-12 (A/B): the program is never taken from the form once evaluated; the strand is
+            # resolved from the list / "Others"; a field missing from the POST is left unchanged.
+            from website.strands import resolve_strand
+            strand_val, strand_err = resolve_strand(request.form.get('senior_high_school_track_strand'),
+                                                    request.form.get('senior_high_school_track_strand_other'))
+            if strand_err:
+                flash("⚠️ " + strand_err, "danger")
+                return redirect(url_for('auth.edit_application_page', applicant_id=applicant_id))
+            program_change_ignored = False
+            changed = []
             for field in field_list:
-                val = request.form.get(field)
+                if field == 'program_choice' and program_locked:
+                    program_change_ignored = (request.form.get('program_choice') or application.get('program_choice') or '').strip() \
+                        != (application.get('program_choice') or '').strip()
+                    continue
+                if field == 'senior_high_school_track_strand':
+                    val = strand_val
+                elif field not in request.form:
+                    continue
+                else:
+                    val = request.form.get(field)
+                    val = val.strip() if val and isinstance(val, str) else val
+                old_val = application.get(field)
+                if ('' if old_val is None else str(old_val).strip()) != ('' if val is None else str(val)):
+                    changed.append(field)
                 update_clauses.append(f"{field} = %s")
-                update_values.append(val.strip() if val and isinstance(val, str) else val)
+                update_values.append(val)
 
             # Process file fields (only if a new file is uploaded)
             file_fields = {
@@ -7153,6 +7219,7 @@ def edit_application_page(applicant_id):
                         flash(f"⚠️ {err}", "danger")
                         return redirect(url_for('auth.edit_application_page', applicant_id=applicant_id))
                     
+                    changed.append(db_prefix if db_prefix == 'photo' else db_prefix + '_file')   # name only, never the content
                     if db_prefix == 'photo':
                         # Special handling for the 'photo' field which has columns 'photo' and 'photo_mimetype'
                         update_clauses.append("photo = %s")
@@ -7177,10 +7244,22 @@ def edit_application_page(applicant_id):
 
             update_cursor = conn.cursor()
             update_cursor.execute(update_query, tuple(update_values))
+            # 2026-12 (A): audit the student's edit (field names only, never file contents)
+            _term_row = _get_active_term()
+            update_cursor.execute(
+                "INSERT INTO enrollment_audit_log (action, student_user_id, applicant_id, academic_term_id, details, "
+                "performed_by, performed_role, performed_at) VALUES ('student_edit_application', %s, %s, %s, %s, %s, 'student', NOW())",
+                (student_user_id, applicant_id, _term_row['id'] if _term_row else None,
+                 json.dumps({'fields': changed, 'status': application['application_status'],
+                             'after_evaluation': is_evaluated(application['application_status']),
+                             'program_change_ignored': program_change_ignored}),
+                 ('%s %s' % (application.get('first_name') or '', application.get('last_name') or '')).strip()[:150]))
             conn.commit()
             update_cursor.close()
 
-            flash("✅ Your application has been updated successfully!", "success")
+            flash("✅ Your application has been updated successfully!" +
+                  (" Your program was not changed: it is locked after the evaluation." if program_change_ignored else ""),
+                  "success")
             return redirect(url_for('views.application_status_page'))
 
         # --- Handle GET request (Show the form) ---
@@ -7188,6 +7267,7 @@ def edit_application_page(applicant_id):
         return render_template('edit_application.html', 
                                application=application, 
                                programs=all_programs, 
+                               program_locked=program_locked,
                                student_logged_in=True)
 
     except Exception as e:
@@ -8409,6 +8489,12 @@ def admin_add_application_by_admin_action():
             if field in req_date_fields and not val: return jsonify({"success": False, "message": f"{field.replace('_',' ').title()} date is required."}), 400
             if field == 'agreements' and val != 'Yes': return jsonify({"success": False, "message": "Admin must confirm agreement."}), 400
             form_data[field] = val.strip() if val and isinstance(val, str) else val
+        # 2026-12 (B): strand list + "Others" (the typed strand is stored)
+        from website.strands import resolve_strand
+        form_data['senior_high_school_track_strand'], _strand_err = resolve_strand(
+            request.form.get('senior_high_school_track_strand'), request.form.get('senior_high_school_track_strand_other'))
+        if _strand_err:
+            return jsonify({"success": False, "message": _strand_err}), 400
         
         # MODIFIED: Check for duplicate full name
         first_name_check = form_data.get('first_name', '').strip().lower()
@@ -8675,6 +8761,9 @@ def admin_login():
             session['user_id'] = user['id']
             session['user_name'] = user['full_name']
 
+            # 2026-12 (G): every role check compares lower-case names ('accounting'); a role typed
+            # 'Accounting ' in users.role used to lock the account out of its own pages.
+            user['role'] = (user['role'] or '').strip().lower()
             session['user_role'] = user['role']
             # Store permission in session (Default True for Admin, others check DB)
             if user['role'] == 'admin':
@@ -8861,7 +8950,7 @@ def admin_add_user():
     username = (request.form.get('username') or '').strip()
     password = request.form.get('password')
     full_name = request.form.get('full_name')
-    role = request.form.get('role')
+    role = (request.form.get('role') or '').strip().lower()     # 2026-12 (G): stored lower-case
     system = request.form.get('system', 'admission')
     department = request.form.get('department') or None
     email = (request.form.get('email') or '').strip() or None
@@ -8982,7 +9071,7 @@ def admin_edit_user():
     user_id = request.form.get('user_id')
     full_name = request.form.get('full_name')
     username = (request.form.get('username') or '').strip()
-    role = request.form.get('role')
+    role = (request.form.get('role') or '').strip().lower()     # 2026-12 (G): stored lower-case
     department = request.form.get('department') or None
     email = (request.form.get('email') or '').strip() or None
 
@@ -9260,8 +9349,22 @@ def admin_view_application_page(applicant_id):
         # NEW: Fetch list of programs for the edit modal
         programs = _get_program_list()
 
+        # 2026-12 (A): the latest edit the student made after the evaluation ("In Review" passed)
+        student_edit = None
+        cursor.execute("SELECT performed_at, details FROM enrollment_audit_log WHERE applicant_id = %s "
+                       "AND action = 'student_edit_application' ORDER BY id DESC LIMIT 20", (applicant_id,))
+        for _row in cursor.fetchall():
+            try:
+                _d = json.loads(_row['details'] or '{}')
+            except ValueError:
+                _d = {}
+            if _d.get('after_evaluation'):
+                student_edit = {'at': _row['performed_at'], 'fields': _d.get('fields') or []}
+                break
+
         return render_template('admin_view_application_layout.html', 
                                application=application, 
+                               student_edit=student_edit,
                                stats=stats, 
                                programs=programs, # Pass programs list here
                                student_academic_status=student_academic_status, 
@@ -9924,6 +10027,13 @@ def submit_application():
             if field in req_date_fields and not val: flash(f"⚠️ {field.replace('_',' ').title()} date required.", "danger"); return redirect(url_for('views.new_student'))
             if field == 'agreements' and val != 'Yes': flash("⚠️ Agree to terms.", "danger"); return redirect(url_for('views.new_student'))
             form_data[field] = val.strip() if val and isinstance(val, str) else val
+        # 2026-12 (B): strand list + "Others" (the typed strand is stored)
+        from website.strands import resolve_strand
+        form_data['senior_high_school_track_strand'], _strand_err = resolve_strand(
+            request.form.get('senior_high_school_track_strand'), request.form.get('senior_high_school_track_strand_other'))
+        if _strand_err:
+            flash("⚠️ " + _strand_err, "danger")
+            return redirect(url_for('views.new_student'))
 
         # Validate Date of Birth (must be at least 16 years old)
         dob_str = form_data.get('date_of_birth')
@@ -10757,7 +10867,9 @@ def _re_enrollment_plan(app_data, active_term, submitted_program):
                       an empty one (that blocked the registration form and the check-in)."""
     current_program = app_data.get('program_choice')
     submitted_program = submitted_program or current_program
-    already = (app_data.get('application_status') == 'Enrolling'
+    # 2026-12 (D): a student whose enrollment was RETURNED ('Eligible for Enrollment' again, already
+    # placed in this term) re-submits too; advancing again would skip a year.
+    already = (app_data.get('application_status') in ('Enrolling', 'Eligible for Enrollment')
                and (app_data.get('academic_year') or '') == active_term['year_name']
                and (app_data.get('enrollment_semester') or '') == active_term['semester'])
     if already and submitted_program == current_program:
@@ -10768,6 +10880,47 @@ def _re_enrollment_plan(app_data, active_term, submitted_program):
         return current_program, app_data.get('enrollment_year_level'), 'progress'
     nxt, _, _ = _calculate_next_term(app_data.get('enrollment_year_level'), app_data.get('enrollment_semester'))
     return current_program, (nxt or app_data.get('enrollment_year_level')), 'progress'
+
+
+def _re_enrollment_section_plan(cursor, app_data, final_program, final_year, mode, prog_mode, lock=False, chosen=None):
+    """2026-12 (E): the section plan of a re-enrollment (progression.plan_for_year), or None when the
+    current section simply stays (no year to progress, or a same-term re-submission in locked mode /
+    without a new choice)."""
+    from website.sections import progression as _prog
+    from website.sections.year_rules import program_id_for_title
+    if not final_year or (mode == 'keep' and (prog_mode == _prog.LOCKED or not chosen)):
+        return None
+    target_pid = program_id_for_title(cursor, final_program)
+    prev = _prog.previous_section(cursor, app_data.get('section_id'))
+    same_program = bool(prev and target_pid and str(prev['program_id']).lower() == str(target_pid).lower())
+    secs = _prog.sections_with_seats(cursor, target_pid, app_data.get('applicant_id'), lock=lock) if target_pid else []
+    plan = _prog.plan_for_year(final_year, _prog._letter(prev) if same_program else None, prog_mode, secs,
+                               force_choose=(mode == 'shift' or not same_program))
+    plan['program_id'] = target_pid
+    return plan
+
+
+@auth.route('/student/re-enrollment/shift-sections')
+def student_shift_sections():
+    """2026-12 (E): 1st-year sections with seats of the program a shifter picked (student session)."""
+    if 'student_id' not in session:
+        return jsonify({"success": False, "sections": []}), 401
+    from website.sections import progression as _prog
+    from website.sections.year_rules import program_id_for_title
+    conn = get_db_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("SELECT applicant_id FROM applicants WHERE student_user_id = %s ORDER BY applicant_id DESC LIMIT 1",
+                    (session['student_id'],))
+        me = cur.fetchone()
+        pid = program_id_for_title(cur, request.args.get('program'))
+        if not me or not pid:
+            return jsonify({"success": True, "sections": []})
+        plan = _prog.plan_for_year('1st Year', None, _prog.CHOOSE, _prog.sections_with_seats(cur, pid, me['applicant_id']))
+        return jsonify({"success": True, "sections": [{k: o[k] for k in ('id', 'name', 'left')} for o in plan['options']]})
+    finally:
+        cur.close()
+        conn.close()
 
 
 @auth.route('/submit-re-enrollment/<int:applicant_id>', methods=['POST'])
@@ -10808,41 +10961,36 @@ def submit_re_enrollment(applicant_id):
         final_section_id = None
 
         final_program, final_year, mode = _re_enrollment_plan(app_data, active_term, submitted_program)
-        if mode == 'keep':
+
+        # 2026-12 (E): the section follows the admin's progression setting (website/sections/progression.py).
+        # Locked: same letter (2A -> 2A, 2A -> 3A); choose: the student picks a section with seats;
+        # shifters and students without a section always choose. A missing / inactive / full target
+        # is NEVER replaced silently by another section: the section stays empty, the student is told,
+        # and the Registrar sees "Needs section" in the Enrolling list.
+        from website.sections import progression as _prog
+        from website.sections.year_rules import program_id_for_title
+        plan_note = None
+        final_section_id = None
+        prog_mode = _prog.get_mode(cursor)
+        chosen = request.form.get('section_id')
+        plan = _re_enrollment_section_plan(cursor, app_data, final_program, final_year, mode, prog_mode,
+                                           lock=True, chosen=chosen)
+        if plan is None:
+            # nothing to progress, or a re-submission for the same term: the section stays
             final_section_id = app_data['section_id']
-        elif mode == 'shift':
-            final_section_id = None # Shifters need new section assignment
-
-        # Scenario B: Standard Progression
         else:
-            
-            # --- SECTION PROGRESSION (e.g., 1A -> 2A) ---
-            if app_data['section_id']:
-                cursor.execute("SELECT section_letter, program_id FROM sections WHERE id = %s", (app_data['section_id'],))
-                sec_info = cursor.fetchone()
-                if sec_info:
-                    # Find the section in the NEXT year level with the same letter
-                    cursor.execute("""
-                        SELECT id FROM sections 
-                        WHERE program_id = %s AND year_level = %s AND section_letter = %s AND is_active = TRUE
-                    """, (sec_info['program_id'], final_year, sec_info['section_letter']))
-                    match = cursor.fetchone()
-                    if match:
-                        # 2026-11 audit (4.2): never roll into a section of another year
-                        from website.sections.year_rules import load_section, check_section_for_student
-                        if check_section_for_student(load_section(cursor, match['id']), final_year, sec_info['program_id']) is None:
-                            final_section_id = match['id']
-
-        # 1. Update Database (New Level and Status: Enrolling)
-        # No section to roll over (shifter, or the next-year section does not exist
-        # yet) -> place them straight into the first section that still has space.
-        if final_section_id is None and not final_year:
-            final_section_id = app_data['section_id']          # nothing to progress: keep the section
-        if final_section_id is None and final_year:
-            cursor.execute("SELECT program_id FROM programs WHERE title = %s", (final_program,))
-            prog_row = cursor.fetchone()
-            if prog_row:
-                final_section_id = _assign_section_automatically(cursor, applicant_id, prog_row['program_id'], final_year)
+            if plan['mode'] == _prog.LOCKED:
+                final_section_id = plan['section_id']
+                plan_note = plan['problem']
+            elif not plan['options']:
+                plan_note = plan['problem']
+            else:
+                err = _prog.validate_choice(plan, chosen)     # never trust the client: re-checked with rows locked
+                if err:
+                    conn.rollback()
+                    flash(err, "danger")
+                    return redirect(url_for('views.enrollment_form_page', applicant_id=applicant_id))
+                final_section_id = int(chosen)
 
         cursor.execute("""
             UPDATE applicants SET
@@ -10864,10 +11012,20 @@ def submit_re_enrollment(applicant_id):
         # 2026-11 audit (2.6): see submit_enrollment
         fees_added = _auto_assign_fees(cursor, applicant_id, updated_student) if _legacy_fees_on_submit(cursor) else 0
         _delete_form_drafts(cursor, student_user_id, ('enrollment', 're_enrollment'))
+        cursor.execute("INSERT INTO enrollment_audit_log (action, student_user_id, applicant_id, academic_term_id, details, "
+                       "performed_by, performed_role, performed_at) VALUES ('re_enrollment_section', %s, %s, %s, %s, %s, 'student', NOW())",
+                       (student_user_id, applicant_id, active_term['id'],
+                        json.dumps({'mode': mode, 'year': final_year, 'from_section': app_data['section_id'],
+                                    'section_id': final_section_id, 'problem': plan_note}),
+                        ('%s %s' % (app_data.get('first_name') or '', app_data.get('last_name') or '')).strip()[:150]))
+        cursor.execute("UPDATE sections s SET s.current_students = (SELECT COUNT(*) FROM applicants a WHERE a.section_id = s.id "
+                       "AND a.application_status IN ('Enrolling', 'Enrolled')) WHERE s.id IN (%s, %s)",
+                       (app_data['section_id'] or 0, final_section_id or 0))
 
         conn.commit()
         flash("✅ Submission successful." + (f" {fees_added} new fees added to your ledger." if fees_added else
-                                             " Your assessment is prepared when the Registrar finalizes your registration form."),
+                                             " Your assessment is prepared when the Registrar finalizes your registration form.")
+              + (" " + _prog.NOT_AVAILABLE_MESSAGE if plan_note else ""),
               "success")
         return redirect(url_for('views.application_status_page'))
 
@@ -10960,6 +11118,25 @@ def student_change_section():
     return redirect(url_for('views.application_status_page'))
 
 # ----------------- ADMIN APPLICATION MANAGEMENT API ROUTES -----------------
+def _force_enrolling_json(ids, year_level, section_id):
+    """2026-12 (C): staff 'Force to Enrolling' for one or many students, all or nothing."""
+    from website import db as _db
+    from website.sections import placement
+    try:
+        res = placement.force_to_enrolling(_checkin_actor(), ids, year_level, section_id)
+        _db.session.commit()
+    except placement.PlacementError as e:
+        _db.session.rollback()
+        return jsonify({"success": False, "message": ' '.join(e.messages)}), 400
+    except Exception as e:
+        _db.session.rollback()
+        traceback.print_exc()
+        return jsonify({"success": False, "message": "Nothing was changed: %s" % e}), 500
+    return jsonify({"success": True, "new_status": "Enrolling",
+                    "message": "%d student(s) moved to Enrolling: %s, %s, section %s (%s)." % (
+                        res['count'], res['program'], res['year_level'], res['section'], res['term'])})
+
+
 @auth.route('/admin/application/<int:applicant_id>/status', methods=['POST'])
 def admin_update_application_status(applicant_id):
     if session.get('user_role') not in ['admin', 'registrar']: return jsonify({"success": False, "message": "Unauthorized"}), 401
@@ -10969,6 +11146,10 @@ def admin_update_application_status(applicant_id):
     # Phase 5: 'Enrolled' is only reachable through the registrar check-in (checklist enforced).
     if new_status == 'Enrolled':
         return _check_in_json(applicant_id, None)
+    # 2026-12 (C): a staff screen moves a student to 'Enrolling' only with a year level and a
+    # section (Force/Push/Revert to Enrolling all come here).
+    if new_status == 'Enrolling':
+        return _force_enrolling_json([applicant_id], request.form.get('year_level'), request.form.get('section_id'))
 
     conn = None; cursor = None 
     try:
@@ -11196,6 +11377,10 @@ def admin_bulk_update_status():
 
     if not ids or not isinstance(ids, list) or not action:
         return jsonify({"success": False, "message": "Invalid request. Missing IDs or action."}), 400
+
+    # 2026-12 (C): bulk Force to Enrolling - same program, one section, capacity for the whole batch
+    if action_type == 'status' and action == 'Enrolling':
+        return _force_enrolling_json(ids, data.get('year_level'), data.get('section_id'))
 
     # Phase 5: bulk 'Enrolled' = one registrar check-in per student, each with its
     # own checklist check and transaction. Students who are not ready are listed.

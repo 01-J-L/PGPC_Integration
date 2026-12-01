@@ -306,18 +306,8 @@
                     <div class="mb-4">
                         <label class="block text-gray-700 text-sm mb-2">Strand <span
                                 class="text-red-500">*</span></label>
-                        <select name="senior_high_school_track_strand"
-                            class="w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary pr-8"
-                            required>
-                            <option value="">Select strand</option>
-                            <option value="STEM">STEM (Science, Technology, Engineering, and Mathematics)</option>
-                            <option value="ABM">ABM (Accountancy, Business, and Management)</option>
-                            <option value="HUMSS">HUMSS (Humanities and Social Sciences)</option>
-                            <option value="GAS">GAS (General Academic Strand)</option>
-                            <option value="TVL">TVL (Technical-Vocational-Livelihood)</option>
-                            <option value="SPORTS">Sports</option>
-                            <option value="ARTS">Arts and Design</option>
-                        </select>
+                        {% set strand_select_class = 'w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary' %}
+                        {% include '_strand_field.html' %}
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm mb-2">Inclusive Dates (Year) <span
@@ -573,4 +563,4 @@
         });
     });
 </script>
-{% endblock %}
+{% endblock %}

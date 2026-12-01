@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Clearance{% endblock %}
+
+{% block head %}
+{{ super() }}
+<link rel="icon" href="{{ url_for('static', filename='logopgpc.png') }}" type="image/x-icon">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/remixicon/4.2.0/remixicon.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>
+tailwind.config = { theme: { extend: { colors: { primary: '#1e40af', secondary: '#3b82f6' }, borderRadius: { DEFAULT: '8px', 'xl': '12px' } } } }
+</script>
+<style>
+    :where([class^="ri-"])::before { content: "\f3c2"; }
+    .sidebar-scroll::-webkit-scrollbar { width: 4px; }
+    .sidebar-scroll::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 4px; }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="flex h-screen bg-gray-50 overflow-hidden">
+    <div id="sidebar-overlay" class="fixed inset-0 bg-black/50 z-40 hidden lg:hidden"></div>
+    {% set active_page = 'clearance' %}{% include '_student_sidebar.html' %}
+
+    <div class="flex-1 flex flex-col min-w-0 bg-gray-50">
+        <header class="bg-white px-4 md:px-8 py-4 flex items-center justify-between border-b border-gray-200 shadow-sm z-10 sticky top-0">
+            <div class="flex items-center gap-4">
+                <button id="sidebar-toggle" class="lg:hidden text-gray-500 hover:text-blue-600" aria-label="Open menu"><i class="ri-menu-2-line text-2xl"></i></button>
+                <h2 class="text-lg font-bold text-gray-800">Clearance{% if term %} &middot; {{ term.year_name }} {{ term.semester }}{% endif %}</h2>
+            </div>
+            {% if application %}
+            <div class="text-right hidden sm:block">
+                <div class="text-sm font-bold text-gray-800">{{ application.first_name }} {{ application.last_name }}</div>
+                <div class="text-xs text-gray-500">{{ application.program_choice }}</div>
+            </div>
+            {% endif %}
+        </header>
+
+        <main class="flex-1 overflow-y-auto p-4 md:p-8">
+            <div class="max-w-4xl mx-auto space-y-6">
+            {% if message %}
+                <div class="bg-white rounded-xl shadow-sm p-8 text-center border border-dashed border-gray-300" id="clearance-message">
+                    <i class="ri-shield-check-line text-4xl text-gray-300 mb-2 block"></i>
+                    <p class="text-gray-600 text-sm">{{ message }}</p>
+                </div>
+            {% else %}
+                {% set st_cls = {'Enrolled': 'bg-green-100 text-green-800', 'Ready for enrollment': 'bg-blue-100 text-blue-800',
+                                 'In progress': 'bg-amber-100 text-amber-800', 'Not started': 'bg-gray-100 text-gray-700'} %}
+                <section class="bg-white rounded-xl shadow-sm border border-gray-200 p-5" id="clearance-summary" aria-label="Summary">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <p class="text-lg font-semibold text-gray-900"><span id="clearance-count">{{ view.cleared }} of {{ view.total }} cleared</span></p>
+                        <span class="text-xs font-semibold px-2.5 py-1 rounded-full {{ st_cls.get(view.state, 'bg-gray-100 text-gray-700') }}" id="clearance-state">{{ view.state }}</span>
+                    </div>
+                    <div class="mt-3 h-2.5 w-full bg-gray-100 rounded-full overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ view.percent }}" aria-label="Clearance progress">
+                        <div class="h-full bg-blue-600 rounded-full" style="width: {{ view.percent }}%"></div>
+                    </div>
+                    <p class="mt-2 text-xs text-gray-500">The Registrar enrolls you once every required item is cleared.</p>
+                </section>
+
+                <ul class="space-y-3" id="clearance-lines">
+                {% for ln in view.lines %}
+                    <li class="bg-white rounded-xl shadow-sm border border-gray-200 p-4" id="cl-{{ ln.code }}" data-state="{{ ln.state }}">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500">{{ ln.office }}</p>
+                                <p class="font-semibold text-gray-900">{{ ln.label }}{% if not ln.required %} <span class="text-xs font-normal text-gray-500">(optional)</span>{% endif %}</p>
+                                {% if ln.description %}<p class="text-sm text-gray-600 mt-0.5">{{ ln.description }}</p>{% endif %}
+                            </div>
+                            <div class="text-right">
+                            {% if ln.state == 'approved' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-800">✅ Approved</span>
+                                {% if ln.date %}<p class="text-xs text-gray-500 mt-1">{{ ln.date.strftime('%b %d, %Y') }}</p>{% endif %}
+                            {% elif ln.state == 'revoked' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-red-100 text-red-800">⚠️ Returned</span>
+                            {% elif ln.state == 'met' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-800">✅ Automatic</span>
+                            {% elif ln.state == 'auto_pending' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-700">⏳ Automatic</span>
+                            {% else %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">⏳ Pending</span>
+                            {% endif %}
+                            </div>
+                        </div>
+                        {% if ln.reason %}<p class="mt-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">Reason: {{ ln.reason }}</p>{% endif %}
+                        {% if ln.detail %}<p class="mt-2 text-sm text-gray-600">{{ ln.detail }}</p>{% endif %}
+                        {% if ln.what_to_do %}<p class="mt-2 text-xs text-blue-800"><i class="ri-arrow-right-circle-line"></i> {{ ln.what_to_do }}</p>{% endif %}
+                    </li>
+                {% else %}
+                    <li class="bg-white rounded-xl border p-6 text-center text-sm text-gray-500">No approvals are needed for this term.</li>
+                {% endfor %}
+                </ul>
+            {% endif %}
+            </div>
+        </main>
+    </div>
+</div>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const t = document.getElementById('sidebar-toggle'), s = document.getElementById('sidebar'), o = document.getElementById('sidebar-overlay');
+        function toggle() { s.classList.toggle('-translate-x-full'); o.classList.toggle('hidden'); }
+        if (t) t.addEventListener('click', toggle);
+        if (o) o.addEventListener('click', toggle);
+    });
+</script>
+{% endblock %}

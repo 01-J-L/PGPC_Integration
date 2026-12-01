@@ -703,6 +703,30 @@
     </div>
     <div id="deleteModalBackdrop" class="modal-backdrop"></div>
 
+    {#- 2026-12 (C): every staff move to 'Enrolling' (Force / Push / Revert to Enrolling, single or bulk)
+        asks for a year level and a section first. The server checks everything again. -#}
+    <div id="forceEnrollingModal" class="modal w-full max-w-lg" role="dialog" aria-modal="true" aria-labelledby="forceEnrollingTitle">
+        <div class="flex justify-between items-center pb-3 border-b">
+            <h3 class="text-xl font-semibold text-gray-900" id="forceEnrollingTitle">Move to Enrolling</h3>
+            <button type="button" id="closeForceEnrollingModalIcon" class="text-gray-400 hover:text-gray-600" aria-label="Close"><i class="ri-close-line ri-lg"></i></button>
+        </div>
+        <div class="mt-4 space-y-3 text-sm">
+            <p id="feSummary" class="text-gray-700">Loading…</p>
+            <p id="feError" class="hidden p-2 rounded bg-red-50 text-red-700 border border-red-200"></p>
+            <div><label for="feYear" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Year level</label>
+                <select id="feYear" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                    <option value="">Choose…</option><option>1st Year</option><option>2nd Year</option><option>3rd Year</option><option>4th Year</option><option>5th Year</option></select></div>
+            <div><label for="feSection" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Section</label>
+                <select id="feSection" class="w-full px-3 py-2 border border-gray-300 rounded-md" disabled><option value="">Choose the year level first</option></select>
+                <p class="text-xs text-gray-500 mt-1">Active sections of the student's program and year; seats taken / capacity.</p></div>
+        </div>
+        <div class="mt-4 flex justify-end space-x-2">
+            <button type="button" id="feCancel" class="px-4 py-2 bg-gray-200 text-gray-800 text-sm font-medium rounded-md hover:bg-gray-300">Cancel</button>
+            <button type="button" id="feConfirm" disabled class="px-4 py-2 bg-primary text-white text-sm font-medium rounded-md hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed">Move to Enrolling</button>
+        </div>
+    </div>
+    <div id="forceEnrollingModalBackdrop" class="modal-backdrop"></div>
+
     <div id="adminNotesModal" class="modal w-full max-w-lg">
         <div class="flex justify-between items-center pb-3 border-b">
             <h3 class="text-xl font-semibold text-gray-900" id="adminNotesModalTitle">Admin Notes</h3>
@@ -929,6 +953,7 @@
                         e.preventDefault();
                         const appId = actionUpdateStatus.dataset.id;
                         const newStatus = actionUpdateStatus.dataset.status;
+                        if (newStatus === 'Enrolling') { openForceEnrolling([appId]); return; }
                         updateStatus(appId, newStatus).then(data => {
                             if (data.success) { showToast(data.message, 'success'); setTimeout(() => window.location.reload(), 1200); }
                             else { showToast(data.message || `Failed to update status.`, 'error'); }
@@ -978,9 +1003,65 @@
             rowCheckboxes.forEach(cb => { cb.addEventListener('change', updateBulkActionsBar); });
             document.getElementById('closeBulkActions')?.addEventListener('click', () => { rowCheckboxes.forEach(cb => cb.checked = false); if (selectAllCheckbox) selectAllCheckbox.checked = false; updateBulkActionsBar(); });
 
+            // ---- 2026-12 (C): Force to Enrolling modal --------------------------------------
+            const fe = { ids: [], programId: null };
+            const feEl = id => document.getElementById(id);
+            function feError(msg) { const el = feEl('feError'); if (!el) return; el.textContent = msg || ''; el.classList.toggle('hidden', !msg); }
+            function feSync() { feEl('feConfirm').disabled = !(feEl('feYear').value && feEl('feSection').value && fe.programId); }
+            async function feLoadSections() {
+                const sel = feEl('feSection');
+                sel.innerHTML = '<option value="">Loading…</option>'; sel.disabled = true; feSync();
+                if (!feEl('feYear').value || !fe.programId) { sel.innerHTML = '<option value="">Choose the year level first</option>'; return; }
+                const qs = new URLSearchParams({ program_id: fe.programId, year: feEl('feYear').value, need: fe.ids.length, ids: fe.ids.join(',') });
+                const res = await fetch('/admin/section-tools/placement/sections?' + qs.toString());
+                const data = await res.json();
+                const rows = (data.sections || []);
+                sel.innerHTML = '';
+                if (!rows.length) { sel.innerHTML = '<option value="">No active section for this year</option>'; feSync(); return; }
+                sel.appendChild(new Option('Choose…', ''));
+                rows.forEach(r => {
+                    const o = new Option(r.label + (r.fits ? '' : ' (not enough seats)'), r.id);
+                    o.disabled = !r.fits; sel.appendChild(o);
+                });
+                sel.disabled = false; feSync();
+            }
+            async function openForceEnrolling(ids) {
+                if (!feEl('forceEnrollingModal')) return;
+                fe.ids = ids.map(String); fe.programId = null; feError('');
+                feEl('feSummary').textContent = 'Loading…'; feEl('feYear').value = '';
+                feEl('feSection').innerHTML = '<option value="">Choose the year level first</option>'; feEl('feSection').disabled = true; feSync();
+                openModal('forceEnrollingModal');
+                const res = await fetch('/admin/section-tools/placement/context?ids=' + encodeURIComponent(fe.ids.join(',')));
+                const data = await res.json();
+                if (!data.success) { feEl('feSummary').textContent = 'Nothing can be changed.'; feError(data.message); return; }
+                fe.programId = data.program_id;
+                feEl('feSummary').textContent = `${data.count} student(s) of ${data.program} for ${data.term}.`;
+                feEl('feYear').value = data.expected_year || '';
+                feLoadSections();
+            }
+            feEl('feYear')?.addEventListener('change', feLoadSections);
+            feEl('feSection')?.addEventListener('change', feSync);
+            ['feCancel', 'closeForceEnrollingModalIcon', 'forceEnrollingModalBackdrop'].forEach(id => feEl(id)?.addEventListener('click', () => closeModal('forceEnrollingModal')));
+            feEl('feConfirm')?.addEventListener('click', async () => {
+                const btn = feEl('feConfirm'); btn.disabled = true; feError('');
+                const year = feEl('feYear').value, section = feEl('feSection').value;
+                let res;
+                if (fe.ids.length === 1) {
+                    const fd = new FormData(); fd.append('status', 'Enrolling'); fd.append('year_level', year); fd.append('section_id', section);
+                    res = await fetch(`/admin/application/${fe.ids[0]}/status`, { method: 'POST', body: fd });
+                } else {
+                    res = await fetch('/admin/applications/bulk-update-status', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ids: fe.ids, action: 'Enrolling', type: 'status', year_level: year, section_id: section }) });
+                }
+                const data = await res.json();
+                if (data.success) { closeModal('forceEnrollingModal'); showToast(data.message, 'success'); setTimeout(() => window.location.reload(), 1200); }
+                else { feError(data.message || 'Nothing was changed.'); btn.disabled = false; }
+            });
+
             async function handleBulkAction(action, type = 'status') {
                 const selectedIds = Array.from(rowCheckboxes).filter(cb => cb.checked).map(cb => cb.dataset.id);
                 if (selectedIds.length === 0) { showToast('No applications selected.', 'info'); return; }
+                if (type === 'status' && action === 'Enrolling') { openForceEnrolling(selectedIds); return; }
                 const payload = { ids: selectedIds, action: action, type: type };
                 const response = await fetch('/admin/applications/bulk-update-status', {
                     method: 'POST',

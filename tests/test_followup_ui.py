@@ -105,7 +105,8 @@ def test_approvals_page_per_role(app, client, dbx, world, fees, accounting_line)
     s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'cashier')
     page = client.get('/admin/enrollment-checkin/approvals').get_data(as_text=True)
-    assert 'No active checklist line is approved by Cashier' in page
+    # 2026-12 (G): wording of the empty state ("assigned to")
+    assert 'No checklist line is assigned to Cashier' in page
     client.post('/admin/enrollment-checkin/%d/items/acct_docs_test/approve' % s['applicant_id'], data={'term_id': world['t1']})
     assert 'Only accounting' in flashes(client)
     login_as(client, 'registrar')

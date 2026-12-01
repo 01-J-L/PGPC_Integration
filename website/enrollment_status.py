@@ -16,6 +16,27 @@ ALL_STATUSES = ('Pending', 'In Review', 'Approved', 'Scheduled', 'Rejected', 'Pa
 # Statuses of the new-student admission / entrance-exam workflow.
 NEW_STUDENT_ONLY = ('Approved', 'Scheduled', 'Passed', 'Failed')
 
+# 2026-12 (A): the student may still edit the submitted admission form in these statuses.
+STUDENT_EDITABLE_STATUSES = ('Pending', 'In Review', 'Approved', 'Scheduled', 'Passed', ELIGIBLE)
+# ... and once evaluated (these statuses), the program they were evaluated for is locked.
+PROGRAM_LOCKED_STATUSES = ('Approved', 'Scheduled', 'Passed', ELIGIBLE)
+
+
+def can_student_edit_application(status):
+    """True while the application has not reached 'Enrolling' and is not closed
+    (Enrolling, Enrolled, Rejected, Failed, Dropped, Not Enrolled are not editable)."""
+    return (status or '').strip() in STUDENT_EDITABLE_STATUSES
+
+
+def is_program_locked(status):
+    """True when the exam / evaluation was done for the program, so the student may no longer change it."""
+    return (status or '').strip() in PROGRAM_LOCKED_STATUSES
+
+
+def is_evaluated(status):
+    """Past 'In Review' (the admin view shows a notice when the student edits after this)."""
+    return (status or '').strip() not in ('', 'Pending', 'In Review')
+
 
 def is_existing_student(enrollment_student_type=None, account_student_type=None, old_student_id=None,
                         original_enrollment_status=None):
@@ -51,7 +72,9 @@ def check_transition(current, new, is_existing):
     if is_existing and new in NEW_STUDENT_ONLY:
         return ("'%s' is part of the new-student admission workflow. An existing student who may enroll is "
                 "'%s'." % (new, ELIGIBLE))
-    if not is_existing and new == ELIGIBLE and current not in ('Enrolled', 'Dropped', 'Not Enrolled', ELIGIBLE):
+    # 2026-12 (D): 'Enrolling' -> Eligible is the registrar returning a submitted enrollment;
+    # it is allowed for new and existing students alike.
+    if not is_existing and new == ELIGIBLE and current not in ('Enrolled', 'Dropped', 'Not Enrolled', ELIGIBLE, 'Enrolling'):
         return ("'%s' is for continuing students. A new student becomes 'Passed' after the admission "
                 "evaluation." % ELIGIBLE)
     return None

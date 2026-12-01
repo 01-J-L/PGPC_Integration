@@ -498,6 +498,25 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM down_payment_rules",
         'rollback': ["DROP TABLE IF EXISTS `down_payment_rules`"],
     },
+    {
+        'id': '0019_enrollment_returns',
+        'description': ("2026-12 enrollment flow (D): enrollment_returns - one row each time the Registrar returns "
+                        "a submitted enrollment (reason, what was submitted, who, when). The student goes back to "
+                        "'Eligible for Enrollment'. New table only; no existing row is changed."),
+        'build': _create_model_tables(['enrollment_returns']),
+        'rollback_guard': "SELECT COUNT(*) FROM enrollment_returns",
+        'rollback': ["DROP TABLE IF EXISTS `enrollment_returns`"],
+    },
+    {
+        'id': '0020_section_assignment_batches',
+        'description': ("2026-12 enrollment flow (F): section_assignment_batches / _items - the log of each "
+                        "Shuffle or Rank-by-grade run (old and new section per student) so it can be undone. "
+                        "New tables only; no existing row is changed."),
+        'build': _create_model_tables(['section_assignment_batches', 'section_assignment_batch_items']),
+        'rollback_guard': "SELECT COUNT(*) FROM section_assignment_batches",
+        'rollback': ["DROP TABLE IF EXISTS `section_assignment_batch_items`",
+                     "DROP TABLE IF EXISTS `section_assignment_batches`"],
+    },
 ]
 
 _LEDGER_DDL = """

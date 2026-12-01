@@ -513,16 +513,7 @@
                     <div class="mb-4"><label class="block text-sm mb-2">Name <span class="text-red-500">*</span></label><input type="text" name="senior_high_school" class="w-full px-4 py-2 border border-gray-300 rounded" required></div>
                     <div class="mb-4"><label class="block text-sm mb-2">Address <span class="text-red-500">*</span></label><input type="text" name="senior_high_school_address" class="w-full px-4 py-2 border border-gray-300 rounded" required></div>
                     <div class="mb-4"><label class="block text-sm mb-2">Strand <span class="text-red-500">*</span></label>
-                        <select name="senior_high_school_track_strand" class="w-full px-4 py-2 border border-gray-300 rounded" required>
-                           <option value="">Select</option>
-                           <option value="STEM">STEM</option>
-                           <option value="ABM">ABM</option>
-                           <option value="HUMSS">HUMSS</option>
-                           <option value="GAS">GAS</option>
-                           <option value="TVL">TVL</option>
-                           <option value="SPORTS">Sports</option>
-                           <option value="ARTS">Arts</option>
-                        </select>
+                        {% include '_strand_field.html' %}
                     </div>
                     <div>
                         <label class="block text-sm mb-2">Inclusive Dates (Year) <span class="text-red-500">*</span></label>
@@ -802,7 +793,7 @@
             name: val('senior_high_school'), 
             addr: val('senior_high_school_address') || 'N/A',
             year: `${val('senior_high_school_year_from')} - ${val('senior_high_school_year_to')}`,
-            strand: val('senior_high_school_track_strand') 
+            strand: (val('senior_high_school_track_strand') === 'OTHERS' ? val('senior_high_school_track_strand_other') : val('senior_high_school_track_strand')) 
         },
         college: { 
             name: val('tertiary_school') || 'N/A', 
@@ -1219,4 +1210,4 @@
     if (f && window.PGPCAutosave) PGPCAutosave.init({ form: f, key: 'admission', url: '{{ url_for('auth.student_form_draft', form_key='admission') }}' });
   });
 </script>
-{% endblock %}
+{% endblock %}

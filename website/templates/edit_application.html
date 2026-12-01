@@ -289,6 +289,12 @@
                     <div class="md:col-span-3">
                       <label class="block text-gray-700 font-medium mb-2">Program (Course) <span
                           class="text-red-500">*</span></label>
+                      {% if program_locked %}
+                      <input type="text" readonly aria-readonly="true" id="program_choice_locked"
+                        class="w-full px-4 py-2 border border-gray-200 bg-gray-100 text-gray-700 rounded cursor-not-allowed"
+                        value="{{ application.program_choice or '' }}">
+                      <p class="text-xs text-gray-500 mt-1">Your exam and evaluation were done for this program, so it can no longer be changed here. Contact the Admissions Office if it is wrong.</p>
+                      {% else %}
                       <select name="program_choice"
                         class="w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary"
                         required>
@@ -298,6 +304,7 @@
                           endif %}>{{ program.title }}</option>
                         {% endfor %}
                       </select>
+                      {% endif %}
                     </div>
                     <div>
                       <label class="block text-gray-700 font-medium mb-1">Last Name <span
@@ -487,9 +494,8 @@
                       class="w-full px-4 py-2 border border-gray-300 rounded" name="senior_high_school_address"
                       value="{{ application.senior_high_school_address or '' }}" required></div>
                   <div class="mb-4"><label class="block text-gray-700 text-sm mb-2">Strand <span
-                        class="text-red-500">*</span></label><input type="text"
-                      class="w-full px-4 py-2 border border-gray-300 rounded" name="senior_high_school_track_strand"
-                      value="{{ application.senior_high_school_track_strand or '' }}" required></div>
+                        class="text-red-500">*</span></label>
+                      {% set strand_value = application.senior_high_school_track_strand %}{% include '_strand_field.html' %}</div>
                   <div>
                     <label class="block text-gray-700 text-sm mb-2">Inclusive Dates (Year) <span
                         class="text-red-500">*</span></label>
@@ -803,4 +809,4 @@
     }
   });
 </script>
-{% endblock %}
+{% endblock %}

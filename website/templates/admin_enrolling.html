@@ -86,7 +86,7 @@
                 <select id="sectionFilter"
                     class="w-full mt-1 px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm !rounded-button focus:ring-primary focus:border-primary">
                     <option value="all">All Sections</option>
-                    <option value="Unassigned">Unassigned</option>
+                    <option value="Unassigned" {% if needs_section %}selected{% endif %}>Needs section (unassigned)</option>
                     {% for section in sections %}
                     <option value="{{ section.id }}" data-program="{{ section.program_title or '' }}" data-year-level="{{ section.year_level }}">{{ section.label }}{% if not section.is_active %} (archived){% endif %}</option>
                     {% endfor %}
@@ -241,6 +241,7 @@
                             <div class="ml-3">
                                 <p class="text-sm font-medium text-gray-900 applicant-name">
                                     {{ app.last_name | title }}, {{ app.first_name | title }}
+                                    {% if not app.section_id %}<span class="needs-section-badge ml-1 inline-block text-[11px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300" title="Assign a section (Update level / section or the registration form)">Needs section</span>{% endif %}
                                 </p>
                                 <p class="text-xs text-gray-500">
                                     {% if app.enrollment_student_type == 'New' %}
@@ -499,4 +500,4 @@
     });
 </script>
 <script src="{{ url_for('static', filename='js/section_filter.js') }}"></script>
-{% endblock %}
+{% endblock %}

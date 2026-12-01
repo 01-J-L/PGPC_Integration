@@ -69,17 +69,22 @@ def approvals():
         f['approval_status'] = 'pending'          # default view: waiting for my approval
     show = 'pending' if f['approval_status'] == 'pending' else 'all'
     search = f['q']
-    all_rows = service.approvals_for(role, term, filters=f) if term else []
+    include_eligible = request.args.get('include_eligible') == '1'
+    all_rows = service.approvals_for(role, term, filters=f, include_eligible=include_eligible) if term else []
     page = cfilters.paginate(all_rows, request.args.get('page'), request.args.get('per_page') or 100)
     rows = page['rows']
-    lines = [r for r in service.requirements() if role in r.roles and r.kind != 'regform']
+    lines = [r for r in service.requirements() if service.norm_role(role) in r.roles and r.kind != 'regform']
+    # 2026-12 (G): an empty page always says why
+    empty_reasons = [] if all_rows else service.approvals_empty_reasons(role, term, include_eligible)
     # cashier pages use the finance layout (it has the mobile menu; cashier_base has none)
     base = {'accounting': 'accounting_base.html', 'cashier': 'accounting_base.html'}.get(role, 'admin_base.html')
     option_rows = service.filter_option_rows()
     opts = cfilters.options(option_rows)
     opts['sections'] = cfilters.section_options(option_rows, f, service.section_label)
     return render_template('checkin/approvals.html', rows=rows, page=page, f=f, opts=opts, term=term, show=show, q=search,
-                           lines=lines, role=role, base_template=base, active_page='checklist_approvals')
+                           lines=lines, role=role, base_template=base, active_page='checklist_approvals',
+                           include_eligible=include_eligible, empty_reasons=empty_reasons,
+                           auto_status=service.auto_status)
 
 
 @checkin.route('/<int:applicant_id>/items/<code>/approve', methods=['POST'])
@@ -199,7 +204,11 @@ def requirements():
         except CheckinError as e:
             _fail(e)
         return redirect(url_for('checkin.requirements'))
-    return render_template('checkin/requirements.html', reqs=service.requirements(include_inactive=True),
+    from website.finance import service as finance
+    mode = finance.get_policy()['mode']
+    reqs = service.requirements(include_inactive=True)
+    return render_template('checkin/requirements.html', reqs=reqs, policy_mode=mode,
+                           notices={r.id: service.line_notice(r, mode) for r in reqs},
                            rows={r['req'].id: r for r in service.requirement_rows()},
                            roles=service.ADMISSION_ROLES, kinds=service.KINDS, applies=service.APPLIES,
                            active_page='checkin_requirements')

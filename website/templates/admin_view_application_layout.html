@@ -144,6 +144,11 @@
                     <span class="font-medium text-gray-800">{{ display_id }}</span>
                 </p>
 
+                {% if student_edit %}
+                <div id="student-edited-notice" class="w-full mb-3 p-2 text-xs text-left rounded border border-amber-300 bg-amber-50 text-amber-900" role="note">
+                    <i class="ri-edit-2-line mr-1"></i>Edited by student after evaluation on {{ student_edit.at.strftime('%B %d, %Y %I:%M %p') }}{% if student_edit.fields %}: {{ student_edit.fields|join(', ')|replace('_', ' ') }}{% endif %}.
+                </div>
+                {% endif %}
                 <div class="w-full text-left text-sm space-y-3">
                     <div class="flex justify-between items-center">
                         <span class="text-gray-500">STATUS</span>
@@ -1087,4 +1092,4 @@
         if(e.target === inventoryModal) closeInventoryModal();
     });
 </script>
-{% endblock %}
+{% endblock %}

@@ -671,7 +671,8 @@ class EnrollmentChecklistRequirement(db.Model):
 
     @property
     def roles(self):
-        return [r.strip() for r in (self.approver_roles or '').split(',') if r.strip()]
+        # 2026-12 (G): compared lower-case, so 'Accounting' in the data still matches the session role
+        return [r.strip().lower() for r in (self.approver_roles or '').split(',') if r.strip()]
 
 
 class EnrollmentChecklistItem(db.Model):
@@ -761,6 +762,63 @@ class EnrollmentOverride(db.Model):
 
 
 OVERRIDE_TABLES = ['enrollment_overrides']
+
+
+class EnrollmentReturn(db.Model):
+    """2026-12 (D): the Registrar returned (rejected) a submitted enrollment. The student goes back
+    to 'Eligible for Enrollment' and sees `reason` on the status page while the term is active.
+    One row per return; rows are history and are never deleted."""
+    __tablename__ = 'enrollment_returns'
+
+    id = db.Column(db.Integer, primary_key=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='RESTRICT'), nullable=False, index=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    reason = db.Column(db.String(1000), nullable=False)
+    program_choice = db.Column(db.String(255))            # what was submitted (kept on the application too)
+    year_level = db.Column(db.String(50))
+    section_id = db.Column(db.Integer)
+    regform_reopened = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
+    returned_by = db.Column(db.String(150), nullable=False)
+    returned_role = db.Column(db.String(30), nullable=False)
+    returned_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class SectionAssignmentBatch(db.Model):
+    """2026-12 (F): one Shuffle / Rank-by-grade run of Sections -> Arrange Students.
+    Never deleted; an undo marks it undone (stack order per program / year / term)."""
+    __tablename__ = 'section_assignment_batches'
+
+    id = db.Column(db.Integer, primary_key=True)
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='RESTRICT'), nullable=False)
+    year_level = db.Column(db.Integer, nullable=False)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False)
+    method = db.Column(db.String(20), nullable=False)          # shuffle / grade_desc
+    target = db.Column(db.String(20), nullable=False, default='even', server_default='even')   # even / fill
+    seed = db.Column(db.BigInteger)
+    created_by = db.Column(db.String(150), nullable=False)
+    created_role = db.Column(db.String(30), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+    undone_by = db.Column(db.String(150))
+    undone_at = db.Column(db.DateTime)
+
+    items = db.relationship('SectionAssignmentBatchItem', backref='batch', lazy='select', order_by='SectionAssignmentBatchItem.id')
+
+    __table_args__ = (db.Index('ix_sab_scope', 'program_id', 'year_level', 'academic_term_id'), _INNODB)
+
+
+class SectionAssignmentBatchItem(db.Model):
+    __tablename__ = 'section_assignment_batch_items'
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('section_assignment_batches.id', ondelete='RESTRICT'), nullable=False, index=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='RESTRICT'), nullable=False, index=True)
+    old_section_id = db.Column(db.Integer)
+    new_section_id = db.Column(db.Integer, nullable=False)
+
+    __table_args__ = (_INNODB,)
 
 
 class DownPaymentRequirement(db.Model):

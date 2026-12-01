@@ -782,6 +782,50 @@ def grading_schedule_checks():
     print()
 
 
+# 2026-12 enrollment flow update: the new / changed admission pages, per role
+ENROLLMENT_FLOW_PAGES = {
+    "admin": ["/admin/section-tools/arrange", "/admin/manage-academic-term", "/admin/enrollment-checkin/requirements",
+              "/admin/enrollment-checkin/approvals", "/admin/applications/enrolling?needs_section=1",
+              "/admin/applications/eligible", "/admin/manage-sections"],
+    "registrar": ["/admin/section-tools/arrange", "/admin/enrollment-checkin/approvals?include_eligible=1",
+                  "/admin/enrollment-checkin/"],
+    "accounting": ["/admin/enrollment-checkin/approvals", "/admin/enrollment-checkin/approvals?include_eligible=1"],
+    "student": ["/application-status", "/student/clearance", "/my-grades", "/my-statement", "/my-payment-history",
+                "/student/resources", "/student/messenger", "/change-password"],
+}
+
+
+def enrollment_flow_checks():
+    """Renders every new / changed page of the 2026-12 enrollment flow update (no data is changed).
+    Staff pages use a session for the role; the student pages use the most recent student account."""
+    print("== 2026-12 enrollment flow pages ==")
+    with app.app_context():
+        row = db.session.execute(db.text(
+            "SELECT student_user_id FROM applicants WHERE student_user_id IS NOT NULL ORDER BY applicant_id DESC LIMIT 1")).first()
+    for who, pages in ENROLLMENT_FLOW_PAGES.items():
+        with app.test_client() as client:
+            with client.session_transaction() as s:
+                s.clear()
+                if who == "student":
+                    if not row:
+                        print("   (skip) no student account in this database")
+                        continue
+                    s["student_id"] = row[0]
+                else:
+                    s.update(user_role=who, user_name="Smoke " + who, user_id=0, can_edit_student=True)
+            for page in pages:
+                try:
+                    resp = client.get(page, follow_redirects=False)
+                    ok = resp.status_code in (200, 302)
+                    if ok and resp.status_code == 200 and who == "student":
+                        ok = b'data-student-sidebar="1"' in resp.data and b'id="ssb-clearance"' in resp.data
+                    check(f"{who}: GET {page}", ok, f"got {resp.status_code}")
+                except Exception as exc:
+                    check(f"{who}: GET {page}", False, f"{type(exc).__name__}: {exc}")
+                    traceback.print_exc(limit=3)
+    print()
+
+
 def main():
     seed()
     try:
@@ -814,6 +858,7 @@ def main():
         scheduling_checks()
         dark_mode_checks()
         grading_schedule_checks()
+        enrollment_flow_checks()
     finally:
         cleanup()
 

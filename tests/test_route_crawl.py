@@ -195,3 +195,34 @@ def test_crawl_anonymous(app, seeded):
     client = app.test_client()
     problems = _crawl(app, client, seeded['values'])
     assert not problems, '\n'.join(map(str, problems))
+
+
+# 2026-12 enrollment flow: the new pages with the query strings the generic crawl cannot guess
+NEW_PAGES_2026_12 = [
+    '/admin/section-tools/arrange', '/admin/section-tools/arrange?program_id={program_id}&year=1',
+    '/admin/section-tools/arrange?program_id={program_id}&year=1&method=shuffle&preview=1',
+    '/admin/section-tools/arrange?program_id={program_id}&year=1&method=grade_desc&target=fill&preview=1',
+    '/admin/section-tools/placement/context?ids={applicant_id}', '/admin/section-tools/placement/sections?program_id={program_id}&year=1',
+    '/admin/enrollment-checkin/approvals?include_eligible=1', '/admin/applications/enrolling?needs_section=1',
+    '/student/clearance', '/student/re-enrollment/shift-sections?program=Crawl%20Program', '/admin/manage-academic-term',
+]
+
+
+@pytest.mark.parametrize('who', ADMISSION_ROLES + ['student', 'anonymous'])
+def test_crawl_2026_12_new_pages(app, seeded, who):
+    client = app.test_client()
+    if who == 'student':
+        _as(client, student=seeded['student_user_id'])
+    elif who != 'anonymous':
+        _as(client, role=who)
+    problems = []
+    for tpl in NEW_PAGES_2026_12:
+        url = tpl.format(**seeded['values'])
+        resp = client.get(url)
+        if resp.status_code >= 500:
+            problems.append((url, resp.status_code))
+        elif resp.status_code == 200 and 'text/html' in (resp.content_type or ''):
+            html = resp.get_data(as_text=True)
+            if POST_FORM.search(html) and 'name="csrf-token"' not in html and 'name="csrf_token"' not in html:
+                problems.append((url, 'POST form without CSRF token'))
+    assert not problems, problems

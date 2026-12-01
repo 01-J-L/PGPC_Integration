@@ -115,6 +115,10 @@ def create_app():
     from .branding import branding as _branding, INSTITUTION_NAME as _INSTITUTION_NAME
     app.jinja_env.globals['branding'] = _branding
     app.jinja_env.globals['INSTITUTION_NAME'] = _INSTITUTION_NAME
+    # 2026-12 (B): one strand list for every admission form
+    from .strands import STRANDS as _STRANDS, strand_choice as _strand_choice
+    app.jinja_env.globals['SHS_STRANDS'] = _STRANDS
+    app.jinja_env.globals['strand_choice'] = _strand_choice
     # 2026-11 audit round 2 (2.2): one source for the sidebar counters on every staff page
     from .sidebar_counts import init_app as _init_sidebar_counts
     _init_sidebar_counts(app)
@@ -160,6 +164,14 @@ def create_app():
     # Phase 5: approval checklist and registrar check-in
     from .checkin.routes import checkin
     app.register_blueprint(checkin, url_prefix='/admin/enrollment-checkin')
+
+    # 2026-12 enrollment flow: section placement (Force to Enrolling) and Arrange Students
+    from .sections.routes import section_tools
+    app.register_blueprint(section_tools, url_prefix='/admin/section-tools')
+
+    # 2026-12 (H): the student's Clearance page and its sidebar badge
+    from .student_clearance import register as _register_clearance
+    _register_clearance(app)
 
     # Phase 7: grade visibility (release per term / program, holds)
     from .grades.routes import grade_release

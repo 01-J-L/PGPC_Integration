@@ -1,0 +1,36 @@
+{#- 2026-12 (H): the ONE student sidebar. Every student page includes it with
+    {% set active_page = 'dashboard' | 'clearance' | 'statement' | 'grades' | 'downloads' | 'messenger' | 'password' %}
+    The Clearance badge counts the office approvals still pending for the active term (cheap query,
+    website/student_clearance.py). -#}
+{%- set _ap = active_page if active_page is defined else '' -%}
+{%- set _items = [
+    ('dashboard', 'views.application_status_page', 'ri-dashboard-line', 'Dashboard'),
+    ('clearance', 'student_clearance.clearance', 'ri-shield-check-line', 'Clearance'),
+    ('statement', 'views.view_student_statement', 'ri-wallet-3-line', 'Statement of Account'),
+    ('grades', 'auth.view_student_grades', 'ri-book-read-line', 'My Grades'),
+    ('downloads', 'views.student_resources', 'ri-download-cloud-2-line', 'Downloads'),
+    ('messenger', 'auth.student_messenger', 'ri-messenger-line', 'Messenger'),
+    ('password', 'auth.change_password_page', 'ri-lock-password-line', 'Change Password'),
+] -%}
+{%- set _pending = student_clearance_pending() if student_clearance_pending is defined else 0 -%}
+    <aside id="sidebar" class="w-64 bg-white border-r border-gray-200 flex-shrink-0 fixed lg:static inset-y-0 left-0 z-50 transform -translate-x-full lg:translate-x-0 transition-transform duration-300 sidebar-scroll overflow-y-auto flex flex-col">
+        <div class="h-16 flex items-center px-6 border-b border-gray-200">
+            <a href="{{ url_for('views.home') }}" class="flex items-center gap-2">
+                <img src="{{ url_for('static', filename='logopgpc.png') }}" alt="Logo" class="w-8 h-8 object-contain">
+                <span class="text-blue-900 font-['Georgia'] text-lg">PGPC Dashboard</span>
+            </a>
+        </div>
+        <nav class="flex-1 p-4 space-y-1" aria-label="Student menu" data-student-sidebar="1">
+            {%- for key, endpoint, icon, label in _items %}
+            <a href="{{ url_for(endpoint) }}" id="ssb-{{ key }}" {% if _ap == key %}aria-current="page" {% endif %}class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors {{ 'bg-blue-50 text-blue-700' if _ap == key else 'text-gray-600 hover:bg-gray-50 hover:text-gray-900' }}">
+                <i class="{{ icon }} text-lg"></i><span>{{ label }}</span>
+                {%- if key == 'clearance' and _pending %}<span class="ml-auto min-w-[1.25rem] px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500 text-white text-center" title="Approvals still pending">{{ _pending }}</span>{% endif %}
+            </a>
+            {%- endfor %}
+        </nav>
+        <div class="p-4 border-t border-gray-200">
+            <a href="{{ url_for('auth.logout') }}" class="flex items-center justify-center space-x-2 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-200 w-full">
+                <i class="ri-logout-box-line"></i><span>Sign Out</span>
+            </a>
+        </div>
+    </aside>
