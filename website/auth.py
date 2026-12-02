@@ -3005,10 +3005,18 @@ def return_voucher():
             
             final_list.append(stud)
 
+        # 2026-12-C (CR-3): the voucher amount is computed by the system = the term's tuition not
+        # yet covered by credits (units x rate breakdown shown read-only); nobody types it.
+        from website.finance import service as _fin
+        from website.models import AcademicTerm as _Term
+        term_obj = _Term.query.filter_by(year_name=school_year, semester=semester).first() if school_year and semester else None
+        quotes = {s['id']: _fin.voucher_quote(s['id'], term_obj) for s in final_list} if term_obj else {}
+
         # Fetch all school years for dropdown
         all_sy = _get_all_school_years()
 
-        return render_template('return_voucher.html', 
+        return render_template('return_voucher.html', quotes=quotes, term_obj=term_obj,
+                               submission_token=_fin.new_submission_token(), 
                                students=final_list,
                                returned_ids=returned_ids,
                                returned_count=returned_count,
@@ -3032,94 +3040,46 @@ def return_voucher():
 
 @auth.route('/submit-voucher/<int:student_id_db>', methods=['POST'])
 def submit_voucher(student_id_db):
+    """2026-12-C (CR-3): the voucher covers the FULL tuition of the term. The amount is computed by
+    the finance service (tuition minus credits already on it) and applied to the Tuition Fee only;
+    a typed amount is ignored. One voucher per student and term; double submits are absorbed by
+    the form token."""
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
-    
+    from website import db as _db
+    from website.finance import service as _fin
+    from website.models import AcademicTerm as _Term
+    from website.curriculum.service import Actor as _Actor
     school_year = request.form.get('school_year')
     semester = request.form.get('semester')
-    amount_str = request.form.get('amount') 
-
-    # Fallback to active term if filtering failed
     if not school_year or not semester:
         active = _get_active_term()
         if active:
             school_year = school_year or active['year_name']
             semester = semester or active['semester']
-    
-    if not school_year or not semester:
+    back = request.referrer or url_for('auth.return_voucher')
+    term = _Term.query.filter_by(year_name=school_year, semester=semester).first() if school_year and semester else None
+    if term is None:
         flash("Please select a specific School Year and Semester.", "warning")
-        return redirect(request.referrer)
-
-    # Validate amount (whole pesos only)
-    if not amount_str:
-        flash("Global voucher amount is invalid.", "danger")
-        return redirect(request.referrer)
+        return redirect(back)
     try:
-        voucher_amount = float(_whole_peso(amount_str))
-    except (ValueError, ArithmeticError):
-        flash("Invalid amount. Enter a whole number of pesos greater than zero.", "danger")
-        return redirect(request.referrer)
-
-    conn = get_db_connection()
-    # FIX: Add buffered=True to handle nested queries and unread results safely
-    cursor = conn.cursor(dictionary=True, buffered=True)
-    
-    try:
-        # --- NEW CHECK: PREVENT DUPLICATE RETURN FOR SAME TERM ---
-        cursor.execute("""
-            SELECT id FROM voucher_returns 
-            WHERE student_id = %s AND school_year = %s AND semester = %s
-        """, (student_id_db, school_year, semester))
-        
-        existing_return = cursor.fetchone()
-        
-        if existing_return:
-            flash(f"Voucher already returned for {school_year} - {semester}.", "warning")
-            return redirect(request.referrer)
-        # ---------------------------------------------------------
-
-        # 1. Log the Return
-        cursor.execute("""
-            INSERT INTO voucher_returns (student_id, school_year, semester, returned_by, amount)
-            VALUES (%s, %s, %s, %s, %s)
-        """, (student_id_db, school_year, semester, session.get('user_name'), voucher_amount))
-
-        # 2. Financial Deduction
-        cursor.execute("SELECT id, balance FROM assessments WHERE student_id = %s AND status != 'paid' ORDER BY balance DESC LIMIT 1", (student_id_db,))
-        assessment = cursor.fetchone()
-        assessment_id = assessment['id'] if assessment else None
-
-        cursor.execute("""
-            INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username)
-            VALUES (%s, %s, %s, NOW(), 'Voucher', %s, %s)
-        """, (student_id_db, assessment_id, voucher_amount, f"Garciano Voucher", session.get('user_name')))
-
-        if assessment_id:
-            cursor.execute("""
-                UPDATE assessments 
-                SET balance = GREATEST(0, balance - %s), 
-                    amount_paid = amount_paid + %s
-                WHERE id = %s
-            """, (voucher_amount, voucher_amount, assessment_id))
-            
-            cursor.execute("SELECT total_amount, amount_paid FROM assessments WHERE id = %s", (assessment_id,))
-            chk = cursor.fetchone()
-            if chk and chk['amount_paid'] >= chk['total_amount']:
-                cursor.execute("UPDATE assessments SET status = 'paid' WHERE id = %s", (assessment_id,))
-            else:
-                cursor.execute("UPDATE assessments SET status = 'partial' WHERE id = %s", (assessment_id,))
-
-        conn.commit()
-        flash(f"Voucher returned. ₱{voucher_amount:,.2f} deducted.", "success")
-
+        pid, amount, dup = _fin.apply_voucher(_Actor(session.get('user_name'), session.get('user_role')),
+                                              student_id_db, term.id, request.form.get('submission_token'))
+        _db.session.commit()
+        if dup:
+            flash("This voucher was already submitted.", "info")
+        else:
+            flash("Voucher returned for %s %s: %s credited to the Tuition Fee (full tuition). "
+                  "The balance left is the other assessment fees." % (term.year_name, term.semester, _fin.peso(amount)),
+                  "success")
+    except _fin.FinanceError as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "warning")
     except Exception as e:
-        print(f"Error submitting voucher: {e}")
-        flash(f"Error: {e}", "danger")
-    finally:
-        if cursor: cursor.close()
-        if conn: conn.close()
-        
-    return redirect(request.referrer)
+        _db.session.rollback()
+        traceback.print_exc()
+        flash("The voucher could not be recorded and nothing was changed.", "danger")
+    return redirect(back)
 
 @auth.route('/clear-filters')
 def clear_filters():

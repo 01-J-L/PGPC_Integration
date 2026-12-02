@@ -674,7 +674,7 @@ def summary(student_user_id, term_id):
     zero = Decimal('0.00')
     paid_on = {}            # charge id -> payments (net of reversals)
     credit_on = {}          # charge id -> discounts / vouchers / waivers
-    discounts = waivers = payments = verified_paid = zero
+    discounts = waivers = payments = verified_paid = vouchers = zero
     loose_credit = zero     # payments not linked to any charge (legacy) - never this term's
     unverified = verified = 0
     latest = None
@@ -708,6 +708,8 @@ def summary(student_user_id, term_id):
                     waivers += amt
                 else:
                     discounts += amt
+                    if p['category_method'] == 'Voucher':
+                        vouchers += amt          # 2026-12-C (CR-3): shown as its own line
             else:
                 if not (down_payment_here and ea is None):
                     payments += amt          # a held down payment is deducted only once an assessment exists
@@ -773,6 +775,7 @@ def summary(student_user_id, term_id):
         'tuition': breakdown['tuition'], 'other_charges': breakdown['other_charges'],
         'tuition_items': breakdown['tuition_items'], 'other_items': breakdown['other_items'],
         'waivers': waivers, 'payments': payments, 'allocated_payments': allocated,
+        'vouchers': vouchers, 'other_discounts': discounts - vouchers,   # discounts = both (unchanged)
         'remaining': remaining, 'payment_status': pay_status,
         'verification_status': ver_status, 'unverified_count': unverified, 'verified_count': verified,
         'verified_payments': verified_paid, 'latest_payment': latest, 'term': term,
@@ -1028,6 +1031,126 @@ def apply_organization_discount(actor, applicant_id, org_discount_id, amount, or
     return pid, applied
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-C (CR-3): the Garciano voucher covers the FULL tuition of the term
+# ---------------------------------------------------------------------------
+# The voucher is a CREDIT (payment_method 'Voucher'), never money received. Its amount is
+# computed by the system: the term's tuition minus the credits (discount / voucher / waiver,
+# net of reversals) already on the Tuition Fee charge(s). It is linked to the Tuition Fee and,
+# being at most what the credits have left of the tuition, never spills onto another fee.
+# Cash already paid on the tuition (e.g. the down payment) is then beyond the tuition and
+# flows to the term's other fees (allocate_group) - the student never loses it; only money
+# beyond the WHOLE term is shown as unapplied credit.
+# Eligibility is unchanged: Garciano (residency_of = 'resident') students; one voucher per
+# student and term (voucher_returns).
+
+VOUCHER_ROLES = ('cashier', 'accounting')
+VOUCHER_REMARK = 'Voucher - Tuition Fee (full)'
+VOUCHER_LABEL = 'Voucher \u2013 Tuition Fee (full)'
+_CREDIT_NET_ON = ("SELECT COALESCE(SUM(p.amount_paid), 0) FROM payments p "
+                  "LEFT JOIN payment_reversals rv ON rv.reversal_payment_id = p.id "
+                  "LEFT JOIN payments o ON o.id = rv.payment_id "
+                  "WHERE p.assessment_id IN :ids AND COALESCE(o.payment_method, p.payment_method) IN ('Discount', 'Voucher', 'Waiver')")
+
+
+def voucher_amount(tuition, credits_on_tuition):
+    """Pure: what the voucher covers = the tuition not yet covered by credits (never < 0)."""
+    return max(money(tuition) - money(credits_on_tuition), Decimal('0.00'))
+
+
+def voucher_returned(applicant_id, term):
+    return _q("SELECT id, amount, returned_by, returned_at FROM voucher_returns WHERE student_id = :s "
+              "AND school_year = :y AND semester = :m ORDER BY id LIMIT 1",
+              s=applicant_id, y=term.year_name, m=term.semester).mappings().first()
+
+
+def voucher_quote(applicant_id, term):
+    """What a voucher for this student and term would be. Read-only.
+    Returns {'ok', 'message', 'amount', 'tuition', 'credits', 'charge_id', 'description', 'units',
+             'rate', 'returned'}."""
+    out = {'ok': False, 'message': None, 'amount': Decimal('0.00'), 'tuition': Decimal('0.00'),
+           'credits': Decimal('0.00'), 'charge_id': None, 'description': None, 'units': None, 'rate': None,
+           'returned': None}
+    app = _q("SELECT applicant_id, student_user_id, permanent_address_city_municipality FROM applicants "
+             "WHERE applicant_id = :a", a=applicant_id).mappings().first()
+    if not app or not app['student_user_id']:
+        out['message'] = 'Student not found.'
+        return out
+    if term is None:
+        out['message'] = 'Choose an academic term.'
+        return out
+    out['returned'] = voucher_returned(applicant_id, term)
+    if 'padre garcia' not in (app['permanent_address_city_municipality'] or '').lower():
+        out['message'] = 'Only Garciano students (permanent address in Padre Garcia) receive the voucher.'
+        return out
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=app['student_user_id'], academic_term_id=term.id).first()
+    if ea is None:
+        out['message'] = 'Not assessed for %s %s yet (the assessment is generated at enrollment).' % (term.year_name, term.semester)
+        return out
+    items = sorted((i for i in ea.items if is_tuition(i.description)), key=lambda i: i.id or 0)
+    if not items:
+        out['message'] = 'No Tuition Fee on the %s %s assessment yet (Tuition per Unit).' % (term.year_name, term.semester)
+        return out
+    ids = [i.assessment_id for i in items]
+    amounts = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE id IN :ids", ids=ids)}
+    out['tuition'] = sum(amounts.values(), Decimal('0.00'))
+    out['credits'] = money(_q(_CREDIT_NET_ON, ids=ids).scalar())
+    out['amount'] = voucher_amount(out['tuition'], out['credits'])
+    unit = next((i for i in items if i.rate_per_unit is not None), None)
+    if unit is not None:
+        out['units'], out['rate'] = unit.units, money(unit.rate_per_unit)
+    out['charge_id'] = _group_members(ids[0])[0]          # the term account's first Tuition Fee charge
+    out['description'] = '; '.join(i.description for i in items)
+    if out['returned']:
+        out['message'] = 'Voucher already returned for %s %s.' % (term.year_name, term.semester)
+        return out
+    if out['amount'] <= 0:
+        out['message'] = 'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester)
+        return out
+    out['ok'] = True
+    return out
+
+
+def apply_voucher(actor, applicant_id, term_id, token=None):
+    """Record the Garciano voucher for one student and term: a 'Voucher' credit on the Tuition Fee
+    equal to the tuition not yet covered by credits (computed, never typed). One per student
+    and term. Returns (payment_id, amount, duplicate)."""
+    if actor.role not in VOUCHER_ROLES:
+        raise FinanceError('Only cashier or accounting personnel can return vouchers.')
+    if token is not None:
+        if not re.fullmatch(r'[0-9a-f]{32}', str(token)):
+            raise FinanceError('This voucher form has expired. Reload the page and try again.')
+        try:
+            with db.session.begin_nested():
+                db.session.add(PaymentSubmission(token=token, submitted_by=actor.name, created_at=now_ph()))
+                db.session.flush()
+        except IntegrityError:
+            prior = db.session.get(PaymentSubmission, token)
+            return (prior.payment_id if prior else None), None, True
+    term = db.session.get(AcademicTerm, int(term_id)) if term_id else None
+    if term is None:
+        raise FinanceError('Choose a specific academic year and semester.')
+    # serialises vouchers / payments of one student (one voucher per term even on a double click)
+    _q("SELECT applicant_id FROM applicants WHERE applicant_id = :a FOR UPDATE", a=applicant_id)
+    q = voucher_quote(applicant_id, term)
+    if not q['ok']:
+        raise FinanceError(q['message'] or 'The voucher cannot be applied.')
+    _q("INSERT INTO voucher_returns (student_id, school_year, semester, returned_by, amount) VALUES (:s, :y, :m, :b, :a)",
+       s=applicant_id, y=term.year_name, m=term.semester, b=actor.name, a=q['amount'])
+    res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
+             "VALUES (:s, :a, :amt, :d, 'Voucher', :r, :c)", s=applicant_id, a=q['charge_id'], amt=q['amount'],
+             d=today_ph(), r=VOUCHER_REMARK, c=actor.name)
+    pid = res.lastrowid
+    if token is not None:
+        db.session.get(PaymentSubmission, token).payment_id = pid
+    resync_assessment(q['charge_id'])
+    _audit('apply_voucher', actor, applicant_id=applicant_id, payment_id=pid,
+           details={'term': '%s %s' % (term.year_name, term.semester), 'amount': q['amount'], 'tuition': q['tuition'],
+                    'credits_before': q['credits'], 'units': q['units'], 'rate_per_unit': q['rate'],
+                    'charge': q['description']})
+    return pid, q['amount'], False
+
+
 def _payment(payment_id, lock=True):
     sql = "SELECT * FROM payments WHERE id = :p" + (" FOR UPDATE" if lock else "")
     p = _q(sql, p=payment_id).mappings().first()
@@ -1086,9 +1209,15 @@ def _credit_context(p):
         if rule is not None:
             ctx['org_id'], ctx['org_name'] = rule.id, rule.name
     elif method == 'Voucher':
-        vr = _q("SELECT id, student_id, school_year, semester, amount FROM voucher_returns "
-                "WHERE student_id = :s AND amount = :a ORDER BY id DESC LIMIT 1",
-                s=p['student_id'], a=money(p['amount_paid'])).mappings().first()
+        vr = None
+        if ctx['term']:                     # 2026-12-C: the voucher return of the credit's own term first
+            vr = _q("SELECT id, student_id, school_year, semester, amount FROM voucher_returns "
+                    "WHERE student_id = :s AND school_year = :y AND semester = :m ORDER BY id DESC LIMIT 1",
+                    s=p['student_id'], y=ctx['term']['year_name'], m=ctx['term']['semester']).mappings().first()
+        if vr is None:
+            vr = _q("SELECT id, student_id, school_year, semester, amount FROM voucher_returns "
+                    "WHERE student_id = :s AND amount = :a ORDER BY id DESC LIMIT 1",
+                    s=p['student_id'], a=money(p['amount_paid'])).mappings().first()
         ctx['voucher_return'] = dict(vr) if vr else None
     return ctx
 
@@ -1185,6 +1314,16 @@ def _revise_credit(actor, payment_id, p, new_amt, reason):
     if remaining is not None and new_amt > remaining:
         raise FinanceError('The revised credit of %s exceeds the remaining balance of %s on that term.'
                            % (peso(new_amt), peso(remaining)))
+    if p['payment_method'] == 'Voucher' and p['assessment_id']:
+        # 2026-12-C (CR-3): a voucher covers the tuition only - never more than what other credits left of it
+        tuition_ids = [k for k in _group_members(p['assessment_id'])
+                       if is_tuition(_q("SELECT description FROM assessments WHERE id = :a", a=k).scalar())]
+        if tuition_ids:
+            tuition = sum((money(_q("SELECT total_amount FROM assessments WHERE id = :a", a=k).scalar()) for k in tuition_ids),
+                          Decimal('0.00'))
+            room = voucher_amount(tuition, _q(_CREDIT_NET_ON, ids=tuition_ids).scalar())
+            if new_amt > room:
+                raise FinanceError('A voucher covers the tuition only: at most %s is left of the tuition.' % peso(room))
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
              "VALUES (:s, :a, :amt, :d, :m, :r, :c)",
              s=p['student_id'], a=p['assessment_id'], amt=new_amt, d=today_ph(), m=p['payment_method'],
@@ -1320,6 +1459,10 @@ def payment_description(row):
         return down_payment_description(row['dp_year'], row['dp_semester'])
     if row.get('category_method') == 'Waiver':
         return 'Waiver - %s' % (row.get('charge_description') or 'charge')
+    if row.get('category_method') == 'Voucher':
+        # 2026-12-C (CR-3): the voucher covers the full Tuition Fee
+        return (VOUCHER_LABEL if is_tuition(row.get('charge_description'))
+                else 'Voucher - %s' % (row.get('charge_description') or row.get('remark') or 'credit'))
     return row.get('charge_description') or row.get('remark') or row.get('payment_method') or 'Payment'
 
 

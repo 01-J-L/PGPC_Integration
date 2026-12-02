@@ -14,14 +14,8 @@
         </div>
         <div>
             <h3 class="text-sm font-bold text-blue-900">Current View: {{ school_year }} - {{ semester }}</h3>
-            <p class="text-xs text-blue-700">Set the amount below. Actions apply to the academic term shown above.</p>
+            <p class="text-xs text-blue-700" id="voucher-rule">The voucher covers the <strong>full Tuition Fee</strong> of this term (units &times; rate per unit). The amount is computed by the system; the student pays only the other assessment fees. A down payment already on the tuition moves to those fees &mdash; it is never lost.</p>
         </div>
-    </div>
-    <div class="mt-3 md:mt-0 flex items-center gap-2">
-        <span class="text-sm font-bold text-gray-700">Amount to Deduct: ₱ <span class="text-xs font-normal text-gray-500">(whole pesos)</span></span>
-        <input type="number" id="globalVoucherInput" step="1" min="1" inputmode="numeric"
-               class="w-32 px-3 py-2 border border-blue-300 rounded-md font-bold text-gray-800 focus:ring-blue-500 focus:border-blue-500 shadow-sm"
-               placeholder="0">
     </div>
 </div>
 
@@ -110,6 +104,7 @@
                     <th scope="col" class="px-6 py-3">Name</th>
                     <th scope="col" class="px-6 py-3">Course & Sec</th>
                     <th scope="col" class="px-6 py-3">Student ID</th>
+                    <th scope="col" class="px-6 py-3 text-right">Voucher (Tuition Fee)</th>
                     <th scope="col" class="px-6 py-3 text-right">Action</th>
                 </tr>
             </thead>
@@ -125,6 +120,13 @@
                         </div>
                     </td>
                     <td class="px-6 py-4">{{ student.student_id }}</td>
+                    {% set q = quotes.get(student.id) %}
+                    <td class="px-6 py-4 text-right whitespace-nowrap" data-voucher-amount="{{ q.amount if q else '' }}">
+                        {% if q and (q.ok or q.returned) %}
+                        <span class="font-semibold text-gray-900 tabular-nums">{{ (q.returned.amount if q.returned else q.amount)|peso }}</span>
+                        {% if q.units is not none and q.rate is not none %}<div class="text-[11px] text-gray-500">{{ q.units|units }} units &times; {{ q.rate|peso }}{% if q.credits %} &minus; {{ q.credits|peso }} credits{% endif %}</div>{% endif %}
+                        {% elif q %}<span class="text-xs text-orange-700">{{ q.message }}</span>{% endif %}
+                    </td>
                     <td class="px-6 py-4 text-right">
                         {% if student.id in returned_ids %}
                             <!-- ALREADY RETURNED FOR THE SELECTED TERM -->
@@ -138,9 +140,11 @@
                                 <!-- Pass the CURRENT view's term to the backend -->
                                 <input type="hidden" name="school_year" value="{{ school_year }}">
                                 <input type="hidden" name="semester" value="{{ semester }}">
-                                <input type="hidden" name="amount" class="row-voucher-amount" value="0">
-
-                                <button type="submit" class="font-medium text-white bg-green-500 hover:bg-green-600 px-4 py-2 rounded-md text-xs shadow-sm transition-colors whitespace-nowrap btn-mark-returned">
+                                <input type="hidden" name="submission_token" value="{{ submission_token }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" {% if not (q and q.ok) %}disabled title="{{ q.message if q else 'Choose a term' }}"{% endif %}
+                                    onclick="return confirm('Apply the voucher of {{ (q.amount if q else 0)|peso }} to the Tuition Fee of {{ school_year }} {{ semester }}?');"
+                                    class="font-medium text-white bg-green-500 hover:bg-green-600 px-4 py-2 rounded-md text-xs shadow-sm transition-colors whitespace-nowrap btn-mark-returned {% if not (q and q.ok) %}opacity-50 cursor-not-allowed{% endif %}">
                                     Mark Returned
                                 </button>
                             </form>
@@ -150,7 +154,7 @@
                 {% endfor %}
                 {% else %}
                 <tr>
-                    <td colspan="4" class="px-6 py-10 text-center text-gray-500">No Padre Garcia students found matching these filters.</td>
+                    <td colspan="5" class="px-6 py-10 text-center text-gray-500">No Padre Garcia students found matching these filters.</td>
                 </tr>
                 {% endif %}
             </tbody>
@@ -161,39 +165,6 @@
 
 {% block extra_scripts %}
 <script>
-    // --- 1. Global Voucher Amount Logic ---
-    document.addEventListener('DOMContentLoaded', function() {
-        const globalInput = document.getElementById('globalVoucherInput');
-        const hiddenInputs = document.querySelectorAll('.row-voucher-amount');
-        const submitButtons = document.querySelectorAll('.btn-mark-returned');
-
-        function syncVoucherAmount() {
-            const val = String(globalInput.value || '').trim();
-            hiddenInputs.forEach(input => input.value = val);
-
-            const isValid = /^\d+$/.test(val) && parseInt(val, 10) > 0;
-            submitButtons.forEach(btn => {
-                if(!isValid) {
-                    btn.classList.add('opacity-50', 'cursor-not-allowed');
-                    btn.disabled = true;
-                    btn.title = "Set a whole-peso Global Amount first";
-                } else {
-                    btn.classList.remove('opacity-50', 'cursor-not-allowed');
-                    btn.disabled = false;
-                    btn.title = `Deduct ₱${val} from balance`;
-                }
-            });
-
-            localStorage.setItem('pgpc_voucher_amount', val);
-        }
-
-        const savedAmount = parseInt(localStorage.getItem('pgpc_voucher_amount') || '', 10);
-        if (savedAmount > 0) globalInput.value = savedAmount;
-
-        syncVoucherAmount();
-        globalInput.addEventListener('input', syncVoucherAmount);
-    });
-
     // --- 2. Filter Logic ---
     const sectionMap = {
         "Bachelor of Science in Computer Science": ["A", "B", "C"],

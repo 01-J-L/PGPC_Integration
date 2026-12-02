@@ -26,6 +26,12 @@ def _peso(value):
     return service.peso(value)
 
 
+@finance.app_template_filter('units')
+def _units(value):
+    """2026-12-C: 21.0 -> '21', 10.5 -> '10.5'."""
+    return service.fmt_units(value)
+
+
 def _actor():
     return Actor(session.get('user_name'), session.get('user_role'))
 

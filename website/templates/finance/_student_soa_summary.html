@@ -38,7 +38,10 @@
         {{ row('total-payments', 'Total Payments', account.total_payments, deduction=True) }}
         {% for line in account.payment_lines or [] %}{{ row('payment-line', line.label, line.amount, deduction=True, sub=True) }}{% endfor %}
         {% if account.unverified_payments %}<p class="pl-6 sm:pl-8 pr-[12px] sm:pr-4 pb-2 text-xs text-amber-700" data-soa="unverified-note">Includes {{ account.unverified_payments|peso }} waiting for verification by Accounting.</p>{% endif %}
-        {% if account.discounts %}{{ row('discounts', 'Discounts', account.discounts, deduction=True) }}{% endif %}
+        {#- 2026-12-C (CR-3): the voucher covers the full Tuition Fee; shown on its own line -#}
+        {% if account.vouchers %}{{ row('voucher', 'Voucher – Tuition Fee (full)', account.vouchers, deduction=True) }}{% endif %}
+        {% set other_disc = account.other_discounts if account.other_discounts is defined else account.discounts %}
+        {% if other_disc %}{{ row('discounts', 'Discounts', other_disc, deduction=True) }}{% endif %}
         {% if account.waivers %}{{ row('waivers', 'Waived (not a payment)', account.waivers, deduction=True) }}{% endif %}
         {{ row('remaining', 'Remaining Balance', account.remaining, strong=True, extra='soa-rule border-t-2 border-dashed border-gray-300 bg-gray-50 rounded-b-lg') }}
     </dl>

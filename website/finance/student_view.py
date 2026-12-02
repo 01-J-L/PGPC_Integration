@@ -41,7 +41,9 @@ ENROLLED_KEYS = ('stage', 'term_label', 'total_assessment', 'previous_balance', 
                  'allocated_payments', 'waivers',
                  # 2026-12 tuition / other charges breakdown (summary block above the Payments table)
                  'tuition', 'other_charges', 'other_items', 'total_payments', 'payment_lines',
-                 'provisional_charges', 'verified_payments', 'unverified_payments')
+                 'provisional_charges', 'verified_payments', 'unverified_payments',
+                 # 2026-12-C (CR-3): the voucher (full Tuition Fee) on its own line
+                 'vouchers', 'other_discounts')
 # 2026-12: no active term - the student's whole ledger, from the statement module
 HISTORY_KEYS = ('stage', 'tuition', 'other_charges', 'other_items', 'total_assessment', 'total_payments',
                 'discounts', 'adjustments', 'remaining', 'unapplied_credit', 'payment_status', 'payments', 'charges')
@@ -107,8 +109,11 @@ def enrolled_view(s, down_payment, payments, term_label='', dp_status=None):
         lines.append(('Less: Other Payments', other, True))
         if dp:
             payment_lines.append({'label': 'Less: Other Payments', 'amount': other})
-    if s['discounts']:
-        lines.append(('Less: Discounts', service.money(s['discounts']), True))
+    vouchers = service.money(s.get('vouchers'))
+    if vouchers:
+        lines.append(('Less: ' + service.VOUCHER_LABEL, vouchers, True))      # 2026-12-C (CR-3)
+    if service.money(s['discounts']) - vouchers:
+        lines.append(('Less: Discounts', service.money(s['discounts']) - vouchers, True))
     if s.get('waivers'):
         lines.append(('Less: Waived (not a payment)', service.money(s['waivers']), True))
     view = {
@@ -119,6 +124,8 @@ def enrolled_view(s, down_payment, payments, term_label='', dp_status=None):
         'enrollment_payment': dp,
         'other_payments': other,
         'discounts': service.money(s['discounts']),
+        'vouchers': service.money(s.get('vouchers')),
+        'other_discounts': service.money(s['discounts']) - service.money(s.get('vouchers')),
         'remaining': service.money(s['remaining']),
         'payment_status': s['payment_status'],
         'verification_status': s['verification_status'],
