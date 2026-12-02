@@ -450,6 +450,11 @@
                 <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-bill-line"></i></div>
                 Statement of Account
             </a>
+            <a href="{{ url_for('finance.tuition_rates') }}" id="tuitionRatesMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'tuition_rates' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-calculator-line"></i></div>
+                Tuition per Unit
+            </a>
             {% endif %}
             {% if session.user_role == 'admin' %}
             <a href="{{ url_for('checkin.requirements') }}" id="checklistSettingsMenu"

@@ -574,8 +574,46 @@ class EnrollmentAssessmentItem(db.Model):
     description = db.Column(db.String(255), nullable=False)
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     adopted = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))  # charge already existed
+    # 2026-12-C (CR-1): the unit-based Tuition Fee keeps how it was computed, so the receipt /
+    # SOA can show "N units x rate" later even when Accounting changes the rate. NULL on every
+    # other charge and on tuition charges made by the old flat fee rules.
+    units = db.Column(db.Numeric(5, 1))
+    rate_per_unit = db.Column(db.Numeric(12, 2))
+    residency = db.Column(db.String(20))
+    tuition_rate_id = db.Column(db.Integer, index=True)
 
     __table_args__ = (_INNODB,)
+
+
+class TuitionUnitRate(db.Model):
+    """2026-12-C (CR-1): Accounting's tuition rate per unit. Tuition = units on the Reg Form x rate.
+
+    NULL academic_year / semester / program_id means "all". The most specific ACTIVE rate for the
+    student's residency wins (finance.service.tuition_rate_for). At most one ACTIVE rate per
+    combination: `active_key` is filled only while the row is active and is UNIQUE."""
+    __tablename__ = 'tuition_unit_rates'
+
+    id = db.Column(db.Integer, primary_key=True)
+    academic_year = db.Column(db.String(50))
+    semester = db.Column(db.String(50))
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='RESTRICT'), index=True)
+    residency = db.Column(db.Enum('resident', 'non_resident', name='tuition_residency'), nullable=False)
+    rate_per_unit = db.Column(db.Numeric(12, 2), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=_sa.text('1'))
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+    active_key = db.Column(db.String(200), _sa.Computed(
+        "CASE WHEN is_active = 1 THEN CONCAT(COALESCE(academic_year, '*'), '|', COALESCE(semester, '*'), '|', "
+        "COALESCE(program_id, '*'), '|', residency) ELSE NULL END", persisted=True), unique=True)
+
+    program = db.relationship('Program')
+
+    __table_args__ = (
+        db.CheckConstraint('rate_per_unit > 0', name='ck_tuition_rate_positive'),
+        _INNODB,
+    )
 
 
 class PaymentVerification(db.Model):

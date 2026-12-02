@@ -163,6 +163,7 @@
     </div>
     <div class="note"><b>NOTE:</b> {{ official.NOTE[6:] }}</div>
     {% if fees_provisional %}<div class="prov">Fees shown are provisional until the registration form is finalized and assessed by Accounting.</div>{% endif %}
+    {% if tuition_missing %}<div class="prov" id="tuition-missing" style="color:#b91c1c;font-weight:bold">{{ tuition_missing }}: no Tuition Fee yet (Accounting &rarr; Tuition per Unit).</div>{% endif %}
     <div class="meta"><span>Form #{{ f.id }} &middot; {{ f.classification }} &middot; {{ f.status|title }}{% if f.finalized_by %} by {{ f.finalized_by }}{% endif %}</span><span>Printed {{ printed_at.strftime('%Y-%m-%d %H:%M') }}</span></div>
 </div>
 {%- endmacro -%}

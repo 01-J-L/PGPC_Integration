@@ -130,17 +130,18 @@ def test_tuition_not_set_keeps_the_down_payment_as_advance_until_a_valid_assessm
     assert sm['total_assessment'] == Decimal('800.00') and sm['remaining'] == Decimal('800.00')
     assert sm['unapplied_credit'] == Decimal('1500.00') and sm['held_down_payments'] == 0
     assert dbx.one("SELECT status FROM down_payments WHERE payment_id=%s", (pid,))['status'] == 'held'
-    # Accounting sets up the Tuition Fee and re-applies the fees: allocated exactly once
-    dbx.x("INSERT IGNORE INTO fee_descriptions (name, is_active, created_by) VALUES ('Tuition Fee', 1, 't')")
-    rid, applied = run(app, lambda: fin().create_fee_rule(A(*ACCT), {'description': 'Tuition Fee', 'total_amount': '5000',
-                                                                      'academic_year': 'All', 'semester': '1st Semester',
-                                                                      'course': world['title'], 'year_level': '1st Year', 'scope': ''}))
-    assert applied == 1
-    fid = dbx.one("SELECT id FROM registration_forms WHERE applicant_id=%s", (s['applicant_id'],))['id']
-    run(app, lambda: fin().regenerate(fid, A(*ACCT)))                          # idempotent second run
+    # 2026-12-C (CR-1): Accounting sets the tuition per unit and applies it to the students enrolled
+    # without one: the advance is allocated exactly once
+    for res in ('resident', 'non_resident'):
+        run(app, lambda: fin().create_tuition_rate(A(*ACCT), {'residency': res, 'rate_per_unit': '1000'}))
+    added, missing = run(app, lambda: fin().apply_missing_tuition(A(*ACCT), world['t1']))
+    assert added >= 1             # (other tests may leave students of the same term without tuition)
+    fid = dbx.one("SELECT id, total_units FROM registration_forms WHERE applicant_id=%s", (s['applicant_id'],))
+    tuition = (Decimal(str(fid['total_units'])) * 1000).quantize(Decimal('0.01'))
+    run(app, lambda: fin().regenerate(fid['id'], A(*ACCT)))                    # idempotent second run
     sm = summary(app, s, world['t1'])
-    assert sm['total_assessment'] == Decimal('5800.00') and sm['allocated_payments'] == Decimal('1500.00')
-    assert sm['remaining'] == Decimal('4300.00') and sm['unapplied_credit'] == 0
+    assert sm['total_assessment'] == tuition + 800 and sm['allocated_payments'] == Decimal('1500.00')
+    assert sm['remaining'] == tuition + 800 - 1500 and sm['unapplied_credit'] == 0
     assert dbx.one("SELECT COUNT(*) n FROM finance_audit_log WHERE action='apply_down_payment' AND payment_id=%s", (pid,))['n'] == 1
 
 

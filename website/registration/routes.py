@@ -202,7 +202,8 @@ def form(form_id):
     term_summary = finance.summary(f.student_user_id, f.academic_term_id)
     finance.attach_down_payment(term_summary, f.student_user_id, f.academic_term_id)
     policy_ok, policy_why = finance.check_policy(f.student_user_id, f.academic_term_id, term_summary)
-    return render_template('registration/form.html', f=f, ctx=ctx, ctx_error=ctx_error, available=available,
+    tuition_preview = finance.unit_tuition_for_form(f)       # 2026-12-C (CR-1)
+    return render_template('registration/form.html', tuition_preview=tuition_preview, f=f, ctx=ctx, ctx_error=ctx_error, available=available,
                            sections_by_line=sections_by_line, block_options=block_options, errors=errors,
                            warnings=warnings, log=log, pending_ack=pending_ack, term_label=term_label,
                            term_summary=term_summary, policy_ok=policy_ok, policy_why=policy_why,
@@ -331,12 +332,19 @@ def _render_print(f):
     if ea is not None and ea.items:
         # 2026-12: the official figures, read from the ledger exactly as finance.summary() totals them
         items, provisional = finance.term_fee_items(ea), False
+        tuition_missing = None
     else:
         # draft (or not yet assessed): the fees Accounting's rules will charge, marked provisional
         try:
-            items = [(r['description'], r['amount']) for r in finance.matching_fee_rules(f)]
+            # 2026-12-C (CR-2): tuition is never a fee rule any more - the computed
+            # "Tuition Fee (N units x rate)" line is shown instead
+            unit = finance.unit_tuition_for_form(f)
+            items = ([(unit['description'], unit['amount'])] if unit['ok'] else []) + \
+                [(r['description'], r['amount']) for r in finance.matching_fee_rules(f)
+                 if not (unit['ok'] and finance.is_tuition(r['description']))]
+            tuition_missing = None if unit['ok'] or any(finance.is_tuition(d) for d, _ in items) else unit['message']
         except Exception:
-            items = []
+            items, tuition_missing = [], None
         provisional = True
     fees, fee_total = official.fee_rows(items)
     breakdown = official.fee_breakdown(items)       # Tuition / Other Assessment Fees / Total Assessment
@@ -344,6 +352,7 @@ def _render_print(f):
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
                            section_label=service.section_label, printed_at=datetime.now(), official=official,
                            fees=fees, fee_total=fee_total, breakdown=breakdown, fees_provisional=provisional, copies=copies,
+                           tuition_missing=tuition_missing,
                            residency=official.residency_label(finance.residency_of(f.applicant)),
                            with_permit=request.args.get('permit', '1') != '0')
 

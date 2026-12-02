@@ -520,6 +520,16 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
                 fee_note = ' %d new charge(s) added.' % len(rep['created'])
             for amt, charge in rep.get('down_payments_applied') or []:
                 fee_note += ' Down payment of %s deducted from %s.' % (finance.peso(amt), charge)
+            # 2026-12-C (CR-1): no rate -> no tuition (never a P0 tuition); said plainly
+            if rep.get('tuition_missing'):
+                fee_note += (' WARNING: %s. No Tuition Fee was charged; Accounting must set it in Tuition per Unit '
+                             'and apply it (any down payment stays an advance until then).' % rep['tuition_missing'])
+            ch = rep.get('tuition_change')
+            if ch and ch.get('refused'):
+                fee_note += ' WARNING: tuition not recomputed for the new units: ' + ch['refused']
+            elif ch:
+                fee_note += ' Tuition recomputed for %s units: %s -> %s.' % (finance.fmt_units(ch['units_after']),
+                                                                          finance.peso(ch['before']), finance.peso(ch['after']))
         else:
             cur.execute("""SELECT student_user_id, first_name, last_name, email_address, program_choice,
                                   enrollment_year_level, enrollment_semester, enrollment_student_type, section_id,

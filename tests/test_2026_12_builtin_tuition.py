@@ -1,4 +1,7 @@
-"""2026-12: Tuition is BUILT IN on the Assessments page.
+"""2026-12: Tuition on the Assessments page (4f), as changed by 2026-12-C (CR-1/CR-2): tuition is
+units x rate per unit and no longer a fee rule.
+
+Originally: Tuition is BUILT IN on the Assessments page.
 
 Accounting does not have to create a "Tuition" fee description: it is always in the
 Assessment Description dropdown, and its amount is set per rule (Padre Garcia vs
@@ -44,38 +47,36 @@ def made(dbx):
     dbx.x("DELETE FROM fee_descriptions WHERE name LIKE %s", ('Builtin Test%',))
 
 
-def test_tuition_is_always_in_the_dropdown_without_a_fee_description(client, dbx, made):
+def test_tuition_is_not_a_fee_rule_any_more(client, dbx, made):
+    """2026-12-C (CR-2) supersedes the 'built-in Tuition' of 4f: tuition is units x rate per unit
+    (Tuition per Unit), so it is not offered in the dropdown and a tuition fee rule is refused."""
     login_as(client, 'accounting', name='Acct One')
-    options = dropdown_options(client.get(PAGE).get_data(as_text=True))
-    assert 'Tuition Fee' in options
-    assert options[1] == 'Tuition Fee'                     # right after "-- Choose a fee --"
-
-    # the built-in name is accepted even when Accounting never added it as a fee description
+    page = client.get(PAGE).get_data(as_text=True)
+    assert not [o for o in dropdown_options(page) if 'tuition' in o.lower()]
+    assert 'id="tuition-not-a-fee"' in page and '/accounting/enrollment-finance/tuition-per-unit' in page
     from website.finance import service as finance
-    assert finance.check_fee_description('Tuition Fee') == 'Tuition Fee'
+    with pytest.raises(finance.FinanceError, match='Tuition is computed from units'):
+        finance.check_fee_description('Tuition Fee')
     client.post(PAGE, data=rule_form('Tuition Fee', scope='garciano', year='2099-2100'))
-    row = dbx.one("SELECT id FROM batch_assessments_log WHERE description='Tuition Fee' "
-                  "AND target_year='2099-2100' ORDER BY id DESC LIMIT 1")
-    assert row is not None
-    made.append(row['id'])
+    assert 'Tuition is computed from units. Set it in Tuition per Unit.' in flashes(client)
+    assert dbx.one("SELECT id FROM batch_assessments_log WHERE description='Tuition Fee' "
+                   "AND target_year='2099-2100'") is None
 
 
-def test_garciano_and_non_garciano_have_their_own_tuition(client, dbx, made):
+def test_garciano_and_non_garciano_have_their_own_rate_per_unit(client, dbx, made):
+    """2026-12-C (CR-1): the Garciano / Non-Garciano difference is now a rate per unit each."""
     login_as(client, 'accounting', name='Acct One')
-    for scope, amount in (('garciano', '9000'), ('non_garciano', '12000')):
-        client.post(PAGE, data=rule_form('Tuition Fee', amount=amount, scope=scope, year='2098-2099'))
-    rows = dbx.q("SELECT id, amount, scope FROM batch_assessments_log "
-                 "WHERE description='Tuition Fee' AND target_year='2098-2099' ORDER BY scope")
-    made.extend(r['id'] for r in rows)
-    assert [(r['scope'], str(r['amount'])) for r in rows] == [('garciano', '9000.00'),
-                                                              ('non_garciano', '12000.00')]
-
-    # a second tuition for the same target is refused even with another spelling
-    old_name = 'Builtin Test tuition ' + _uniq('u')[-5:]
-    dbx.x("INSERT INTO fee_descriptions (name, amount, is_active, created_by) VALUES (%s, 0, 1, 'test')",
-          (old_name,))
-    client.post(PAGE, data=rule_form(old_name, amount='9500', scope='garciano', year='2098-2099'))
-    assert 'already set up' in flashes(client)
+    for res, rate in (('resident', '300'), ('non_resident', '400')):
+        client.post('/accounting/enrollment-finance/tuition-per-unit/add',
+                    data={'residency': res, 'rate_per_unit': rate, 'academic_year': '2098-2099', 'semester': 'All',
+                          'program_id': 'All'})
+    rows = dbx.q("SELECT residency, rate_per_unit FROM tuition_unit_rates WHERE academic_year='2098-2099' "
+                 "AND is_active=1 ORDER BY residency")
+    assert [(r['residency'], str(r['rate_per_unit'])) for r in rows] == [('resident', '300.00'), ('non_resident', '400.00')]
+    # a second active rate for the same target is refused
+    client.post('/accounting/enrollment-finance/tuition-per-unit/add',
+                data={'residency': 'resident', 'rate_per_unit': '350', 'academic_year': '2098-2099'})
+    assert 'already exists' in flashes(client)
 
 
 def test_other_fees_still_add_to_each_residency_tuition(app, client, dbx, world, made):
@@ -122,19 +123,19 @@ def test_adding_tuition_to_fee_descriptions_is_refused(client, dbx):
     login_as(client, 'accounting', name='Acct One')
     # a legacy "tuition" row may already be seeded from old assessments; adding is still refused
     before = dbx.one("SELECT COUNT(*) n FROM fee_descriptions WHERE LOWER(name) LIKE '%tuition%'")['n']
-    assert 'built in' in add_fd(client, 'Tuition Fee')
+    assert 'Tuition is computed from units' in add_fd(client, 'Tuition Fee')
     after = dbx.one("SELECT COUNT(*) n FROM fee_descriptions WHERE LOWER(name) LIKE '%tuition%'")['n']
     assert after == before
 
 
-def test_the_tuition_row_cannot_be_hidden(client, dbx, made):
+def test_a_legacy_tuition_row_can_be_hidden(client, dbx, made):
+    """2026-12-C (CR-2): a legacy tuition description is retired, so hiding it is allowed now."""
     name = 'Builtin Test Tuition ' + _uniq('t')[-5:]
     dbx.x("INSERT INTO fee_descriptions (name, amount, is_active, created_by) VALUES (%s, 0, 1, 'test')", (name,))
     fid = dbx.one("SELECT id FROM fee_descriptions WHERE name=%s", (name,))['id']
     login_as(client, 'accounting', name='Acct One')
     client.post(ADD + '/%d/hide' % fid)
-    assert 'built in' in flashes(client)
-    assert dbx.one("SELECT is_active FROM fee_descriptions WHERE id=%s", (fid,))['is_active'] == 1
+    assert dbx.one("SELECT is_active FROM fee_descriptions WHERE id=%s", (fid,))['is_active'] == 0
 
 
 def test_delete_removes_only_the_dropdown_name(client, dbx, made):

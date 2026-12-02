@@ -261,6 +261,50 @@ def _round2_build(cur):
     return statements
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-C: per-unit tuition, tuition removed from the fee rules, Down Payment checklist line
+# ---------------------------------------------------------------------------
+
+_TUITION_RULE_WHERE = ("COALESCE(is_active, 1) = 1 AND LOWER(COALESCE(description, '')) LIKE '%tuition%'")
+_MIGRATION_0022 = 'migration 0022'
+
+
+def _deactivate_tuition_fee_rules(cur):
+    """CR-2: every ACTIVE fee rule whose description is a Tuition Fee is DEACTIVATED (never
+    deleted), with one finance_audit_log row each. Charges already generated from those rules,
+    their payments, receipts and statements are not touched. Re-running finds nothing to do."""
+    import json
+    cur.execute("SELECT id, description, amount, target_year, semester, course, year_level, scope "
+                "FROM batch_assessments_log WHERE " + _TUITION_RULE_WHERE + " ORDER BY id")
+    rows = cur.fetchall()
+    out = []
+    for r in rows:
+        rid = int(r[0])
+        details = {'id': rid, 'description': r[1], 'amount': str(r[2]), 'target_year': r[3], 'semester': r[4],
+                   'course': r[5], 'year_level': r[6], 'scope': r[7],
+                   'reason': 'Tuition is computed from units x rate per unit (Tuition per Unit); '
+                             'flat tuition fee rules are retired.'}
+        out.append("UPDATE batch_assessments_log SET is_active = 0, deactivated_by = %s, deactivated_at = NOW(), "
+                   "updated_by = %s WHERE id = %d AND COALESCE(is_active, 1) = 1"
+                   % (_sql_literal(_MIGRATION_0022), _sql_literal(_MIGRATION_0022), rid))
+        out.append("INSERT INTO finance_audit_log (action, details, performed_by, performed_role, performed_at) "
+                   "VALUES ('fee_rule_deactivate', %s, %s, 'system', NOW())"
+                   % (_sql_literal(json.dumps(details, ensure_ascii=False)), _sql_literal(_MIGRATION_0022)))
+    return out
+
+
+DOWN_PAYMENT_LINE = ('down_payment', 'Down Payment',
+                     "Checked automatically when the Cashier records this term's enrollment down payment "
+                     "(at least the required minimum). Un-checked when it is reversed. A deferral shows as Deferred.",
+                     'down_payment', 'cashier,accounting', 'all', 0, 1, 25)
+
+
+def down_payment_line_sql():
+    return ("INSERT IGNORE INTO enrollment_checklist_requirements "
+            "(code, label, description, kind, approver_roles, applies_to, is_required, is_active, sort_order, updated_by) "
+            "VALUES (" + ', '.join(_sql_literal(v) for v in DOWN_PAYMENT_LINE) + ", 'migration 0023')")
+
+
 MIGRATIONS = [
     {
         'id': '0001_enrollment_shs_document_columns',
@@ -517,6 +561,45 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM section_assignment_batches",
         'rollback': ["DROP TABLE IF EXISTS `section_assignment_batch_items`",
                      "DROP TABLE IF EXISTS `section_assignment_batches`"],
+    },
+    {
+        'id': '0021_tuition_unit_rates',
+        'description': ("2026-12-C (CR-1): tuition_unit_rates - Accounting's tuition rate per unit (Garciano / "
+                        "Non-Garciano, optionally per academic year, semester and program). "
+                        "enrollment_assessment_items gets units, rate_per_unit, residency and tuition_rate_id "
+                        "(NULL on every existing row). New table and nullable columns only."),
+        'steps': [
+            _add_column('enrollment_assessment_items', 'units', "DECIMAL(5,1) NULL"),
+            _add_column('enrollment_assessment_items', 'rate_per_unit', "DECIMAL(12,2) NULL"),
+            _add_column('enrollment_assessment_items', 'residency', "VARCHAR(20) NULL"),
+            _add_column('enrollment_assessment_items', 'tuition_rate_id', "INT NULL"),
+        ],
+        'build': _create_model_tables(['tuition_unit_rates']),
+        'rollback_guard': ("SELECT (SELECT COUNT(*) FROM tuition_unit_rates) + "
+                           "(SELECT COUNT(*) FROM enrollment_assessment_items WHERE rate_per_unit IS NOT NULL)"),
+        'rollback': ["DROP TABLE IF EXISTS `tuition_unit_rates`",
+                     "ALTER TABLE `enrollment_assessment_items` DROP COLUMN `tuition_rate_id`, DROP COLUMN `residency`, "
+                     "DROP COLUMN `rate_per_unit`, DROP COLUMN `units`"],
+    },
+    {
+        'id': '0022_deactivate_tuition_fee_rules',
+        'description': ("2026-12-C (CR-2): tuition is no longer a fee rule. Every ACTIVE fee rule whose description "
+                        "contains 'tuition' is deactivated (not deleted) and audited in finance_audit_log. Existing "
+                        "charges, payments, receipts and statements are unchanged."),
+        'build': _deactivate_tuition_fee_rules,
+        'rollback_guard': "SELECT 0",
+        'rollback': ["UPDATE batch_assessments_log SET is_active = 1, deactivated_by = NULL, deactivated_at = NULL "
+                     "WHERE deactivated_by = 'migration 0022'"],
+    },
+    {
+        'id': '0023_down_payment_checklist_line',
+        'description': ("2026-12-C (CR-4): the 'Down Payment' line of the enrollment checklist (kind down_payment), "
+                        "checked automatically from the term's down payment. Seeded active and informational "
+                        "(not required); an administrator can make it required. INSERT IGNORE only."),
+        'build': lambda cur: [down_payment_line_sql()],
+        'rollback_guard': ("SELECT COUNT(*) FROM enrollment_checklist_items i JOIN enrollment_checklist_requirements r "
+                           "ON r.id = i.requirement_id WHERE r.code = 'down_payment'"),
+        'rollback': ["DELETE FROM enrollment_checklist_requirements WHERE code = 'down_payment'"],
     },
 ]
 

@@ -187,27 +187,26 @@ def test_E_down_payment_counted_once_and_deducted_from_tuition(app, client, dbx,
 def test_F_finalized_assessment_keeps_its_tuition_when_the_fee_changes(app, client, dbx, world, full_fees):
     old = enrolled(client, dbx, world)
     assert summ(app, old, world)['tuition'] == D('15000.00')
-    # Accounting changes the program's Tuition Fee to 18,000 (no adjustment reason)
+    # 2026-12-C (CR-2): a flat tuition fee rule can no longer be changed - tuition is units x rate
+    # per unit (Tuition per Unit). The finalized assessment keeps its 15,000 either way.
     data = {'description': 'Tuition Fee', 'amount': '18000', 'academic_year': 'All', 'semester': '1st Semester',
             'course': world['title'], 'year_level': '1st Year', 'scope': 'All'}
-    out = run(app, lambda: fin().update_fee_rule(A(*ACCT), full_fees['tuition'], data))
-    assert out['assessed_unchanged'] == 1 and out['assessed_adjusted'] == 0
+    with pytest.raises(fin().FinanceError, match='Tuition is computed from units'):
+        run(app, lambda: fin().update_fee_rule(A(*ACCT), full_fees['tuition'], data))
     sm = summ(app, old, world)
     assert sm['tuition'] == D('15000.00') and sm['total_assessment'] == D('17000.00')    # history protected
     # the old student's Reg. Form still shows the official 15,000
     login_as(client, 'registrar', name='Reg One')
     html = client.get('/admin/registration/forms/%d/print' % old['form_id']).get_data(as_text=True)
-    assert '15,000.00' in html and '18,000.00' not in html and '17,000.00' in html
-    # a NEW assessment uses 18,000
+    assert '15,000.00' in html and '17,000.00' in html
+    # CR-1: once a rate per unit exists, a NEW assessment uses units x rate (the old flat rule is ignored)
+    for res in ('resident', 'non_resident'):
+        run(app, lambda: fin().create_tuition_rate(A(*ACCT), {'residency': res, 'rate_per_unit': '1000'}))
     new = enrolled(client, dbx, world)
+    units = D(str(dbx.one("SELECT total_units FROM registration_forms WHERE id=%s", (new['form_id'],))['total_units']))
     sm = summ(app, new, world)
-    assert sm['tuition'] == D('18000.00') and sm['other_charges'] == D('2000.00') and sm['total_assessment'] == D('20000.00')
-    # an AUTHORIZED adjustment of the old assessment is possible, and audited with its reason
-    run(app, lambda: fin().update_fee_rule(A(*ACCT), full_fees['tuition'], data, adjustment_reason='Board resolution 12'))
-    assert summ(app, old, world)['tuition'] == D('18000.00')
-    log = dbx.one("SELECT details FROM finance_audit_log WHERE action='adjust_charge' AND applicant_id=%s ORDER BY id DESC LIMIT 1",
-                  (old['applicant_id'],))
-    assert 'Board resolution 12' in log['details'] and '15000' in log['details']
+    assert sm['tuition'] == (units * 1000).quantize(D('0.01')) and sm['other_charges'] == D('2000.00')
+    assert summ(app, old, world)['tuition'] == D('15000.00')                         # the old one is untouched
 
 
 def test_F_inactive_fee_is_excluded_from_new_assessments(app, client, dbx, world, full_fees):

@@ -29,7 +29,7 @@
                         <option value="" data-amount="">-- Choose a fee --</option>
                         {% for fd in fee_description_options %}<option value="{{ fd.name }}" data-amount="{{ fd.amount if fd.amount else '' }}">{{ fd.name }}{% if fd.amount %} &mdash; ₱{{ "{:,.2f}".format(fd.amount) }}{% endif %}</option>{% endfor %}
                     </select>
-                    {% if session.user_role == 'accounting' %}<p class="text-xs text-gray-500 mt-1"><strong>Tuition is built in</strong> &mdash; always in this list. Set its amount per target group (e.g., Padre Garcia vs Non-Padre Garcia) with a rule. Choosing another fee fills in its saved amount; you can change it for this rule.</p>{% endif %}
+                    {% if session.user_role == 'accounting' %}<p class="text-xs text-gray-500 mt-1" id="tuition-not-a-fee"><strong>Tuition is not a fee rule.</strong> It is computed from the units on the student's Reg Form &times; the rate per unit (Garciano / Non-Garciano) &mdash; set it in <a class="text-primary underline" href="{{ url_for('finance.tuition_rates') }}">Tuition per Unit</a>. Choosing a fee fills in its saved amount; you can change it for this rule.</p>{% endif %}
                 </div>
                 <div>
                     <label for="total_amount" class="block text-sm font-medium text-gray-700 mb-1">Amount (₱)</label>
@@ -111,7 +111,7 @@
         <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
             <div>
                 <h2 class="text-lg font-bold text-gray-800">Fee descriptions</h2>
-                <p class="text-sm text-gray-500"><strong>Tuition is built in</strong> and always available in the Assessment Description dropdown. The other names here are the extra choices, each with its saved amount that pre-fills Add New Assessment (it can still be changed for each rule). Hiding a name removes it from the dropdown; deleting removes it from this list. Existing fee rules and official assessments keep their names either way.</p>
+                <p class="text-sm text-gray-500"><strong>Tuition is not listed here</strong>: it is units &times; rate, set in <a class="text-primary underline" href="{{ url_for('finance.tuition_rates') }}">Tuition per Unit</a>. The names here are the extra choices, each with its saved amount that pre-fills Add New Assessment (it can still be changed for each rule). Hiding a name removes it from the dropdown; deleting removes it from this list. Existing fee rules and official assessments keep their names either way.</p>
             </div>
             <form method="POST" action="{{ url_for('finance.add_fee_description') }}" class="flex flex-wrap items-end gap-2">
                 <div><label for="new-fee" class="block text-xs font-medium text-gray-600 mb-1">New description</label>
@@ -137,7 +137,7 @@
                 <tbody>
                     {% for fd in all_fee_descriptions %}
                     <tr class="border-b {{ 'bg-white' if fd.is_active else 'bg-gray-50 text-gray-400' }}">
-                        <td class="px-4 py-3 font-medium {{ 'text-gray-900' if fd.is_active else 'text-gray-500' }}">{{ fd.name }}{% if 'tuition' in fd.name|lower %} <span class="text-[10px] font-semibold uppercase tracking-wide text-primary bg-blue-50 px-1.5 py-0.5 rounded">Built-in</span>{% endif %}{% if not fd.is_active %} <span class="sr-only">(hidden)</span>{% endif %}</td>
+                        <td class="px-4 py-3 font-medium {{ 'text-gray-900' if fd.is_active else 'text-gray-500' }}">{{ fd.name }}{% if 'tuition' in fd.name|lower %} <span class="text-[10px] font-semibold uppercase tracking-wide text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">Retired &mdash; see Tuition per Unit</span>{% endif %}{% if not fd.is_active %} <span class="sr-only">(hidden)</span>{% endif %}</td>
                         <td class="px-4 py-3 font-bold {{ 'text-green-600' if fd.is_active else 'text-gray-400' }}">₱{{ "{:,.2f}".format(fd.amount or 0) }}</td>
                         <td class="px-4 py-3">
                             {% if fd.is_active %}
@@ -151,7 +151,7 @@
                         </td>
                         <td class="px-4 py-3 text-xs">{% if fd.is_active %}<span class="text-green-700 font-medium">Active</span>{% else %}<span class="text-gray-500">Hidden</span>{% endif %}</td>
                         <td class="px-4 py-3 text-right whitespace-nowrap">
-                            {% if 'tuition' not in fd.name|lower %}
+                            {% if true %}
                             <form method="POST" action="{{ url_for('finance.toggle_fee_description', fd_id=fd.id, action='hide' if fd.is_active else 'show') }}" class="inline">
                                 <button class="px-2 py-1 rounded-button text-xs {{ 'text-gray-500 hover:bg-gray-100' if fd.is_active else 'text-primary hover:bg-blue-50' }}"
                                     title="{{ 'Hide from the dropdown' if fd.is_active else 'Show in the dropdown again' }}">{{ 'Hide' if fd.is_active else 'Show' }}</button>
@@ -324,6 +324,8 @@
                                     <input type="hidden" name="action" value="deactivate"><input type="hidden" name="reason" value="">
                                     <button type="submit" class="text-red-600 hover:text-red-800 text-xs font-medium p-1" aria-label="Deactivate">Deactivate</button>
                                 </form>
+                                {% elif 'tuition' in (log.description or '')|lower %}
+                                <span class="text-xs text-gray-500" title="Tuition is computed from units in Tuition per Unit">Retired (tuition per unit)</span>
                                 {% else %}
                                 <form action="{{ url_for('auth.delete_batch_assessment', batch_id=log.id) }}" method="POST">
                                     <input type="hidden" name="action" value="activate">

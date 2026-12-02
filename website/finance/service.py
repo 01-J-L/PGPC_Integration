@@ -32,7 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from website import db
 from website.timeutil import now_ph, today_ph
 from website.models import (AcademicTerm, DownPayment, DownPaymentGuard, EnrollmentAssessment, FeeDescription, EnrollmentAssessmentItem,
-                            FinanceAuditLog, PaymentReversal, PaymentRevision, PaymentSubmission, PaymentVerification,
+                            FinanceAuditLog, TuitionUnitRate, PaymentReversal, PaymentRevision, PaymentSubmission, PaymentVerification,
                             RegistrationForm, YEAR_LABELS)
 
 CENT = Decimal('0.01')
@@ -221,8 +221,31 @@ def generate_for_form(form, actor):
     cutoff = max([d for d in (form.term.created_at, prev) if d is not None], default=None)
 
     rules = matching_fee_rules(form)
-    have = {i.batch_id for i in ea.items if i.batch_id}
     created, adopted = [], []
+    # 2026-12-C (CR-1): Tuition = units on the Reg Form x Accounting's rate per unit for the
+    # student's residency. An assessment that already has a unit-based tuition keeps ITS rate
+    # (a later rate change never touches it); only a change of units is recomputed (audited).
+    # An older assessment whose tuition came from a flat fee rule keeps that charge as it is.
+    unit = unit_tuition_for_form(form)
+    unit_item = next((i for i in ea.items if i.rate_per_unit is not None), None)
+    legacy_item = next((i for i in ea.items if i.rate_per_unit is None and is_tuition(i.description)), None)
+    tuition_change = None
+    if unit_item is not None:
+        tuition_change = _recompute_unit_tuition(ea, unit_item, form, actor)
+    elif legacy_item is None and unit['ok']:
+        res = _q("INSERT INTO assessments (student_id, description, total_amount, amount_paid, balance, status, created_at, batch_id) "
+                 "VALUES (:sid, :d, :t, 0, :t, 'unpaid', :now, NULL)", sid=form.applicant_id, d=unit['description'],
+                 t=unit['amount'], now=now_ph())
+        ea.items.append(EnrollmentAssessmentItem(enrollment_assessment_id=ea.id, assessment_id=res.lastrowid, batch_id=None,
+                                                 description=unit['description'], amount=unit['amount'], adopted=False,
+                                                 units=unit['units'], rate_per_unit=unit['rate'],
+                                                 residency=unit['residency'], tuition_rate_id=unit['rate_id']))
+        created.append(unit['description'])
+        unit_item = ea.items[-1]
+    if unit_item is not None or legacy_item is not None:
+        # the tuition is decided: a flat tuition fee rule (retired by migration 0022) never adds a second one
+        rules = [r for r in rules if not is_tuition(r['description'])]
+    have = {i.batch_id for i in ea.items if i.batch_id}
     for r in rules:
         if r['id'] in have:
             continue
@@ -251,8 +274,11 @@ def generate_for_form(form, actor):
     ea.total_assessment = sum((money(i.amount) for i in ea.items), Decimal('0.00'))
     matched = {r['id'] for r in rules}
     no_longer = [i.description for i in ea.items if i.batch_id and i.batch_id not in matched]
+    has_tuition = any(is_tuition(i.description) for i in ea.items)
     report = {'created': created, 'adopted': adopted, 'rules_matched': len(rules), 'no_longer_matching': no_longer,
-              'total_assessment': ea.total_assessment, 'first_generation': created_ea}
+              'total_assessment': ea.total_assessment, 'first_generation': created_ea,
+              'tuition_missing': None if has_tuition else unit['message'],
+              'tuition_change': tuition_change}
     _audit('generate_assessment' if created_ea else 'regenerate_assessment', actor, applicant_id=form.applicant_id,
            ea_id=ea.id, details=report)
     db.session.flush()
@@ -1375,6 +1401,298 @@ def is_tuition(description):
     return 'tuition' in (description or '').lower()
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-C (CR-1): Tuition = units on the Reg Form x rate per unit (Garciano / Non-Garciano)
+# ---------------------------------------------------------------------------
+# Accounting sets the rate on "Tuition per Unit" (tuition_unit_rates). The most specific ACTIVE
+# rate for the student's residency wins; specificity = 4 x program + 2 x academic year +
+# 1 x semester, so:
+#   program + academic year + semester  >  program + year  >  program + semester  >  program only
+#   >  academic year + semester  >  academic year  >  semester  >  global (all NULL).
+# At most one active rate exists per combination (UNIQUE active_key), so there is never a tie.
+
+RESIDENCY_LABELS = {'resident': 'Garciano', 'non_resident': 'Non-Garciano'}
+TUITION_RATE_ROLES = ('accounting', 'admin')
+TUITION_NOT_A_FEE = 'Tuition is computed from units. Set it in Tuition per Unit.'
+
+
+def fmt_units(units):
+    """21 -> '21', 10.5 -> '10.5' (pure)."""
+    u = Decimal(str(units or 0))
+    return str(u.quantize(Decimal('1'))) if u == u.to_integral_value() else str(u.normalize())
+
+
+def unit_tuition_amount(units, rate):
+    """units x rate, rounded to the centavo (pure, Decimal)."""
+    return (Decimal(str(units or 0)) * money(rate)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def unit_tuition_description(units, rate):
+    """'Tuition Fee (21 units × ₱300.00)' - still a Tuition Fee for is_tuition() (pure)."""
+    return '%s (%s units × %s)' % (TUITION_FEE_DESCRIPTION, fmt_units(units), peso(rate))
+
+
+def rate_specificity(rate):
+    """Pure. Higher wins; see the comment above."""
+    def has(k):
+        v = rate.get(k) if isinstance(rate, dict) else getattr(rate, k, None)
+        return v not in (None, '')
+    return 4 * has('program_id') + 2 * has('academic_year') + has('semester')
+
+
+def pick_tuition_rate(rates):
+    """The most specific of the matching active rates (pure), or None."""
+    rates = list(rates)
+    return max(rates, key=lambda r: (rate_specificity(r), r['id'] if isinstance(r, dict) else r.id)) if rates else None
+
+
+def tuition_rate_for(academic_year, semester, program_id, residency):
+    """The active rate (dict) that applies, or None."""
+    rows = [dict(r) for r in _q(
+        "SELECT id, academic_year, semester, program_id, residency, rate_per_unit FROM tuition_unit_rates "
+        "WHERE is_active = 1 AND residency = :r AND (academic_year IS NULL OR academic_year = :y) "
+        "AND (semester IS NULL OR semester = :s) AND (program_id IS NULL OR program_id = :p)",
+        r=residency, y=academic_year, s=semester, p=program_id).mappings()]
+    return pick_tuition_rate(rows)
+
+
+def tuition_missing_message(year_name, semester, residency):
+    return 'Tuition per unit not set for %s %s – %s' % (year_name or '', semester or '',
+                                                            RESIDENCY_LABELS.get(residency, residency))
+
+
+def unit_tuition_for_form(form):
+    """The unit-based Tuition Fee of a registration form (finalized or draft).
+
+    Returns {'ok', 'units', 'rate', 'rate_id', 'residency', 'amount', 'description', 'message'};
+    'ok' is False when no rate is set (message says which term/residency) or the form has no
+    units - a ₱0 tuition is never created."""
+    residency = residency_of(form.applicant)
+    units = Decimal(str(form.total_units or 0))
+    out = {'ok': False, 'units': units, 'rate': None, 'rate_id': None, 'residency': residency,
+           'amount': None, 'description': None, 'message': None}
+    rate = tuition_rate_for(form.term.year_name, form.term.semester, form.program_id, residency)
+    if rate is None:
+        out['message'] = tuition_missing_message(form.term.year_name, form.term.semester, residency)
+        return out
+    out['rate'], out['rate_id'] = money(rate['rate_per_unit']), rate['id']
+    if units <= 0:
+        out['message'] = 'The registration form has no units yet, so no tuition is computed.'
+        return out
+    out.update(ok=True, amount=unit_tuition_amount(units, out['rate']),
+               description=unit_tuition_description(units, out['rate']))
+    return out
+
+
+def unit_tuition_item(ea):
+    """The unit-based tuition item of a term assessment, or None."""
+    return next((i for i in (ea.items if ea else []) if i.rate_per_unit is not None), None)
+
+
+def _recompute_unit_tuition(ea, item, form, actor):
+    """The Reg Form's units changed and the assessment is generated again: the tuition follows
+    the new units at the rate STORED on the item (a later rate change never rewrites a finalized
+    assessment). Audited with before/after. Never set below what is already paid/credited on it
+    (that money would vanish) - then nothing changes and the report says why.
+    Returns None (no change) or {'before', 'after', 'units_before', 'units_after', 'refused'}."""
+    units = Decimal(str(form.total_units or 0))
+    if item.units is not None and Decimal(str(item.units)) == units:
+        return None
+    rate = money(item.rate_per_unit)
+    new_amt, new_desc = unit_tuition_amount(units, rate), unit_tuition_description(units, rate)
+    row = _q("SELECT id, student_id, total_amount, description FROM assessments WHERE id = :a FOR UPDATE",
+             a=item.assessment_id).mappings().first()
+    before = money(row['total_amount'])
+    paid = charge_allocation([item.assessment_id]).get(item.assessment_id, (None, Decimal('0.00')))[1]
+    change = {'before': before, 'after': new_amt, 'units_before': item.units, 'units_after': units,
+              'rate_per_unit': rate, 'paid': paid, 'refused': None}
+    if units <= 0 or new_amt < paid:
+        change['refused'] = ('%s is already paid/credited on the Tuition Fee; it cannot go down to %s (%s units). '
+                             'Reverse or revise the payment first, then re-apply the fees.'
+                             % (peso(paid), peso(new_amt), fmt_units(units)))
+        _audit('unit_tuition_recompute_refused', actor, applicant_id=row['student_id'], ea_id=ea.id, details=change)
+        return change
+    _q("UPDATE assessments SET total_amount = :t, description = :d WHERE id = :a", t=new_amt, d=new_desc, a=item.assessment_id)
+    item.amount, item.description, item.units = new_amt, new_desc, units
+    db.session.flush()
+    resync_assessment(item.assessment_id)
+    _audit('unit_tuition_recompute', actor, applicant_id=row['student_id'], ea_id=ea.id,
+           details=dict(change, description_before=row['description'], description_after=new_desc,
+                        reason='Units on the registration form changed'))
+    return change
+
+
+def tuition_rates(include_inactive=True):
+    sql = ("SELECT r.*, p.title AS program_title FROM tuition_unit_rates r LEFT JOIN programs p ON p.program_id = r.program_id")
+    if not include_inactive:
+        sql += " WHERE r.is_active = 1"
+    sql += " ORDER BY r.is_active DESC, r.academic_year IS NULL, r.academic_year DESC, r.semester, p.title, r.residency, r.id"
+    return [dict(r) for r in _q(sql).mappings()]
+
+
+def _require_rate_role(actor):
+    if actor.role not in TUITION_RATE_ROLES:
+        raise FinanceError('Only accounting or an administrator can set the tuition per unit.')
+
+
+def _rate_value(value):
+    """> 0, whole pesos or 2 decimals."""
+    text_value = ('%s' % (value if value is not None else '')).strip().replace(',', '').replace('₱', '')
+    if not re.fullmatch(r'\d{1,9}(\.\d{1,2})?', text_value):
+        raise FinanceError('Enter the rate per unit in pesos, for example 300 or 312.50 (at most 2 decimals).')
+    amt = money(text_value)
+    if amt <= 0:
+        raise FinanceError('The rate per unit must be greater than zero.')
+    return amt
+
+
+def tuition_rate_input(data):
+    """Validate the form of the Tuition per Unit page (dict). NULL = all."""
+    from website.models import Program
+    ay = ' '.join(str(data.get('academic_year') or '').split())
+    ay = None if ay in ('', 'All') else ay
+    if ay is not None and not re.fullmatch(r'\d{4}-\d{4}', ay):
+        raise FinanceError('The academic year must look like 2026-2027 (or All).')
+    sem = ' '.join(str(data.get('semester') or '').split())
+    sem = None if sem in ('', 'All') else sem
+    if sem is not None and sem not in FEE_SEMESTERS:
+        raise FinanceError('Choose a valid semester.')
+    prog = (data.get('program_id') or '').strip()
+    prog = None if prog in ('', 'All') else prog
+    if prog is not None and db.session.get(Program, prog) is None:
+        raise FinanceError('Choose a valid program.')
+    residency = (data.get('residency') or '').strip()
+    if residency not in RESIDENCY_LABELS:
+        raise FinanceError('Choose Garciano or Non-Garciano.')
+    return {'academic_year': ay, 'semester': sem, 'program_id': prog, 'residency': residency,
+            'rate_per_unit': _rate_value(data.get('rate_per_unit'))}
+
+
+def _rate_target_label(r):
+    return '%s / %s / %s / %s' % (r.get('academic_year') or 'All years', r.get('semester') or 'All semesters',
+                                  r.get('program_id') or 'All programs', RESIDENCY_LABELS.get(r.get('residency'), r.get('residency')))
+
+
+def _active_rate_same_target(v, exclude_id=None):
+    sql = ("SELECT id FROM tuition_unit_rates WHERE is_active = 1 AND residency = :r AND academic_year <=> :y "
+           "AND semester <=> :s AND program_id <=> :p")
+    params = {'r': v['residency'], 'y': v['academic_year'], 's': v['semester'], 'p': v['program_id']}
+    if exclude_id:
+        sql += " AND id <> :x"
+        params['x'] = exclude_id
+    return _q(sql + " LIMIT 1", **params).scalar()
+
+
+def create_tuition_rate(actor, data):
+    _require_rate_role(actor)
+    v = tuition_rate_input(data)
+    dup = _active_rate_same_target(v)
+    if dup:
+        raise FinanceError('An active rate for %s already exists (#%s). Edit that rate instead.' % (_rate_target_label(v), dup))
+    rate = TuitionUnitRate(academic_year=v['academic_year'], semester=v['semester'], program_id=v['program_id'],
+                           residency=v['residency'], rate_per_unit=v['rate_per_unit'], is_active=True,
+                           created_by=actor.name, created_at=now_ph())
+    db.session.add(rate)
+    try:
+        with db.session.begin_nested():
+            db.session.flush()
+    except IntegrityError:
+        raise FinanceError('An active rate for %s already exists. Edit that rate instead.' % _rate_target_label(v))
+    _audit('tuition_rate_create', actor, details=dict(v, id=rate.id))
+    return rate
+
+
+def _tuition_rate(rate_id):
+    r = TuitionUnitRate.query.filter_by(id=int(rate_id)).with_for_update().first()
+    if r is None:
+        raise FinanceError('Tuition rate not found.')
+    return r
+
+
+def _rate_snapshot(r):
+    return {'academic_year': r.academic_year, 'semester': r.semester, 'program_id': r.program_id,
+            'residency': r.residency, 'rate_per_unit': money(r.rate_per_unit), 'is_active': bool(r.is_active)}
+
+
+def update_tuition_rate(actor, rate_id, data, reason):
+    """Edit a rate (old value -> new value, who, when, reason). Assessments already generated keep
+    the rate stored on their tuition charge; only assessments generated from now on use the new one."""
+    _require_rate_role(actor)
+    reason = (reason or '').strip()
+    if len(reason) < 5:
+        raise FinanceError('Give the reason for changing the rate (at least 5 characters).')
+    r = _tuition_rate(rate_id)
+    v = tuition_rate_input(data)
+    before = _rate_snapshot(r)
+    if all(before[k] == v[k] for k in v):
+        raise FinanceError('Nothing changed.')
+    if r.is_active and _active_rate_same_target(v, exclude_id=r.id):
+        raise FinanceError('Another active rate already covers %s.' % _rate_target_label(v))
+    r.academic_year, r.semester, r.program_id, r.residency, r.rate_per_unit = \
+        v['academic_year'], v['semester'], v['program_id'], v['residency'], v['rate_per_unit']
+    r.updated_by, r.updated_at = actor.name, now_ph()
+    try:
+        with db.session.begin_nested():
+            db.session.flush()
+    except IntegrityError:
+        raise FinanceError('Another active rate already covers %s.' % _rate_target_label(v))
+    _audit('tuition_rate_update', actor, details={'id': r.id, 'before': before, 'after': _rate_snapshot(r), 'reason': reason})
+    return r
+
+
+def set_tuition_rate_active(actor, rate_id, active, reason=None):
+    _require_rate_role(actor)
+    r = _tuition_rate(rate_id)
+    reason = (reason or '').strip()
+    if not active and len(reason) < 5:
+        raise FinanceError('Give the reason for deactivating the rate (at least 5 characters).')
+    if bool(r.is_active) == bool(active):
+        raise FinanceError('The rate is already %s.' % ('active' if active else 'inactive'))
+    if active and _active_rate_same_target(_rate_snapshot(r), exclude_id=r.id):
+        raise FinanceError('Another active rate already covers %s.' % _rate_target_label(_rate_snapshot(r)))
+    before = _rate_snapshot(r)
+    r.is_active, r.updated_by, r.updated_at = bool(active), actor.name, now_ph()
+    try:
+        with db.session.begin_nested():
+            db.session.flush()
+    except IntegrityError:
+        raise FinanceError('Another active rate already covers this target.')
+    _audit('tuition_rate_activate' if active else 'tuition_rate_deactivate', actor,
+           details={'id': r.id, 'before': before, 'after': _rate_snapshot(r), 'reason': reason or None})
+    return r
+
+
+def students_missing_tuition(term_id):
+    """Officially enrolled students of the term whose assessment has no Tuition Fee yet (no rate
+    was set when they were enrolled): [{'ea', 'form', 'name', 'unit'}]."""
+    from website.checkin.service import is_checked_in
+    out = []
+    for ea in EnrollmentAssessment.query.filter_by(academic_term_id=term_id).all():
+        if any(is_tuition(i.description) for i in ea.items):
+            continue
+        form = ea.registration_form
+        if form is None or form.status != 'finalized' or not is_checked_in(ea.student_user_id, term_id):
+            continue
+        a = form.applicant
+        out.append({'ea': ea, 'form': form, 'name': '%s, %s' % (a.last_name, a.first_name) if a else '#%s' % ea.applicant_id,
+                    'unit': unit_tuition_for_form(form)})
+    return out
+
+
+def apply_missing_tuition(actor, term_id):
+    """Add the unit tuition to every enrolled student of the term assessed without one (audited
+    through generate_for_form; held down payments are applied to it). Returns (added, still missing)."""
+    _require_rate_role(actor)
+    added = missing = 0
+    for row in students_missing_tuition(term_id):
+        if not row['unit']['ok']:
+            missing += 1
+            continue
+        _, rep = generate_for_form(row['form'], actor)
+        added += 0 if rep.get('tuition_missing') else 1
+    return added, missing
+
+
 def tuition_ceiling(student_user_id, applicant_id, term):
     """Round 3: the most an enrollment down payment may be - the term's Tuition Fee.
 
@@ -1393,6 +1711,10 @@ def tuition_ceiling(student_user_id, applicant_id, term):
             return max(total - paid, money(0)), 'assessment'
     form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term.id).first()
     if form is not None:
+        # 2026-12-C (CR-1): the Reg Form's units x the rate per unit
+        unit = unit_tuition_for_form(form)
+        if unit['ok']:
+            return unit['amount'], 'tuition per unit'
         rules = matching_fee_rules(form)
     else:
         from website.models import Applicant
@@ -1507,18 +1829,11 @@ TUITION_FEE_DESCRIPTION = 'Tuition Fee'
 
 
 def fee_description_options():
-    """The Assessment Description choices: the built-in Tuition first, then Accounting's active
-    descriptions. Another tuition-like description is not listed twice - the built-in Tuition is
-    the one to use, with a rule per target group."""
-    all_rows = fee_descriptions(include_hidden=True)
-    tuition_row = next((fd for fd in all_rows if is_tuition(fd.name) and fd.is_active), None) \
-        or next((fd for fd in all_rows if is_tuition(fd.name)), None)
-    out = [{'name': TUITION_FEE_DESCRIPTION,
-            'amount': money(tuition_row.amount) if tuition_row is not None else money(0),
-            'built_in': True}]
-    out.extend({'name': fd.name, 'amount': money(fd.amount), 'built_in': False}
-               for fd in all_rows if fd.is_active and not is_tuition(fd.name))
-    return out
+    """The Assessment Description choices: Accounting's active descriptions. 2026-12-C (CR-2):
+    Tuition is no longer a fee rule (it is units x rate per unit, see Tuition per Unit), so it
+    is not offered here at all."""
+    return [{'name': fd.name, 'amount': money(fd.amount), 'built_in': False}
+            for fd in fee_descriptions(include_hidden=True) if fd.is_active and not is_tuition(fd.name)]
 
 
 def _fee_description_amount(value, label='fee amount'):
@@ -1545,9 +1860,7 @@ def add_fee_description(actor, name, amount=None):
     if len(name) > 150:
         raise FinanceError('The fee description is too long (150 characters at most).')
     if is_tuition(name):
-        raise FinanceError('Tuition is built in and is always in the Assessment Description list. '
-                           'Set its amount with a fee rule for the target group (for example Padre Garcia '
-                           'vs Non-Padre Garcia) instead of adding it here.')
+        raise FinanceError(TUITION_NOT_A_FEE)
     amt = _fee_description_amount(amount)
     existing = FeeDescription.query.filter(db.func.lower(FeeDescription.name) == name.lower()).first()
     if existing is not None:
@@ -1588,8 +1901,6 @@ def set_fee_description_active(actor, fee_description_id, active):
     fd = db.session.get(FeeDescription, int(fee_description_id))
     if fd is None:
         raise FinanceError('Fee description not found.')
-    if is_tuition(fd.name) and not active:
-        raise FinanceError('Tuition is built in and is always shown in the Assessment Description list.')
     fd.is_active, fd.updated_by, fd.updated_at = bool(active), actor.name, now_ph()
     _audit('fee_description_show' if active else 'fee_description_hide', actor, details={'name': fd.name})
     return fd
@@ -1611,13 +1922,13 @@ def delete_fee_description(actor, fee_description_id):
 
 def check_fee_description(name, current=None):
     """The description chosen on the batch form must come from the list (or stay the
-    rule's current one when editing). Returns the stored spelling. The built-in Tuition is
-    always accepted, even when Accounting has not created a fee description for it."""
+    rule's current one when editing). Returns the stored spelling. 2026-12-C (CR-2): a Tuition
+    description is refused - tuition is computed from units (Tuition per Unit)."""
     name = ' '.join((name or '').split())
+    if is_tuition(name):
+        raise FinanceError(TUITION_NOT_A_FEE)
     if current is not None and name == ' '.join(current.split()):
         return current
-    if name.lower() == TUITION_FEE_DESCRIPTION.lower():
-        return TUITION_FEE_DESCRIPTION
     fd = FeeDescription.query.filter(db.func.lower(FeeDescription.name) == name.lower(),
                                      FeeDescription.is_active.is_(True)).first()
     if fd is None:
@@ -1790,6 +2101,8 @@ def set_fee_rule_active(actor, rule_id, active, reason=None):
     if not active and not reason:
         raise FinanceError('Give the reason for deactivating the fee.')
     if active:
+        if is_tuition(rule['description']):
+            raise FinanceError(TUITION_NOT_A_FEE + ' A retired tuition fee rule cannot be reactivated.')
         v = {k: _all(rule.get(k)) for k in ('target_year', 'semester', 'course', 'year_level', 'scope')}
         v['description'] = rule['description']
         if _duplicate_rule(v, exclude_id=rule_id):

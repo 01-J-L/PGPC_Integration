@@ -311,6 +311,109 @@ def _base():
     return 'admin_base.html' if session.get('user_role') == 'admin' else 'accounting_base.html'
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-C (CR-1): Tuition per Unit - tuition = units on the Reg Form x rate per unit
+# ---------------------------------------------------------------------------
+
+TUITION_RATE_VIEW_ROLES = ('accounting', 'admin', 'cashier')      # cashier: read-only
+
+
+@finance.route('/tuition-per-unit', methods=['GET'])
+def tuition_rates():
+    role = session.get('user_role')
+    if role not in TUITION_RATE_VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    from website.models import Program
+    terms = AcademicTerm.query.order_by(AcademicTerm.year_name.desc(), AcademicTerm.semester.desc()).all()
+    active = AcademicTerm.query.filter_by(is_active=True).first()
+    years = sorted({t.year_name for t in terms}, reverse=True)
+    missing = service.students_missing_tuition(active.id) if active else []
+    edit = None
+    if request.args.get('edit', type=int):
+        edit = next((r for r in service.tuition_rates() if r['id'] == request.args.get('edit', type=int)), None)
+    audit = db.session.execute(text(
+        "SELECT action, details, performed_by, performed_role, performed_at FROM finance_audit_log "
+        "WHERE action LIKE 'tuition_rate_%' ORDER BY id DESC LIMIT 30")).mappings().all()
+    return render_template('finance/tuition_rates.html', rates=service.tuition_rates(), years=years,
+                           semesters=[s for s in service.FEE_SEMESTERS if s != 'All'],
+                           programs=Program.query.order_by(Program.title).all(),
+                           residencies=service.RESIDENCY_LABELS, can_edit=role in service.TUITION_RATE_ROLES,
+                           active=active, missing=missing, edit=edit, audit=audit,
+                           base_template=_base(), active_page='tuition_rates')
+
+
+def _rate_redirect():
+    return redirect(url_for('finance.tuition_rates'))
+
+
+@finance.route('/tuition-per-unit/add', methods=['POST'])
+def add_tuition_rate():
+    if session.get('user_role') not in service.TUITION_RATE_ROLES:
+        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+        return _rate_redirect()
+    try:
+        r = service.create_tuition_rate(_actor(), request.form)
+        db.session.commit()
+        flash('Tuition per unit saved: %s per unit.' % service.peso(r.rate_per_unit), 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return _rate_redirect()
+
+
+@finance.route('/tuition-per-unit/<int:rate_id>/edit', methods=['POST'])
+def edit_tuition_rate(rate_id):
+    if session.get('user_role') not in service.TUITION_RATE_ROLES:
+        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+        return _rate_redirect()
+    try:
+        service.update_tuition_rate(_actor(), rate_id, request.form, request.form.get('reason'))
+        db.session.commit()
+        flash('Rate updated. Assessments already generated keep the rate they were made with.', 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+        return redirect(url_for('finance.tuition_rates', edit=rate_id))
+    return _rate_redirect()
+
+
+@finance.route('/tuition-per-unit/<int:rate_id>/<any(activate, deactivate):action>', methods=['POST'])
+def toggle_tuition_rate(rate_id, action):
+    if session.get('user_role') not in service.TUITION_RATE_ROLES:
+        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+        return _rate_redirect()
+    try:
+        service.set_tuition_rate_active(_actor(), rate_id, action == 'activate', request.form.get('reason'))
+        db.session.commit()
+        flash('Rate %s.' % ('reactivated' if action == 'activate' else 'deactivated'), 'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return _rate_redirect()
+
+
+@finance.route('/tuition-per-unit/apply-missing', methods=['POST'])
+def apply_missing_tuition():
+    if session.get('user_role') not in service.TUITION_RATE_ROLES:
+        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+        return _rate_redirect()
+    active = AcademicTerm.query.filter_by(is_active=True).first()
+    if active is None:
+        flash('There is no active academic term.', 'warning')
+        return _rate_redirect()
+    try:
+        added, missing = service.apply_missing_tuition(_actor(), active.id)
+        db.session.commit()
+        msg = 'Tuition added to %d enrolled student(s).' % added
+        if missing:
+            msg += ' %d still have no rate for their residency/program.' % missing
+        flash(msg, 'success' if not missing else 'warning')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    return _rate_redirect()
+
+
 @finance.route('/down-payment-requirements', methods=['GET', 'POST'])
 def dp_requirements():
     """Accounting sets the down payment required per academic term, program or student."""

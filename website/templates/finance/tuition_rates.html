@@ -1,0 +1,138 @@
+{#- 2026-12-C (CR-1): Tuition per Unit. Tuition = total units on the student's Reg Form x the rate
+    per unit for the student's residency (Garciano / Non-Garciano). Every change is audited. -#}
+{% extends base_template %}
+{% block title %}Tuition per Unit{% endblock %}
+{% block breadcrumb %}Tuition per Unit{% endblock %}
+{% block page_title %}Tuition per Unit{% endblock %}
+
+{% block content %}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+<div class="max-w-6xl mx-auto space-y-6">
+<section class="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-gray-800" id="tuition-how">
+    <p><strong>Tuition = total units on the Reg Form &times; rate per unit.</strong> Example: 21 units &times; &#8369;300.00 = &#8369;6,300.00 (Garciano).
+    The other assessment fees (miscellaneous, laboratory, energy&hellip;) stay on <a class="text-blue-700 underline" href="{{ url_for('auth.create_batch_assessment') }}">Assessments</a> and are added on top.</p>
+    <p class="mt-1 text-xs text-gray-600">The most specific active rate wins: program + academic year + semester &gt; program + year &gt; program only &gt; academic year + semester &gt; academic year &gt; all.
+    Garciano = permanent address in Padre Garcia. A rate change never alters an assessment that is already generated &mdash; it applies to assessments generated afterwards.</p>
+</section>
+
+{% if active and missing %}
+<section class="bg-red-50 border border-red-300 rounded-xl p-4" id="tuition-missing" role="alert">
+    <h2 class="font-semibold text-red-800">{{ missing|length }} enrolled student(s) of {{ active.year_name }} {{ active.semester }} have no Tuition Fee yet</h2>
+    <ul class="mt-2 text-sm text-red-900 list-disc pl-5 space-y-0.5">
+        {% for m in missing[:20] %}<li>{{ m.name }} &mdash; {{ m.form.total_units|float|round(1) }} units &mdash; {% if m.unit.ok %}will be {{ m.unit.amount|peso }} ({{ m.unit.description }}){% else %}{{ m.unit.message }}{% endif %}</li>{% endfor %}
+        {% if missing|length > 20 %}<li>&hellip; and {{ missing|length - 20 }} more</li>{% endif %}
+    </ul>
+    {% if can_edit %}
+    <form method="POST" action="{{ url_for('finance.apply_missing_tuition') }}" class="mt-3"
+          onsubmit="return confirm('Add the unit tuition to these students\' assessments? Held down payments are applied to it. Every change is audited.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="px-4 py-2 bg-red-700 text-white text-sm font-medium rounded-md hover:bg-red-800">Apply tuition to these students</button>
+    </form>
+    {% endif %}
+</section>
+{% endif %}
+
+<div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+    {% if can_edit %}
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 self-start" id="tuition-rate-form">
+        <h2 class="font-semibold text-gray-800 mb-3">{{ 'Edit rate #%d'|format(edit.id) if edit else 'Add a rate' }}</h2>
+        <form method="POST" action="{{ url_for('finance.edit_tuition_rate', rate_id=edit.id) if edit else url_for('finance.add_tuition_rate') }}" class="space-y-3 text-sm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div><label for="residency" class="block text-xs text-gray-600 mb-1">Residency</label>
+                <select id="residency" name="residency" class="{{ ic }}" required>
+                    {% for k, v in residencies.items() %}<option value="{{ k }}" {% if edit and edit.residency == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+            <div><label for="rate_per_unit" class="block text-xs text-gray-600 mb-1">Rate per unit (&#8369;)</label>
+                <input id="rate_per_unit" name="rate_per_unit" type="number" step="0.01" min="0.01" inputmode="decimal" required class="{{ ic }}"
+                       placeholder="300" value="{{ '%.2f'|format(edit.rate_per_unit|float) if edit else '' }}"></div>
+            <div><label for="academic_year" class="block text-xs text-gray-600 mb-1">Academic year</label>
+                <select id="academic_year" name="academic_year" class="{{ ic }}">
+                    <option value="All">All academic years</option>
+                    {% set cur_y = edit.academic_year if edit else (active.year_name if active else None) %}
+                    {% for y in years %}<option value="{{ y }}" {% if y == cur_y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+                    {% if edit and edit.academic_year and edit.academic_year not in years %}<option value="{{ edit.academic_year }}" selected>{{ edit.academic_year }}</option>{% endif %}
+                </select></div>
+            <div><label for="semester" class="block text-xs text-gray-600 mb-1">Semester</label>
+                <select id="semester" name="semester" class="{{ ic }}">
+                    <option value="All">All semesters</option>
+                    {% set cur_s = edit.semester if edit else (active.semester if active else None) %}
+                    {% for s in semesters %}<option value="{{ s }}" {% if s == cur_s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+                </select></div>
+            <div><label for="program_id" class="block text-xs text-gray-600 mb-1">Program</label>
+                <select id="program_id" name="program_id" class="{{ ic }}">
+                    <option value="All">All programs</option>
+                    {% for p in programs %}<option value="{{ p.id }}" {% if edit and edit.program_id == p.id %}selected{% endif %}>{{ p.title }}</option>{% endfor %}
+                </select></div>
+            {% if edit %}
+            <div><label for="reason" class="block text-xs text-gray-600 mb-1">Reason for the change (required)</label>
+                <input id="reason" name="reason" required minlength="5" maxlength="255" class="{{ ic }}" placeholder="e.g., Board resolution 2026-14"></div>
+            <div class="flex gap-2">
+                <button class="flex-1 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">Save change</button>
+                <a href="{{ url_for('finance.tuition_rates') }}" class="px-4 py-2 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-50">Cancel</a>
+            </div>
+            {% else %}
+            <button class="w-full px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">Save rate</button>
+            {% endif %}
+        </form>
+    </section>
+    {% endif %}
+
+    <section class="{{ 'xl:col-span-2' if can_edit else 'xl:col-span-3' }} bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+        {% if not can_edit %}<p class="px-4 pt-3 text-xs text-gray-500" id="tuition-read-only">Read only. Accounting sets the tuition per unit.</p>{% endif %}
+        <table class="min-w-full text-sm" id="tuition-rates">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+                <th scope="col" class="px-4 py-2 text-left">Residency</th>
+                <th scope="col" class="px-3 py-2 text-right">Rate / unit</th>
+                <th scope="col" class="px-3 py-2 text-left">Academic year &middot; Semester</th>
+                <th scope="col" class="px-3 py-2 text-left">Program</th>
+                <th scope="col" class="px-3 py-2 text-left">Status</th>
+                {% if can_edit %}<th scope="col" class="px-3 py-2 text-right">Actions</th>{% endif %}
+            </tr></thead>
+            <tbody class="divide-y divide-gray-100">
+            {% for r in rates %}
+            <tr class="{{ '' if r.is_active else 'text-gray-400 bg-gray-50' }}" data-rate-id="{{ r.id }}">
+                <td class="px-4 py-2 font-medium">{{ residencies[r.residency] }}</td>
+                <td class="px-3 py-2 text-right tabular-nums whitespace-nowrap font-semibold">{{ r.rate_per_unit|peso }}</td>
+                <td class="px-3 py-2">{{ r.academic_year or 'All years' }} &middot; {{ r.semester or 'All semesters' }}</td>
+                <td class="px-3 py-2">{{ r.program_title or 'All programs' }}</td>
+                <td class="px-3 py-2 text-xs">{% if r.is_active %}<span class="text-green-700 font-medium">Active</span>{% else %}Inactive{% endif %}
+                    <div class="text-gray-400">{{ r.updated_by or r.created_by or '' }}{% if r.updated_at or r.created_at %}, {{ (r.updated_at or r.created_at)|ph_date }}{% endif %}</div></td>
+                {% if can_edit %}
+                <td class="px-3 py-2 text-right whitespace-nowrap">
+                    {% if r.is_active %}
+                    <a href="{{ url_for('finance.tuition_rates', edit=r.id) }}" class="px-2 py-1 text-xs text-blue-700 hover:bg-blue-50 rounded">Edit</a>
+                    <form method="POST" action="{{ url_for('finance.toggle_tuition_rate', rate_id=r.id, action='deactivate') }}" class="inline"
+                          onsubmit="var x = prompt('Reason for deactivating this rate?'); if (!x) return false; this.reason.value = x; return true;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="reason" value="">
+                        <button class="px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded">Deactivate</button></form>
+                    {% else %}
+                    <form method="POST" action="{{ url_for('finance.toggle_tuition_rate', rate_id=r.id, action='activate') }}" class="inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button class="px-2 py-1 text-xs text-green-700 hover:bg-green-50 rounded">Reactivate</button></form>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500">No rate yet. Without a rate no tuition is charged &mdash; the Registrar and Accounting are warned and any down payment stays an advance.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+
+{% if can_edit and audit %}
+<section class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto" id="tuition-audit">
+    <h2 class="px-4 pt-3 font-semibold text-gray-800">Change history</h2>
+    <table class="min-w-full text-xs mt-2">
+        <thead class="bg-gray-50 uppercase text-gray-500"><tr><th class="px-4 py-2 text-left">When</th><th class="px-3 py-2 text-left">Who</th><th class="px-3 py-2 text-left">Action</th><th class="px-3 py-2 text-left">Details (old &rarr; new, reason)</th></tr></thead>
+        <tbody class="divide-y divide-gray-100">{% for a in audit %}
+            <tr><td class="px-4 py-2 whitespace-nowrap">{{ a.performed_at|ph_date }} {{ a.performed_at.strftime('%I:%M %p') if a.performed_at else '' }}</td>
+                <td class="px-3 py-2">{{ a.performed_by }} ({{ a.performed_role }})</td>
+                <td class="px-3 py-2">{{ a.action|replace('tuition_rate_', '') }}</td>
+                <td class="px-3 py-2 break-all text-gray-600">{{ a.details }}</td></tr>
+        {% endfor %}</tbody>
+    </table>
+</section>
+{% endif %}
+</div>
+{% endblock %}
