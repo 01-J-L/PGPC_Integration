@@ -172,7 +172,8 @@ def _create_and_seed_fee_descriptions(cur):
 FEE_DESCRIPTION_AMOUNT_SEED_SQL = (
     "UPDATE fee_descriptions fd SET fd.amount = COALESCE(("
     "SELECT r.amount FROM batch_assessments_log r "
-    "WHERE LOWER(TRIM(r.description)) = LOWER(TRIM(fd.name)) AND r.amount > 0 "
+    "WHERE LOWER(TRIM(r.description)) COLLATE utf8mb4_unicode_ci = "
+    "LOWER(TRIM(fd.name)) COLLATE utf8mb4_unicode_ci AND r.amount > 0 "
     "ORDER BY r.created_at DESC, r.id DESC LIMIT 1), 0) "
     "WHERE fd.amount = 0")
 
