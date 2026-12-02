@@ -826,6 +826,63 @@ def enrollment_flow_checks():
     print()
 
 
+# 2026-12-C: pages added or changed by round C (tuition per unit, voucher, checklist, prints)
+ROUND_C_PAGES = {
+    "accounting": ["/accounting/enrollment-finance/tuition-per-unit", "/cashier/batch-assessment",
+                   "/return-voucher", "/admin/enrollment-checkin/approvals?approval_status="],
+    "admin": ["/accounting/enrollment-finance/tuition-per-unit"],
+    "cashier": ["/accounting/enrollment-finance/tuition-per-unit", "/return-voucher",
+                "/admin/enrollment-checkin/approvals?approval_status="],
+    "osa": ["/admin/enrollment-checkin/approvals?approval_status="],
+    "guidance": ["/admin/enrollment-checkin/approvals?approval_status="],
+    "secretary": ["/admin/enrollment-checkin/approvals?approval_status="],
+}
+
+
+def round_c_checks():
+    """Renders the round C pages for each role, plus the receipt, Reg Form, masterlist and enrollment
+    review of whatever data the database holds (read-only: nothing is changed)."""
+    print("== 2026-12-C pages ==")
+    with app.app_context():
+        q = lambda sql: db.session.execute(db.text(sql)).first()
+        pay = q("SELECT id FROM payments ORDER BY id DESC LIMIT 1")
+        form = q("SELECT id FROM registration_forms ORDER BY id DESC LIMIT 1")
+        sec = q("SELECT id FROM sections ORDER BY id LIMIT 1")
+        enr = q("SELECT applicant_id FROM applicants WHERE application_status IN ('Enrolling','Enrolled') ORDER BY applicant_id DESC LIMIT 1")
+        elig = q("SELECT applicant_id, student_user_id FROM applicants WHERE application_status IN "
+                 "('Passed','Enrolling','Eligible for Enrollment') AND student_user_id IS NOT NULL ORDER BY applicant_id DESC LIMIT 1")
+    pages = {k: list(v) for k, v in ROUND_C_PAGES.items()}
+    if pay:
+        pages["cashier"] += ["/cashier/print-receipt/%d" % pay[0], "/accounting/enrollment-finance/receipts/%d" % pay[0]]
+    if form:
+        pages.setdefault("registrar", []).append("/admin/registration/forms/%d/print" % form[0])
+    if sec:
+        pages.setdefault("secretary", []).append("/admin/sections/%d/masterlist" % sec[0])
+    if enr:
+        pages.setdefault("registrar", []).append("/admin/enrollment-review/%d" % enr[0])
+    for who, urls in pages.items():
+        with app.test_client() as client:
+            with client.session_transaction() as s:
+                s.clear()
+                s.update(user_role=who, user_name="Smoke " + who, user_id=0, can_edit_student=True)
+            for page in urls:
+                try:
+                    resp = client.get(page, follow_redirects=False)
+                    check(f"{who}: GET {page}", resp.status_code in (200, 302), f"got {resp.status_code}")
+                except Exception as exc:
+                    check(f"{who}: GET {page}", False, f"{type(exc).__name__}: {exc}")
+                    traceback.print_exc(limit=3)
+    if elig:
+        with app.test_client() as client:
+            with client.session_transaction() as s:
+                s.clear()
+                s["student_id"] = elig[1]
+            for page in ("/enrollment-form/%d" % elig[0], "/edit-application/%d" % elig[0], "/student/clearance"):
+                resp = client.get(page, follow_redirects=False)
+                check(f"student: GET {page}", resp.status_code in (200, 302), f"got {resp.status_code}")
+    print()
+
+
 def main():
     seed()
     try:
@@ -859,6 +916,7 @@ def main():
         dark_mode_checks()
         grading_schedule_checks()
         enrollment_flow_checks()
+        round_c_checks()
     finally:
         cleanup()
 

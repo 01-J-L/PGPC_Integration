@@ -457,3 +457,145 @@ def test_cr4_a_previous_term_down_payment_never_counts(app, client, dbx, world):
         assert not met and dp['state'] == 'waiting'
     finally:
         dbx.x("UPDATE academic_terms SET is_active = (id = %s)", (world['t1'],))
+
+
+# =============================================================================== CR-5
+def _manila_0730(monkeypatch, day=date(2026, 11, 30)):
+    """Simulate 07:30 in Manila (= 23:30 UTC on the previous day), the hour the bug showed."""
+    from datetime import timezone
+    from website import timeutil
+    utc = datetime(day.year, day.month, day.day, 23, 30, tzinfo=timezone.utc) - timedelta(days=1)
+    monkeypatch.setattr(timeutil, '_utc_now', lambda: utc)
+    return day
+
+
+def test_cr5_business_date_is_the_manila_date(monkeypatch):
+    from website import timeutil
+    day = _manila_0730(monkeypatch)
+    assert timeutil.today_ph() == day and timeutil.today_input() == '2026-11-30'
+    assert timeutil.now_ph().hour == 7 and timeutil.now_ph().minute == 30
+    assert timeutil.fmt_date(date(2026, 3, 9)) == '03/09/2026' and timeutil.fmt_date('2026-03-09') == '03/09/2026'
+    assert timeutil.fmt_date(None) == ''
+
+
+def test_cr5_mysql_session_runs_in_manila_time(app):
+    from sqlalchemy import text
+    from website import db
+    tz = run(app, lambda: db.session.execute(text('SELECT @@session.time_zone')).scalar())
+    assert tz == '+08:00'
+
+
+def test_cr5_morning_payment_keeps_todays_date_everywhere(app, client, dbx, world, misc, monkeypatch):
+    set_rate(app, world, 'resident', 300)
+    s = assessed(client, dbx, world, units=10)
+    day = _manila_0730(monkeypatch)                                 # 07:30 Manila, still "yesterday" in UTC
+    login_as(client, 'cashier', name='Cash One')
+    page = client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
+    assert 'id="payment_date" name="payment_date" value="2026-11-30"' in page        # the input defaults to Manila today
+    tid = tuition_item(dbx, s)['assessment_id']
+    orno = 'OR-' + _uniq('d')
+    pid, _ = run(app, lambda: fin().record_payment(A(*CASH), s['applicant_id'], tid, '500', '2026-11-30', 'Cash',
+                                                   receipt_number=orno, token=new_token()))   # not "in the future"
+    assert dbx.one("SELECT payment_date FROM payments WHERE id=%s", (pid,))['payment_date'] == day
+    shown = '11/30/2026'
+    pages = {'receipt': client.get('/accounting/enrollment-finance/receipts/%d' % pid).get_data(as_text=True),
+             'preprinted': client.get('/cashier/print-receipt/%d' % pid).get_data(as_text=True),
+             'history': client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True),
+             'collections': client.get('/accounting/enrollment-finance/collections?date=2026-11-30').get_data(as_text=True)}
+    login_student(client, s['student_user_id'])
+    pages['soa'] = client.get('/my-statement').get_data(as_text=True)
+    for where in ('receipt', 'preprinted', 'history', 'soa'):
+        assert shown in pages[where], where
+    assert orno in pages['collections']                              # counted on the Manila day
+    rows = run(app, lambda: fin().collection_rows(day, day, 'Cash One'))
+    assert any(r['id'] == pid for r in rows)
+    # a reversal made the same morning carries the Manila date too
+    rid = run(app, lambda: fin().reverse_payment(A('Acct Two', 'accounting'), pid, 'Test reversal'))
+    assert dbx.one("SELECT payment_date FROM payments WHERE id=%s", (rid,))['payment_date'] == day
+
+
+# =============================================================================== CR-6
+def test_cr6_down_payment_short_print_label():
+    from website.finance.service import down_payment_print_label, receipt_print_label
+    assert down_payment_print_label('2026-2027', '1st Semester') == 'Enrollment DP – AY 2026-27 1st Sem'
+    assert down_payment_print_label('2026-2027', '2nd Semester') == 'Enrollment DP – AY 2026-27 2nd Sem'
+    assert down_payment_print_label('2026-2027', 'Summer') == 'Enrollment DP – AY 2026-27 Summer'
+    assert receipt_print_label({'charge_description': 'Tuition Fee (21 units × ₱300.00)', 'category_method': 'Cash'}) == 'Tuition Fee'
+
+
+def test_cr6_preprinted_down_payment_receipt_stays_in_its_box(app, client, dbx, world):
+    s = finalized_form(client, dbx, world, units=10)
+    pid = down_payment(s, world, 1000)
+    login_as(client, 'cashier', name='Cash One')
+    page = client.get('/cashier/print-receipt/%d' % pid).get_data(as_text=True)
+    m = re.search(r'<div class="data-field boxed wrap2" id="rcpt-desc"[^>]*width: ([\d.]+)%;">\s*(.*?)\s*</div>', page, re.S)
+    assert m and m.group(2).strip() == 'Enrollment DP – AY 2026-27 1st Sem'
+    assert float(m.group(1)) <= 70 - 15 - 2                       # ends before the Amount field (default layout)
+    # the full description is kept in the database and on the full receipt
+    assert dbx.one("SELECT remark FROM payments WHERE id=%s", (pid,))['remark'] == 'Enrollment Down Payment - 2026-2027 1st Semester'
+    full = client.get('/accounting/enrollment-finance/receipts/%d' % pid).get_data(as_text=True)
+    assert 'Enrollment Down Payment - 2026-2027 1st Semester' in full
+
+
+# =============================================================================== CR-7
+def test_cr7_previous_section_on_the_enrollment_forms(app, client, dbx, world):
+    s = finalized_form(client, dbx, world, units=8)
+    enroll_and_assess(dbx, s, world['t1'])
+    dbx.x("UPDATE applicants SET application_status='Eligible for Enrollment', original_enrollment_status='Enrolled', "
+          "academic_year='2026-2027', enrollment_semester='1st Semester' WHERE applicant_id=%s", (s['applicant_id'],))
+    expected = '%s 1-A (2026-2027 1st Sem)' % world['code']
+    dbx.x("UPDATE academic_terms SET is_active = (id = %s)", (world['t2'],))
+    try:
+        login_student(client, s['student_user_id'])
+        page = client.get('/enrollment-form/%d' % s['applicant_id']).get_data(as_text=True)
+        assert 'id="previous-section-note"' in page and expected in page
+        # the student submits (status Enrolling, the application now carries the NEW term): the staff
+        # review still shows the section of the term just finished
+        dbx.x("UPDATE applicants SET application_status='Enrolling', enrollment_semester='2nd Semester' "
+              "WHERE applicant_id=%s", (s['applicant_id'],))
+        login_as(client, 'registrar', name='Reg One')
+        page = client.get('/admin/enrollment-review/%d' % s['applicant_id']).get_data(as_text=True)
+        assert 'id="previous-section-note"' in page and expected in page
+    finally:
+        dbx.x("UPDATE academic_terms SET is_active = (id = %s)", (world['t1'],))
+    new = make_student(dbx, {'title': world['title']}, status='Passed')
+    login_student(client, new['student_user_id'])
+    page = client.get('/enrollment-form/%d' % new['applicant_id']).get_data(as_text=True)
+    assert 'Previous Section:' in page and 'None (new student)' in page
+
+
+def test_cr7_section_label_is_pure():
+    from website.sections.progression import section_label
+    assert section_label('BSCS', '1A', '2025-2026', '2nd Semester') == 'BSCS 1-A (2025-2026 2nd Sem)'
+    assert section_label('BSCS', 'Alpha') == 'BSCS Alpha'
+
+
+# =============================================================================== CR-8
+def test_cr8_irregular_is_marked_on_the_reg_form(app, client, dbx, world):
+    reg = finalized_form(client, dbx, world, units=8)
+    irr = finalized_form(client, dbx, world, units=12, classification='Irregular')
+    login_as(client, 'registrar', name='Reg One')
+    assert 'id="regform-irregular"' not in client.get('/admin/registration/forms/%d/print' % reg['form_id']).get_data(as_text=True)
+    html = client.get('/admin/registration/forms/%d/print' % irr['form_id']).get_data(as_text=True)
+    assert html.count('id="regform-irregular">IRREGULAR<') == 2                       # both copies of the sheet
+    assert 'id="regform-irregular"' in client.get('/admin/registration/forms/%d' % irr['form_id']).get_data(as_text=True)
+
+
+# =============================================================================== CR-9
+def test_cr9_masterlist_has_no_control_number_column(app, client, dbx, world):
+    s = student_in(dbx, world, section='1A')
+    dbx.x("UPDATE applicants SET application_status='Enrolled' WHERE applicant_id=%s", (s['applicant_id'],))
+    for role in ('registrar', 'secretary'):
+        login_as(client, role, name='Staff')
+        page = client.get('/admin/sections/%d/masterlist' % world['sections']['1A']).get_data(as_text=True)
+        assert '<th>Control No.</th>' not in page and '<th>Student No.</th>' in page and 'Dela Cruz'.upper() in page, role
+        assert page.count('<col ') == 6
+
+
+# =============================================================================== CR-10
+def test_cr10_edit_application_buttons_use_non_bootstrap_classes(app, client, dbx, world):
+    s = make_student(dbx, {'title': world['title']}, status='Pending')
+    login_student(client, s['student_user_id'])
+    page = client.get('/edit-application/%d' % s['applicant_id']).get_data(as_text=True)
+    assert page.count('class="appedit-actions') == 3 and 'min-height: 44px' in page
+    assert 'whitespace-nowrap">Previous' not in page

@@ -587,6 +587,7 @@ MIGRATIONS = [
                         "contains 'tuition' is deactivated (not deleted) and audited in finance_audit_log. Existing "
                         "charges, payments, receipts and statements are unchanged."),
         'build': _deactivate_tuition_fee_rules,
+        'adds_rows': ['finance_audit_log'],          # one audit row per rule (rehearse_migrations.py)
         'rollback_guard': "SELECT 0",
         'rollback': ["UPDATE batch_assessments_log SET is_active = 1, deactivated_by = NULL, deactivated_at = NULL "
                      "WHERE deactivated_by = 'migration 0022'"],
@@ -597,6 +598,7 @@ MIGRATIONS = [
                         "checked automatically from the term's down payment. Seeded active and informational "
                         "(not required); an administrator can make it required. INSERT IGNORE only."),
         'build': lambda cur: [down_payment_line_sql()],
+        'adds_rows': ['enrollment_checklist_requirements'],
         'rollback_guard': ("SELECT COUNT(*) FROM enrollment_checklist_items i JOIN enrollment_checklist_requirements r "
                            "ON r.id = i.requirement_id WHERE r.code = 'down_payment'"),
         'rollback': ["DELETE FROM enrollment_checklist_requirements WHERE code = 'down_payment'"],

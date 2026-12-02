@@ -4,6 +4,7 @@ Run from the project root:
 
     python scripts/add_test_students.py            # add any missing students
     python scripts/add_test_students.py --reset    # remove the old test cohort first
+    python scripts/add_test_students.py --qa       # 2026-12-C: the seven QA personas instead (see QA_STUDENTS)
 
 The cohort contains two NEW students and two EXISTING (returnee/transferee)
 students. It reuses the application's own enrollment helpers, so each student
@@ -42,6 +43,9 @@ TEST_EMAILS = [
     'angela.villanueva@example.com',
     'rafael.castillo@example.com',
     'camille.navarro@example.com',
+    # 2026-12-C QA personas (--qa)
+    'qa.new.garciano@example.com', 'qa.new.nongarciano@example.com', 'qa.old.previous@example.com',
+    'qa.irregular@example.com', 'qa.voucher@example.com', 'qa.discount@example.com', 'qa.deferred@example.com',
 ]
 
 STUDENTS = [
@@ -69,6 +73,40 @@ STUDENTS = [
         'mobile': '09171234604', 'birth_date': '2005-11-27',
         'student_type': 'existing', 'old_student_id': 'P202400456',
     },
+]
+
+# 2026-12-C (round C QA, section 3.1): one student per scenario. `city` decides Garciano (Padre Garcia)
+# vs Non-Garciano; `next` is what the tester does with the student (the automated tests run the same
+# paths: tests/test_2026_12_unit_tuition_voucher.py and tests/test_2026_12_c_browser.py).
+QA_STUDENTS = [
+    {'first_name': 'Gina', 'middle_name': 'Q', 'last_name': 'QA Garciano', 'sex': 'Female',
+     'email': 'qa.new.garciano@example.com', 'mobile': '09171230001', 'birth_date': '2007-01-10',
+     'student_type': 'new', 'city': 'Padre Garcia', 'year_level': '1st Year',
+     'next': 'Regular Reg Form -> DP -> enroll: tuition = units x Garciano rate'},
+    {'first_name': 'Nico', 'middle_name': 'Q', 'last_name': 'QA NonGarciano', 'sex': 'Male',
+     'email': 'qa.new.nongarciano@example.com', 'mobile': '09171230002', 'birth_date': '2007-02-11',
+     'student_type': 'new', 'city': 'Lipa City', 'year_level': '1st Year',
+     'next': 'Regular Reg Form -> enroll: tuition = units x Non-Garciano rate'},
+    {'first_name': 'Olga', 'middle_name': 'Q', 'last_name': 'QA Continuing', 'sex': 'Female',
+     'email': 'qa.old.previous@example.com', 'mobile': '09171230003', 'birth_date': '2005-03-12',
+     'student_type': 'existing', 'old_student_id': 'P202590001', 'city': 'Padre Garcia', 'year_level': '2nd Year',
+     'next': 'Enrollment form shows Previous Section; re-enroll after the term change'},
+    {'first_name': 'Ivan', 'middle_name': 'Q', 'last_name': 'QA Irregular', 'sex': 'Male',
+     'email': 'qa.irregular@example.com', 'mobile': '09171230004', 'birth_date': '2005-04-13',
+     'student_type': 'existing', 'old_student_id': 'P202590002', 'city': 'Padre Garcia', 'year_level': '2nd Year',
+     'next': 'Mark Irregular, reduced load (e.g. 12 units): IRREGULAR on the Reg Form, tuition for 12 units'},
+    {'first_name': 'Vera', 'middle_name': 'Q', 'last_name': 'QA Voucher', 'sex': 'Female',
+     'email': 'qa.voucher@example.com', 'mobile': '09171230005', 'birth_date': '2007-05-14',
+     'student_type': 'new', 'city': 'Padre Garcia', 'year_level': '1st Year',
+     'next': 'DP -> enroll -> Vouchers: Return -> balance = other fees only'},
+    {'first_name': 'Dina', 'middle_name': 'Q', 'last_name': 'QA Discount', 'sex': 'Female',
+     'email': 'qa.discount@example.com', 'mobile': '09171230006', 'birth_date': '2007-06-15',
+     'student_type': 'new', 'city': 'Padre Garcia', 'year_level': '1st Year',
+     'next': 'Enroll -> Discounts: apply an organization discount (credit, capped at the balance)'},
+    {'first_name': 'Dario', 'middle_name': 'Q', 'last_name': 'QA Deferred', 'sex': 'Male',
+     'email': 'qa.deferred@example.com', 'mobile': '09171230007', 'birth_date': '2007-07-16',
+     'student_type': 'new', 'city': 'San Jose', 'year_level': '1st Year',
+     'next': 'No DP: Registrar override with deferral -> checklist Down Payment shows Deferred'},
 ]
 
 # Minimum NOT NULL applicant fields; the rest keep their defaults.
@@ -221,6 +259,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reset', action='store_true',
                         help='remove the old test cohort before adding the new students')
+    parser.add_argument('--qa', action='store_true',
+                        help='2026-12-C: add the seven QA personas (no legacy fee step; the official '
+                             'assessment is generated at check-in)')
     args = parser.parse_args()
 
     conn = auth.get_db_connection()
@@ -248,7 +289,8 @@ def main():
         year_level = '1st Year'
         created = []
 
-        for i, student in enumerate(STUDENTS, start=1):
+        for i, student in enumerate(QA_STUDENTS if args.qa else STUDENTS, start=1):
+            year_level = student.get('year_level', '1st Year')
             cursor.execute("SELECT id FROM student_users WHERE email = %s", (student['email'],))
             if cursor.fetchone():
                 print(f"[skip] {student['email']} already exists")
@@ -276,6 +318,9 @@ def main():
                 temp_control, old_student_id,
             ))
             applicant_id = cursor.lastrowid
+            if student.get('city') and student['city'] != 'Padre Garcia':
+                cursor.execute("UPDATE applicants SET permanent_address_city_municipality = %s WHERE applicant_id = %s",
+                               (student['city'], applicant_id))
 
             auth._assign_section_automatically(cursor, applicant_id, program_id, year_level)
 
@@ -283,8 +328,10 @@ def main():
             if not is_existing:
                 permanent_id = auth._assign_permanent_student_id(cursor, applicant_id, 'new')
 
-            cursor.execute("SELECT * FROM applicants WHERE applicant_id = %s", (applicant_id,))
-            fees_added = auth._auto_assign_fees(cursor, applicant_id, cursor.fetchone())
+            fees_added = 0
+            if not args.qa:
+                cursor.execute("SELECT * FROM applicants WHERE applicant_id = %s", (applicant_id,))
+                fees_added = auth._auto_assign_fees(cursor, applicant_id, cursor.fetchone())
 
             conn.commit()
             created.append((student['first_name'], student['last_name'], student['email'],
@@ -298,6 +345,10 @@ def main():
         print('\nCreated Enrolling students:')
         for first, last, email, kind, sid, fees in created:
             print(f"  {first} {last}  |  {kind:<8}  |  {email}  |  ID: {sid}  |  fees: {fees}")
+        if args.qa:
+            print('\nWhat to test with each (round 2026-12-C, report section QA):')
+            for s in QA_STUDENTS:
+                print(f"  {s['last_name']:<16} {s['city']:<13} {s['next']}")
         print(f"\nPassword for all students: {PASSWORD}")
     except Exception:
         conn.rollback()

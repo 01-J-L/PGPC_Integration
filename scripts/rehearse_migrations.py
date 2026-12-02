@@ -96,10 +96,28 @@ def apply_timed(conn):
     return timings
 
 
-def compare(before, after, label):
+def id_sets(cur, db, names):
+    """{table: set of primary-key values} for the tables a migration may ADD rows to."""
+    out = {}
+    for t in names:
+        cur.execute("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s "
+                    "AND CONSTRAINT_NAME = 'PRIMARY' ORDER BY ORDINAL_POSITION LIMIT 1", (db, t))
+        pk = cur.fetchone()
+        if pk:
+            cur.execute(f"SELECT `{pk[0]}` FROM `{db}`.`{t}`")
+            out[t] = {r[0] for r in cur.fetchall()}
+    return out
+
+
+def compare(before, after, label, growth=None):
     """Existing data must not change. A table that was already there but EMPTY (made earlier by the
     app's startup create_all, before its migration ran) may receive the migration's seed rows, and
-    a rollback may drop it again: no data is lost either way. Those cases are printed as notes."""
+    a rollback may drop it again: no data is lost either way. Those cases are printed as notes.
+
+    2026-12-C: `growth` = {table: (ids before, ids now)} for tables a pending migration DECLARES it
+    adds rows to ('adds_rows': a seed line, audit rows). There, every row that existed before
+    must still exist; added rows are printed as a note."""
+    growth = growth or {}
     problems = []
     for t, (rows, ids) in before.items():
         if t == 'schema_migrations':
@@ -110,7 +128,14 @@ def compare(before, after, label):
             else:
                 problems.append(f'{label}: table {t} disappeared')
         elif after[t] != (rows, ids):
-            if rows == 0:
+            if t in growth:
+                old_ids, new_ids = growth[t]
+                if old_ids <= new_ids:
+                    print(f'   note ({label}): {t}: {len(new_ids - old_ids)} row(s) added (declared by the migration), '
+                          f'all {len(old_ids)} existing rows kept')
+                    continue
+                problems.append(f'{label}: {t} lost {len(old_ids - new_ids)} existing row(s)')
+            elif rows == 0:
                 print(f'   note ({label}): empty table {t} now has {after[t][0]} row(s) (seed data)')
             else:
                 problems.append(f'{label}: {t} changed from {rows} rows to {after[t][0]} rows (or its ids changed)')
@@ -139,13 +164,19 @@ def main():
 
     conn = connect(target)
     todo = [m['id'] for m in pending(conn)]
+    grows = sorted({t for m in MIGRATIONS if m['id'] in todo for t in m.get('adds_rows', ()) if t in before})
+    ids_before = id_sets(cur, target, grows)
+
+    def growth():
+        now = id_sets(cur, target, grows)
+        return {t: (ids_before[t], now.get(t, set())) for t in ids_before}
     print(f'Pending: {", ".join(todo) or "none"}\n')
     problems = []
     timings = apply_timed(conn)
     for mid, secs in timings:
         print(f'  applied {mid:<40} {secs:8.2f}s')
     after = fingerprint(cur, target)
-    problems += compare(before, after, 'apply')
+    problems += compare(before, after, 'apply', growth())
     if pending(conn):
         problems.append('still pending after apply: ' + ', '.join(m['id'] for m in pending(conn)))
     print(f'\nNew tables: {", ".join(sorted(set(after) - set(before))) or "none"}')
@@ -175,10 +206,10 @@ def main():
             rc.execute("DELETE FROM schema_migrations WHERE id = %s", (m['id'],))
             rolled.append(m['id'])
         print(f'\nRolled back: {", ".join(rolled) or "none"}')
-        problems += compare(before, fingerprint(cur, target), 'rollback')
+        problems += compare(before, fingerprint(cur, target), 'rollback', growth())
         timings2 = apply_timed(conn)
         print(f'Re-applied: {", ".join(m for m, _ in timings2) or "none"}')
-        problems += compare(before, fingerprint(cur, target), 're-apply')
+        problems += compare(before, fingerprint(cur, target), 're-apply', growth())
 
     conn.close()
     if not args.keep:
