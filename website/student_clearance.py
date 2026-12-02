@@ -40,6 +40,8 @@ def office_for(code, label, kind, roles):
         return OFFICE_NAMES['registrar']
     if kind == 'payment':
         return OFFICE_NAMES['accounting']
+    if kind == 'down_payment':                 # 2026-12-C (CR-4)
+        return OFFICE_NAMES['cashier']
     for r in OFFICE_ORDER:
         if r in (roles or []) and r != 'admin':
             return OFFICE_NAMES[r]
@@ -67,6 +69,8 @@ def _hint(line, office):
     if kind == 'payment':
         return ('See the Accounting Office for your clearance.' if line['approvable']
                 else 'Pay the down payment at the Cashier.')
+    if kind == 'down_payment':
+        return 'Pay the down payment at the Cashier.'
     return 'Wait for the %s to approve.' % office
 
 
@@ -76,7 +80,7 @@ def clearance_view(lines, status, checked_in):
     Returns {'lines': [...], 'cleared', 'total', 'percent', 'state'}."""
     out = []
     for ln in lines:
-        automatic = ln['kind'] == 'regform' or (ln['kind'] == 'payment' and not ln['approvable'])
+        automatic = ln['kind'] in ('regform', 'down_payment') or (ln['kind'] == 'payment' and not ln['approvable'])
         if automatic:
             state = 'met' if ln['met'] else 'auto_pending'
         elif ln['met']:
@@ -91,7 +95,8 @@ def clearance_view(lines, status, checked_in):
                 'date': ln.get('approved_at') if state == 'approved' else None,
                 'reason': (ln.get('revoke_reason') or '').strip() if state == 'revoked' else None,
                 'detail': _clean(ln.get('detail')) if automatic else None,
-                'kind': ln['kind'], 'approvable': ln['approvable']}
+                'kind': ln['kind'], 'approvable': ln['approvable'],
+                'dp_state': ln.get('dp_state')}           # 2026-12-C: paid / deferred / partial / waiting
         item['what_to_do'] = _hint(item, office)
         out.append(item)
     total = len(out)
@@ -109,6 +114,18 @@ def clearance_view(lines, status, checked_in):
             'percent': int(round(100.0 * cleared / total)) if total else 0, 'state': state}
 
 
+def _student_dp_detail(dp):
+    """2026-12-C (CR-4): the Down Payment line as the student sees it - receipt no. and date when
+    paid, 'Deferred' (never 'Paid') under a deferral, and no staff name."""
+    from website.timeutil import fmt_date
+    if dp['state'] == 'paid':
+        return 'Paid \u20b1{:,.2f} \u2014 O.R. {}, {}'.format(dp['amount'], dp['receipt_number'] or 'none',
+                                                                fmt_date(dp['payment_date']))
+    if dp['state'] == 'deferred':
+        return 'Deferred (authorized financial exception) \u2014 this is not a payment.'
+    return dp['detail']
+
+
 def lines_from_checklist(cl):
     """Adapter: checkin.service.checklist() items -> clearance_view() input (no ORM objects)."""
     out = []
@@ -118,7 +135,9 @@ def lines_from_checklist(cl):
                     'roles': req.roles, 'approvable': i['approvable'], 'met': i['met'], 'required': i['required'],
                     'row_status': row.status if row is not None else None,
                     'approved_at': row.approved_at if (row is not None and i['approved']) else None,
-                    'revoke_reason': row.revoke_reason if row is not None else None, 'detail': i['detail']})
+                    'revoke_reason': row.revoke_reason if row is not None else None,
+                    'detail': _student_dp_detail(i['dp']) if i.get('dp') else i['detail'],
+                    'dp_state': i['dp']['state'] if i.get('dp') else None})
     return out
 
 

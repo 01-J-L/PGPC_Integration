@@ -150,6 +150,8 @@ def test_accounting_can_preclear_eligible_students_and_the_approval_is_kept(clie
 def test_empty_state_explains_applies_to(client, dbx, world, custom_line):
     dbx.x("UPDATE enrollment_checklist_requirements SET applies_to='existing' WHERE id=%s", (custom_line['id'],))
     dbx.x("UPDATE enrollment_checklist_requirements SET approver_roles='registrar,admin' WHERE code='payment'")
+    # 2026-12-C (CR-4): leave Accounting without its automatic Down Payment line for this scenario
+    dbx.x("UPDATE enrollment_checklist_requirements SET is_active=0 WHERE code='down_payment'")
     try:
         student_in(dbx, world, section='1A')                     # a NEW student: the line does not apply
         login_as(client, 'accounting', name='Acct One')
@@ -158,6 +160,7 @@ def test_empty_state_explains_applies_to(client, dbx, world, custom_line):
         assert 'Nothing is waiting for your approval' not in html or 'applies to' in html
     finally:
         dbx.x("UPDATE enrollment_checklist_requirements SET approver_roles='accounting,admin' WHERE code='payment'")
+        dbx.x("UPDATE enrollment_checklist_requirements SET is_active=1 WHERE code='down_payment'")
 
 
 def test_empty_state_when_no_line_is_assigned(client, dbx):

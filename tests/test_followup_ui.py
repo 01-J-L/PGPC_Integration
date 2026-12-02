@@ -105,8 +105,9 @@ def test_approvals_page_per_role(app, client, dbx, world, fees, accounting_line)
     s = finalized(client, dbx, world, enroll=False)
     login_as(client, 'cashier')
     page = client.get('/admin/enrollment-checkin/approvals').get_data(as_text=True)
-    # 2026-12 (G): wording of the empty state ("assigned to")
-    assert 'No checklist line is assigned to Cashier' in page
+    # 2026-12-C (CR-4): the Cashier now has the automatic Down Payment line (read-only, no button)
+    assert ('appr-%d-down_payment' % s['applicant_id']) in page and 'Auto \u2014 waiting' in page
+    assert '/items/down_payment/approve' not in page
     client.post('/admin/enrollment-checkin/%d/items/acct_docs_test/approve' % s['applicant_id'], data={'term_id': world['t1']})
     assert 'Only accounting' in flashes(client)
     login_as(client, 'registrar')

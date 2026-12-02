@@ -104,10 +104,13 @@ def browser():
     exe = _chrome()
     if exe is None:
         pytest.skip('PGPC_CHROME does not exist')
+    p = sync_api.sync_playwright().start()
     try:
-        p = sync_api.sync_playwright().start()
         b = p.chromium.launch(executable_path=exe or None, args=['--no-sandbox'])
     except Exception as e:                                   # no browser installed
+        # 2026-12-C: stop Playwright before skipping - a started-but-never-stopped instance leaves
+        # its asyncio loop running and every later sync Playwright test errors out
+        p.stop()
         pytest.skip('no Chromium for Playwright: %s' % e)
     yield b
     b.close()

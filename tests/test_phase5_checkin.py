@@ -72,7 +72,9 @@ def test_checklist_state_and_who_may_act(app, client, dbx, world, fees):
     fid = create(client, s, world['t1'])
     client.post('/admin/registration/forms/%d/finalize' % fid)
     st = state(app, s, world)
-    assert st['items'] == {'regform': (True, False), 'documents': (False, True), 'payment': (False, False)}
+    # 2026-12-C (CR-4): + the automatic, optional Down Payment line (never ticked by hand)
+    assert st['items'] == {'regform': (True, False), 'documents': (False, True), 'payment': (False, False),
+                           'down_payment': (False, False)}
     assert state(app, s, world, 'accounting')['items']['payment'] == (False, True)
     assert state(app, s, world, 'cashier')['items']['documents'] == (False, False)
 

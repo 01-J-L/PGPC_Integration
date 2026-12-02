@@ -372,3 +372,88 @@ def test_cr3_voucher_math_is_pure():
     assert credits == {1: D('6300'), 2: D('0')} and left == 0
     paid, left = allocate_group([(1, D('0')), (2, D('3200'))], {1: D('1000')})
     assert paid == {1: D('0'), 2: D('1000')} and left == 0                       # 3200 - 1000 = 2200 still owed
+
+
+# =============================================================================== CR-4
+APPROVALS = '/admin/enrollment-checkin/approvals'
+
+
+def _dp_line(app, s, world, term='t1'):
+    from website.checkin import service as checkin
+    from website.models import Applicant
+
+    def go():
+        cl = checkin.checklist(Applicant.query.get(s['applicant_id']), world[term], 'cashier')
+        return next(i for i in cl['items'] if i['req'].code == 'down_payment')
+    it = run(app, go)
+    return it['met'], it['dp']
+
+
+def test_cr4_down_payment_line_checks_itself_and_unchecks_on_reversal(app, client, dbx, world):
+    set_rate(app, world, 'resident', 300)
+    s = finalized_form(client, dbx, world, units=10)
+    met, dp = _dp_line(app, s, world)
+    assert not met and dp['state'] == 'waiting'
+    # nobody ticks it by hand
+    login_as(client, 'cashier', name='Cash One')
+    client.post('/admin/enrollment-checkin/%d/items/down_payment/approve' % s['applicant_id'], data={'term_id': world['t1']})
+    assert 'checked automatically' in flashes(client)
+    pid = down_payment(s, world, 1000)
+    rn = dbx.one("SELECT receipt_number, payment_date FROM payments WHERE id=%s", (pid,))
+    met, dp = _dp_line(app, s, world)
+    assert met and dp['state'] == 'paid' and dp['receipt_number'] == rn['receipt_number']
+    shown = rn['payment_date'].strftime('%m/%d/%Y')
+    assert rn['receipt_number'] in dp['detail'] and shown in dp['detail']
+    # every office sees it on Checklist Approvals (read-only), the registrar on the review page.
+    # OSA / Guidance / Secretary list a student through their own line: give them one for this test.
+    line = dbx.x("INSERT INTO enrollment_checklist_requirements (code, label, kind, approver_roles, applies_to, is_required, "
+                 "is_active, sort_order) VALUES (%s, 'Office clearance (test)', 'manual', 'osa,guidance,secretary', 'all', 0, 1, 90)",
+                 ('cr4_' + _uniq('o'),))
+    try:
+        for role in ('cashier', 'accounting', 'osa', 'guidance', 'secretary', 'registrar'):
+            login_as(client, role, name='Staff ' + role)
+            page = client.get(APPROVALS + '?approval_status=').get_data(as_text=True)
+            assert 'appr-%d-' % s['applicant_id'] in page, role
+            assert 'Down Payment: Paid' in page and rn['receipt_number'] in page, role
+    finally:
+        dbx.x("DELETE FROM enrollment_checklist_requirements WHERE id=%s", (line,))
+    login_as(client, 'registrar', name='Reg One')
+    page = client.get('/admin/enrollment-review/%d' % s['applicant_id']).get_data(as_text=True)
+    assert 'id="chk-down_payment"' in page and 'data-dp-state="paid"' in page and rn['receipt_number'] in page
+    # the student's own page
+    login_student(client, s['student_user_id'])
+    page = client.get('/student/clearance').get_data(as_text=True)
+    assert 'id="cl-down_payment"' in page and 'data-dp-state="paid"' in page and rn['receipt_number'] in page
+    # reversal un-checks it
+    run(app, lambda: fin().reverse_payment(A('Acct Two', 'accounting'), pid, 'Wrong student'))
+    met, dp = _dp_line(app, s, world)
+    assert not met and dp['state'] == 'waiting'
+
+
+def test_cr4_minimum_and_deferral_are_not_paid(app, client, dbx, world):
+    s = finalized_form(client, dbx, world, units=10)
+    run(app, lambda: fin().save_dp_requirement(A(*ACCT), world['t1'], 'student', '3000',
+                                               student_user_id=s['student_user_id']))
+    down_payment(s, world, 2000)
+    met, dp = _dp_line(app, s, world)
+    assert not met and dp['state'] == 'partial' and '3,000.00' in dp['detail']
+    run(app, lambda: fin().create_financial_exception(A(*ACCT), s['applicant_id'], world['t1'], 'deferred_payment',
+                                                      '1000', 'Balance deferred until the 15th by agreement'))
+    met, dp = _dp_line(app, s, world)
+    assert met and dp['state'] == 'deferred' and dp['label'] == 'Deferred' and 'Paid' not in dp['detail']
+    assert 'Acct One' in dp['detail'] and 'deferred until the 15th' in dp['detail']
+    login_student(client, s['student_user_id'])
+    page = client.get('/student/clearance').get_data(as_text=True)
+    assert 'data-dp-state="deferred"' in page and 'Acct One' not in page          # no staff name to students
+
+
+def test_cr4_a_previous_term_down_payment_never_counts(app, client, dbx, world):
+    s = finalized_form(client, dbx, world, units=10)
+    down_payment(s, world, 1000)
+    assert _dp_line(app, s, world)[0]
+    dbx.x("UPDATE academic_terms SET is_active = (id = %s)", (world['t2'],))
+    try:
+        met, dp = _dp_line(app, s, world, term='t2')
+        assert not met and dp['state'] == 'waiting'
+    finally:
+        dbx.x("UPDATE academic_terms SET is_active = (id = %s)", (world['t1'],))

@@ -1897,6 +1897,44 @@ def valid_down_payment(student_user_id, term_id):
     return dict(row) if row else None
 
 
+def down_payment_checklist_state(student_user_id, term_id):
+    """2026-12-C (CR-4): the 'Down Payment' line of the enrollment checklist - computed, never
+    ticked by hand. Only a down payment of THIS academic term counts (an earlier term's never
+    does); a reversed one does not count (the line un-checks). When Accounting set a minimum
+    (required_down_payment) the payment must reach it. A deferral (financial exception) does not
+    block the line but is shown as 'Deferred' with who/why - never as 'Paid'.
+    Returns {'state': paid|partial|deferred|waiting, 'met', 'label', 'detail', 'amount', 'required',
+             'receipt_number', 'payment_date', 'payment_id', 'deferral'}."""
+    out = {'state': 'waiting', 'met': False, 'label': 'Waiting', 'detail': '', 'amount': None, 'required': None,
+           'receipt_number': None, 'payment_date': None, 'payment_id': None, 'deferral': None}
+    req = required_down_payment(student_user_id, term_id)
+    out['required'] = money(req['amount']) if req else None
+    dp = valid_down_payment(student_user_id, term_id)
+    if dp is not None:
+        row = _q("SELECT receipt_number, payment_date FROM payments WHERE id = :p", p=dp['payment_id']).mappings().first()
+        out.update(amount=money(dp['amount']), payment_id=dp['payment_id'],
+                   receipt_number=row['receipt_number'] if row else None, payment_date=row['payment_date'] if row else None)
+    paid_enough = dp is not None and (out['required'] is None or out['amount'] >= out['required'])
+    deferral = active_deferral(student_user_id, term_id)
+    when = ''
+    if dp is not None:
+        from website.timeutil import fmt_date
+        when = ' — O.R. %s, %s' % (out['receipt_number'] or 'none', fmt_date(out['payment_date']))
+    if paid_enough:
+        out.update(state='paid', met=True, label='Paid', detail='Paid %s%s' % (peso(out['amount']), when))
+    elif deferral is not None:
+        out.update(state='deferred', met=True, label='Deferred', deferral=deferral,
+                   detail='Deferred (%s #%s) by %s: %s' % (deferral['label'].lower(), deferral['id'], deferral['by'],
+                                                          deferral.get('reason') or ''))
+    elif dp is not None:
+        out.update(state='partial', label='Below minimum',
+                   detail='%s paid of the %s minimum%s' % (peso(out['amount']), peso(out['required']), when))
+    else:
+        out['detail'] = ('Waiting for the down payment (minimum %s).' % peso(out['required']) if out['required']
+                         else 'Waiting for the down payment.')
+    return out
+
+
 def held_down_payments(student_user_id, term_id):
     """Down payments of the term still waiting for the tuition fee (reversed ones excluded)."""
     rows = DownPayment.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id, status='held') \

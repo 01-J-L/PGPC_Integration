@@ -25,13 +25,16 @@
             <tr class="align-top" id="appr-{{ r.applicant.applicant_id }}-{{ it.req.code }}">
                 {% if loop.first %}<td class="px-4 py-2 font-medium text-gray-900" rowspan="{{ r['items']|length }}">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}
                     <div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div>
-                    {% if r.applicant.application_status != 'Enrolling' %}<span class="inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">{{ r.applicant.application_status }}</span>{% endif %}</td>
+                    {% if r.applicant.application_status != 'Enrolling' %}<span class="inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">{{ r.applicant.application_status }}</span>{% endif %}
+                    {#- 2026-12-C (CR-4): the Down Payment line, read-only, for every office -#}
+                    {% set dpi = r.cl['items']|selectattr('dp')|first %}
+                    {% if dpi %}<div class="mt-1 text-[11px] font-normal {{ 'text-green-700' if dpi.dp.state == 'paid' else ('text-amber-700' if dpi.dp.state == 'deferred' else 'text-gray-500') }}" data-dp-state="{{ dpi.dp.state }}">Down Payment: {{ dpi.dp.label }}{% if dpi.dp.state == 'paid' %} &middot; O.R. {{ dpi.dp.receipt_number or 'none' }}, {{ dpi.dp.payment_date|ph_date }}{% endif %}</div>{% endif %}</td>
                 <td class="px-3 py-2" rowspan="{{ r['items']|length }}">{{ r.applicant.program_choice }}<div class="text-xs text-gray-500">{{ r.applicant.enrollment_year_level or '' }}</div></td>{% endif %}
                 <td class="px-3 py-2">{{ it.req.label }}{% if not it.required %} <span class="text-xs text-gray-500">(optional)</span>{% endif %}
                     <div class="text-xs {{ 'text-green-700' if it.met else 'text-gray-500' }}">{{ it.detail }}{% if it.approved and it.by %}{% if it.detail %} &middot; {% endif %}Approved by {{ it.by }}{% endif %}</div></td>
                 <td class="px-4 py-2 text-right whitespace-nowrap">
                     {% if not it.can_act %}
-                    <span class="inline-block text-xs px-2 py-1 rounded {{ 'bg-green-50 text-green-800' if it.met else 'bg-gray-100 text-gray-700' }}" title="Met automatically from the payments under the current payment policy ({{ r.cl.policy.mode }}). Only 'Accounting clearance' lets an office approve it by hand.">{{ auto_status(it) }}</span>
+                    <span class="inline-block text-xs px-2 py-1 rounded {{ 'bg-green-50 text-green-800' if it.met else 'bg-gray-100 text-gray-700' }}" title="{{ 'Checked automatically when the Cashier records the down payment of the term.' if it.dp else 'Met automatically from the payments under the current payment policy (' ~ r.cl.policy.mode ~ '). Only \'Accounting clearance\' lets an office approve it by hand.' }}">{{ auto_status(it) }}</span>
                     {% elif it.approved %}
                     <form method="POST" action="{{ url_for('checkin.revoke_item', applicant_id=r.applicant.applicant_id, code=it.req.code) }}"
                           onsubmit="var x = prompt('Reason for revoking “{{ it.req.label|e }}”:'); if (!x) return false; this.reason.value = x; return true;">

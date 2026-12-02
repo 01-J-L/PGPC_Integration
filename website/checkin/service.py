@@ -21,7 +21,9 @@ OVERRIDE_ROLES = ('registrar',)
 OVERRIDE_REASON_MIN = 10
 ADMISSION_ROLES = ('admin', 'registrar', 'accounting', 'cashier', 'guidance', 'osa', 'secretary')
 KINDS = {'manual': 'Approved by an office', 'regform': 'Registration form finalized (automatic)',
-         'payment': 'Enrollment payment policy (automatic)'}
+         'payment': 'Enrollment payment policy (automatic)',
+         # 2026-12-C (CR-4): checked automatically from the term's down payment (cashier)
+         'down_payment': 'Down payment of the term (automatic)'}
 APPLIES = {'all': 'All students', 'new': 'New students only', 'existing': 'Existing students only'}
 CHECKIN_STATUSES = ('Enrolling', 'Enrolled')
 # 2026-12 (G): Accounting may pre-clear students who have not submitted the enrollment form yet
@@ -35,6 +37,8 @@ def norm_role(role):
 
 def auto_status(item):
     """Read-only label for a line the office cannot tick by hand (payment computed from payments)."""
+    if item.get('dp'):
+        return 'Auto \u2014 %s' % item['dp']['label'].lower()
     if item['met']:
         return 'Auto \u2014 met'
     return 'Auto \u2014 waiting for down payment'
@@ -48,6 +52,9 @@ def line_notice(req, policy_mode, role=None):
                 "approve it when the policy is 'Accounting clearance'." % policy_mode)
     if req.kind == 'regform':
         return 'Met automatically when the registration form is finalized; no office approves it by hand.'
+    if req.kind == 'down_payment':
+        return ('Checked automatically when the Cashier records the down payment of the term (and un-checked when it is '
+                'reversed); no office ticks it by hand.')
     return None
 
 
@@ -213,6 +220,7 @@ def checklist(applicant, term_id, actor_role=None):
     rows = {i.requirement_id: i for i in EnrollmentChecklistItem.query.filter_by(
         student_user_id=applicant.student_user_id, academic_term_id=term_id).all()}
     items, blockers = [], []
+    dp_state = None
     for req in requirements():
         if req.applies_to != 'all' and req.applies_to != kind:
             continue
@@ -226,6 +234,9 @@ def checklist(applicant, term_id, actor_role=None):
         elif req.kind == 'payment':
             met = bool(pol_ok)
             detail = pol_why
+        elif req.kind == 'down_payment':
+            dp_state = finance.down_payment_checklist_state(applicant.student_user_id, term_id)
+            met, detail = dp_state['met'], dp_state['detail']
         else:
             met = approved
             detail = (row.notes or '') if approved else (
@@ -236,6 +247,7 @@ def checklist(applicant, term_id, actor_role=None):
         # hand (payment line outside 'Accounting clearance'); such lines are shown read-only.
         mine = actor_role is not None and actor_role in req.roles and req.kind != 'regform'
         items.append({
+            'dp': dp_state if req.kind == 'down_payment' else None,
             'req': req, 'met': met, 'required': req.is_required, 'detail': detail, 'row': row,
             'approved': approved, 'approvable': approvable, 'mine': mine,
             'can_act': approvable and mine,
@@ -275,6 +287,8 @@ def _check_can_act(actor, req, applicant, term_id):
         raise CheckinError('Only %s can approve "%s".' % (' or '.join(req.roles), req.label))
     if req.kind == 'regform':
         raise CheckinError('"%s" is met automatically when the registration form is finalized.' % req.label)
+    if req.kind == 'down_payment':
+        raise CheckinError('"%s" is checked automatically when the Cashier records the down payment.' % req.label)
     if req.kind == 'payment':
         from website.finance import service as finance
         if finance.get_policy()['mode'] != 'clearance':
@@ -904,7 +918,7 @@ def save_requirement(actor, data, requirement_id=None):
 # 2026-11 audit (3.4): delete / archive checklist lines
 # ---------------------------------------------------------------------------
 
-BUILT_IN_CODES = ('regform', 'documents', 'payment', 'dean', 'president')
+BUILT_IN_CODES = ('regform', 'documents', 'payment', 'dean', 'president', 'down_payment')
 
 
 def requirement_usage(req):

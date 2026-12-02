@@ -72,6 +72,10 @@ tailwind.config = { theme: { extend: { colors: { primary: '#1e40af', secondary: 
                                 {% if ln.date %}<p class="text-xs text-gray-500 mt-1">{{ ln.date.strftime('%b %d, %Y') }}</p>{% endif %}
                             {% elif ln.state == 'revoked' %}
                                 <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-red-100 text-red-800">⚠️ Returned</span>
+                            {% elif ln.state == 'met' and ln.dp_state == 'deferred' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800" data-dp-state="deferred">⏸ Deferred</span>
+                            {% elif ln.state == 'met' and ln.dp_state == 'paid' %}
+                                <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-800" data-dp-state="paid">✅ Paid</span>
                             {% elif ln.state == 'met' %}
                                 <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-green-100 text-green-800">✅ Automatic</span>
                             {% elif ln.state == 'auto_pending' %}
