@@ -35,6 +35,10 @@
         .info .lbl.r { text-align: right; padding-right: 4px; }
         .info .val { border-bottom: 1px solid #000; min-height: 11pt; padding: 0 3px; font-weight: bold; white-space: nowrap; overflow: hidden; }
         .info .val.c { text-align: center; }
+        /* 2026-12-C (CR-8): Irregular students are marked in the header, in the empty cell right above
+           the Year & Section value (the official grid is unchanged); regular forms print nothing extra */
+        .info .cls { display: inline-block; border: 1.5px solid #e00000; color: #e00000; font-weight: bold; font-size: 8pt;
+                     letter-spacing: .6px; padding: 0 5px; line-height: 11pt; }
         .body { display: flex; gap: 0.1in; margin-top: 0.08in; }
         table.cor { border-collapse: collapse; width: 5.55in; table-layout: fixed; }
         table.cor th { border: 1px solid #000; border-bottom-width: 2px; font-size: 8.5pt; padding: 4px 3px; }
@@ -114,7 +118,7 @@
     <div class="info">
         <div class="lbl">Student No.:</div><div class="val">{{ official.student_number(a) }}</div><div></div><div></div><div></div>
         <div class="lbl r">Date:</div><div class="val c">{{ (f.finalized_at or f.created_at).strftime('%m/%d/%Y') if (f.finalized_at or f.created_at) }}</div>
-        <div class="lbl">Name:</div><div class="val" style="grid-column: span 2">{{ official.full_name(a) }}</div><div></div><div></div>
+        <div class="lbl">Name:</div><div class="val" style="grid-column: span 2">{{ official.full_name(a) }}</div><div></div><div style="text-align:center">{% if f.classification == 'Irregular' %}<span class="cls" id="regform-irregular">IRREGULAR</span>{% endif %}</div>
         <div class="lbl r">A.Y:</div><div class="val c">{{ f.term.year_name }}</div>
         <div class="lbl">Course:</div><div class="val" style="grid-column: span 2; font-size: 7.8pt">{{ official.course_name(f.program) }}</div>
         <div class="lbl r">Year &amp; Section:</div><div class="val c">{{ f.section.name if f.section else '' }}</div>
@@ -139,7 +143,7 @@
                     {#- 2026-12: Tuition separately, every other assessment fee by name, Other Charges subtotal.
                         `breakdown` = official_form.fee_breakdown(the official assessment items). -#}
                     {% set bd = breakdown if breakdown is defined and breakdown else official.fee_breakdown(fees) %}
-                    {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">0.00</td></tr>{% endfor %}
+                    {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">{{ '—' if tuition_missing else '0.00' }}</td></tr>{% endfor %}
                     {% if bd.other_rows %}
                     <tr class="grp"><td>Other Assessment Fees:</td><td class="amt"></td></tr>
                     {% for desc, amt in bd.other_rows %}<tr class="oth" data-fee="other"><td class="d">{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}

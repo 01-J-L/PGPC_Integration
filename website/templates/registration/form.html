@@ -20,7 +20,7 @@
             <div class="col-span-2"><dt class="text-gray-500">Student</dt><dd class="font-semibold text-gray-900">{{ a.last_name }}, {{ a.first_name }} {{ a.middle_name or '' }}</dd></div>
             <div><dt class="text-gray-500">Student no.</dt><dd class="font-medium">{{ a.old_student_id or a.control_number or '—' }}</dd></div>
             <div><dt class="text-gray-500">Control no.</dt><dd class="font-medium">{{ f.control_number or 'Not yet assigned' }}</dd></div>
-            <div class="col-span-2"><dt class="text-gray-500">Program</dt><dd class="font-medium">{{ f.program.title }}</dd></div>
+            <div class="col-span-2"><dt class="text-gray-500">Program</dt><dd class="font-medium">{{ f.program.title }}{% if f.classification == 'Irregular' %} <span class="ml-1 inline-block align-middle px-2 py-0.5 rounded border-2 border-red-600 text-red-700 text-xs font-bold tracking-wide" id="regform-irregular">IRREGULAR</span>{% endif %}</dd></div>
             <div><dt class="text-gray-500">Level</dt><dd class="font-medium">{{ years.get(f.year_level) }} &middot; {{ semesters.get(f.semester) }}</dd></div>
             <div><dt class="text-gray-500">Academic year</dt><dd class="font-medium">{{ f.term.year_name }}</dd></div>
             <div class="col-span-2"><dt class="text-gray-500">Curriculum</dt><dd class="font-medium"><a class="hover:underline" href="{{ url_for('curriculum.version_detail', version_id=f.curriculum_version_id) }}">{{ f.curriculum.name }}</a></dd></div>

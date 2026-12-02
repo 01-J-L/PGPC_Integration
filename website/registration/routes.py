@@ -332,7 +332,8 @@ def _render_print(f):
     if ea is not None and ea.items:
         # 2026-12: the official figures, read from the ledger exactly as finance.summary() totals them
         items, provisional = finance.term_fee_items(ea), False
-        tuition_missing = None
+        tuition_missing = None if any(finance.is_tuition(d) for d, _ in items) else \
+            (finance.unit_tuition_for_form(f)['message'] or 'No Tuition Fee on the assessment')
     else:
         # draft (or not yet assessed): the fees Accounting's rules will charge, marked provisional
         try:
