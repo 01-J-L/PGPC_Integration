@@ -51,7 +51,7 @@ def queue():
     term = service.active_term()
     f = cfilters.read_filters(request.args)
     rows = service.queue(term, filters=f) if term else []
-    page = cfilters.paginate(rows, request.args.get('page'), request.args.get('per_page') or 100)
+    page = cfilters.paginate(rows, request.args.get('page'), request.args.get('per_page') or 10)
     return render_template('checkin/queue.html', rows=page['rows'], page=page, term=term, f=f,
                            state=f['checklist_status'], q=f['q'], opts=cfilters.options(service.filter_option_rows()),
                            active_page='checkin_queue')
@@ -71,7 +71,7 @@ def approvals():
     search = f['q']
     include_eligible = request.args.get('include_eligible') == '1'
     all_rows = service.approvals_for(role, term, filters=f, include_eligible=include_eligible) if term else []
-    page = cfilters.paginate(all_rows, request.args.get('page'), request.args.get('per_page') or 100)
+    page = cfilters.paginate(all_rows, request.args.get('page'), request.args.get('per_page') or 10)
     rows = page['rows']
     lines = [r for r in service.requirements() if service.norm_role(role) in r.roles and r.kind != 'regform']
     # 2026-12 (G): an empty page always says why

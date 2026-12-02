@@ -83,7 +83,7 @@ def index():
     shown = load_only(Applicant.applicant_id, Applicant.student_user_id, Applicant.first_name, Applicant.last_name,
                       Applicant.old_student_id, Applicant.control_number, Applicant.program_choice,
                       Applicant.enrollment_year_level, Applicant.application_status)
-    forms_page = {'rows': [], 'page': 1, 'pages': 1, 'per_page': 100, 'total': 0, 'first': 0, 'last': 0}
+    forms_page = {'rows': [], 'page': 1, 'pages': 1, 'per_page': 10, 'total': 0, 'first': 0, 'last': 0}
     counts = {}
     missing_page = dict(forms_page)
     if term_id:
@@ -101,7 +101,7 @@ def index():
                              func.concat(Applicant.last_name, ', ', Applicant.first_name).like(like),
                              func.concat(Applicant.first_name, ' ', Applicant.last_name).like(like)))
         total = q.order_by(None).count()
-        forms_page = page_window(total, request.args.get('page'), request.args.get('per_page') or 100)
+        forms_page = page_window(total, request.args.get('page'), request.args.get('per_page') or 10)
         forms_page['rows'] = q.order_by(Applicant.last_name, Applicant.first_name, RegistrationForm.id) \
             .offset(forms_page['offset']).limit(forms_page['per_page']).all()
         ids = [f.id for f in forms_page['rows']]
@@ -125,9 +125,9 @@ def index():
                                func.concat(Applicant.last_name, ', ', Applicant.first_name).like(like),
                                func.concat(Applicant.first_name, ' ', Applicant.last_name).like(like)))
         mtotal = mq.order_by(None).count()
-        missing_page = page_window(mtotal, request.args.get('mpage'), 100)
+        missing_page = page_window(mtotal, request.args.get('mpage'), 10)
         missing_page['rows'] = mq.order_by(Applicant.last_name, Applicant.first_name) \
-            .offset(missing_page['offset']).limit(100).all()
+            .offset(missing_page['offset']).limit(missing_page['per_page']).all()
     return render_template('registration/index.html', forms=forms_page['rows'], forms_page=forms_page, line_counts=counts,
                            missing=missing_page['rows'], missing_page=missing_page, terms=terms, term_id=term_id,
                            status=status, program_id=program_id, q=search, programs=Program.query.order_by(Program.program_code).all(),

@@ -374,7 +374,10 @@
         if (e.target.name === 'bc_resolution') send('preview').then(show);
     });
     $('bc_select_all').addEventListener('click', function () {
-        var shown = boxes().filter(function (b) { return b.closest('tr').style.display !== 'none'; });
+        var shown = boxes().filter(function (b) {
+            var tr = b.closest('tr');
+            return tr.style.display !== 'none' && !tr.classList.contains('pg-hide');
+        });
         var all = shown.every(function (b) { return b.checked; });
         shown.forEach(function (b) { b.checked = !all; });
         count();

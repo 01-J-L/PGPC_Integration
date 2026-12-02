@@ -10,7 +10,7 @@ import re
 FILTER_KEYS = ('program', 'year_level', 'academic_year', 'semester', 'section', 'enrollment_status', 'checklist_status',
                'approval_status', 'student_type', 'q')
 UNASSIGNED = 'none'
-PAGE_SIZES = (25, 50, 100)
+PAGE_SIZES = (10, 25, 50, 100)
 
 
 def read_filters(args):

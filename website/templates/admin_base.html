@@ -1002,7 +1002,7 @@
                 selectAllCheckbox.addEventListener('change', () => {
                     rowCheckboxes.forEach(cb => {
                         const tr = cb.closest('tr');
-                        if (tr && tr.style.display !== 'none') { cb.checked = selectAllCheckbox.checked; }
+                        if (tr && tr.style.display !== 'none' && !tr.classList.contains('pg-hide')) { cb.checked = selectAllCheckbox.checked; }
                     });
                     updateBulkActionsBar();
                 });
@@ -1402,6 +1402,7 @@
         });
     </script>
 
+    <script src="{{ url_for('static', filename='js/table-pagination.js') }}"></script>
 </body>
 
 </html>

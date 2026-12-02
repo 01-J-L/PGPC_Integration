@@ -118,3 +118,5 @@ def test_items_and_pagination():
     assert p['rows'] == list(range(100, 130)) and p['pages'] == 2 and p['first'] == 101 and p['last'] == 130
     assert F.paginate([], 5, 'x')['page'] == 1
     assert F.paginate(list(range(10)), 99, 25)['page'] == 1
+    # Admin lists page 10 rows at a time by default.
+    assert F.paginate(list(range(30)), 1, None)['per_page'] == 10
