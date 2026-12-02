@@ -12,10 +12,12 @@
     .meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 16px; border: 1px solid #333; padding: 8px 10px; margin-bottom: 10px; }
     .meta div { font-size: 9.5pt; } .meta b { display: inline-block; min-width: 92px; }
     .course { font-size: 12pt; font-weight: bold; text-align: center; margin: 0 0 8px; }
-    table { width: 100%; border-collapse: collapse; }
+    /* 2026-12-C (CR-9): the enrollment control-number column was removed; fixed widths so the six columns fill A4 */
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    td { overflow-wrap: anywhere; }
     th, td { border: 1px solid #555; padding: 4px 6px; text-align: left; vertical-align: top; }
     th { background: #e5e7eb; font-size: 8.5pt; text-transform: uppercase; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    td.n { width: 30px; text-align: right; }
+    td.n { text-align: right; }
     thead { display: table-header-group; } tr { page-break-inside: avoid; }
     .foot { display: flex; justify-content: space-between; margin-top: 28px; font-size: 9pt; }
     .sign { text-align: center; min-width: 200px; } .sign .line { border-top: 1px solid #111; margin-top: 30px; padding-top: 2px; }
@@ -41,7 +43,8 @@
         <div><b>Students:</b> {{ students|length }}{% if section.max_students %} / {{ section.max_students }}{% endif %}</div>
     </div>
     <table>
-        <thead><tr><th>#</th><th>Student No.</th><th>Student Name</th><th>Sex</th><th>Type</th><th>Control No.</th><th>Status</th></tr></thead>
+        <colgroup><col style="width:6%"><col style="width:19%"><col style="width:45%"><col style="width:7%"><col style="width:11%"><col style="width:12%"></colgroup>
+        <thead><tr><th>#</th><th>Student No.</th><th>Student Name</th><th>Sex</th><th>Type</th><th>Status</th></tr></thead>
         <tbody>
         {% for s in students %}
             <tr><td class="n">{{ loop.index }}</td>
@@ -49,10 +52,9 @@
                 <td>{{ s.last_name|upper }}, {{ s.first_name }}{% if s.middle_name %} {{ s.middle_name[:1] }}.{% endif %}</td>
                 <td>{{ (s.sex or '')[:1] }}</td>
                 <td>{{ s.enrollment_student_type or '' }}</td>
-                <td>{{ s.enrollment_control_number or '' }}</td>
                 <td>{{ s.application_status }}</td></tr>
         {% else %}
-            <tr><td colspan="7" style="text-align:center;padding:14px;">No {{ statuses|join(' / ')|lower }} students in this section.</td></tr>
+            <tr><td colspan="6" style="text-align:center;padding:14px;">No {{ statuses|join(' / ')|lower }} students in this section.</td></tr>
         {% endfor %}
         </tbody>
     </table>
