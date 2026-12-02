@@ -40,22 +40,38 @@ CURRICULUM = [  # code, units, year, sem
     ('C 301', 3, 3, 1), ('C 302', 3, 3, 1),
 ]
 
+# 2026-12-C (CR-1/CR-2): Tuition = units on the Reg Form x Accounting's rate per unit (Tuition per
+# Unit), no longer a fee rule. Every term of this curriculum is 6 units (2 subjects x 3), so the
+# tuition is 6 x the academic year's rate: 2026-2027 P1,250/unit = P7,500; 2027-2028 P1,400 = P8,400
+# (the 2027-2028 rate goes up). The other fees stay fee rules.
+RATES = {'2026-2027': 1250, '2027-2028': 1400}
+UNITS = 6
 # Accounting's fee rules: (academic year, semester, year level) -> [(description, amount)]
 FEES = {
     ('2026-2027', '1st Semester', '1st Year'): [('Tuition Fee', 7500), ('Registration Fee', 500),
                                                 ('Miscellaneous Fee', 1000), ('Laboratory Fee', 500)],
-    ('2026-2027', '1st Semester', '2nd Year'): [('Tuition Fee', 8000), ('Registration Fee', 500),
+    ('2026-2027', '1st Semester', '2nd Year'): [('Tuition Fee', 7500), ('Registration Fee', 500),
                                                 ('Miscellaneous Fee', 1200)],
     ('2026-2027', '2nd Semester', '1st Year'): [('Tuition Fee', 7500), ('Miscellaneous Fee', 1000),
                                                 ('Laboratory Fee', 500)],
-    ('2026-2027', '2nd Semester', '2nd Year'): [('Tuition Fee', 8000), ('Miscellaneous Fee', 1200)],
+    ('2026-2027', '2nd Semester', '2nd Year'): [('Tuition Fee', 7500), ('Miscellaneous Fee', 1200)],
     # new academic year: fees go up
-    ('2027-2028', '1st Semester', '1st Year'): [('Tuition Fee', 8000), ('Registration Fee', 600),
+    ('2027-2028', '1st Semester', '1st Year'): [('Tuition Fee', 8400), ('Registration Fee', 600),
                                                 ('Miscellaneous Fee', 1100)],
-    ('2027-2028', '1st Semester', '2nd Year'): [('Tuition Fee', 8500), ('Registration Fee', 600),
+    ('2027-2028', '1st Semester', '2nd Year'): [('Tuition Fee', 8400), ('Registration Fee', 600),
                                                 ('Miscellaneous Fee', 1100), ('Laboratory Fee', 700)],
-    ('2027-2028', '1st Semester', '3rd Year'): [('Tuition Fee', 9000), ('Miscellaneous Fee', 1100)],
+    ('2027-2028', '1st Semester', '3rd Year'): [('Tuition Fee', 8400), ('Miscellaneous Fee', 1100)],
 }
+assert all(dict(v)['Tuition Fee'] == UNITS * RATES[k[0]] for k, v in FEES.items())
+
+
+def add_rates(client, ay):
+    """Accounting sets the tuition per unit of an academic year (both residencies, all programs)."""
+    for res in ('resident', 'non_resident'):
+        client.post('/accounting/enrollment-finance/tuition-per-unit/add', data={
+            'residency': res, 'rate_per_unit': str(RATES[ay]), 'academic_year': ay, 'semester': 'All',
+            'program_id': S['pid']})
+        assert 'saved' in flashes(client), (ay, res)
 
 
 def total(key):
@@ -67,6 +83,7 @@ def tuition(key):
 
 
 S = {}          # state shared by the ordered steps of this module
+KEEP_TUITION_RATES = True       # the rates of test_01 / test_13 serve every later step (removed at the end)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -138,12 +155,14 @@ def verify(client, payment_id):
 
 
 def charge(st, desc, term_key):
-    """Charge id of `desc` in the student's official assessment of the term."""
+    """Charge id of `desc` in the student's official assessment of the term. 'Tuition Fee' finds the
+    unit tuition ('Tuition Fee (6 units x P1,250.00)')."""
+    op, val = ('LIKE', 'Tuition Fee (%%') if desc == 'Tuition Fee' else ('=', desc)
     return S['db'].one("""SELECT a.id FROM assessments a
                           JOIN enrollment_assessment_items i ON i.assessment_id = a.id
                           JOIN enrollment_assessments e ON e.id = i.enrollment_assessment_id
-                          WHERE e.student_user_id=%s AND e.academic_term_id=%s AND a.description=%s""",
-                       (st['student_user_id'], S['terms'][term_key], desc))['id']
+                          WHERE e.student_user_id=%%s AND e.academic_term_id=%%s AND a.description %s %%s""" % op,
+                       (st['student_user_id'], S['terms'][term_key], val))['id']
 
 
 def ledger_snapshot(st):
@@ -230,6 +249,8 @@ def check_term_figures(client, st, term_key, fee_key, payments, remaining, previ
     assert sm['remaining'] == D(remaining), (term_key, sm['remaining'], remaining)
     # each fee exactly once on the official assessment
     descs = [d for d, _ in sm['tuition_items'] + sm['other_items']]
+    assert sm['tuition_items'][0][0] == 'Tuition Fee (%d units \u00d7 \u20b1%s)' % (UNITS, format(RATES[fee_key[0]], ',.2f'))
+    descs = ['Tuition Fee' if d.startswith('Tuition Fee (') else d for d in descs]
     assert sorted(descs) == sorted(d for d, _ in FEES[fee_key]), descs
     # RegForm (registrar print) shows every fee and the same total
     as_role(client, 'registrar', 'Reg Lifecycle')
@@ -286,6 +307,7 @@ def world():
          "'enrollment_require_payment_verification')")
     if prev_active:
         db.x("UPDATE academic_terms SET is_active = (id = %s)", (prev_active['id'],))
+    db.x("DELETE FROM tuition_unit_rates WHERE program_id=%s", (S['pid'],))
     db.close()
 
 
@@ -307,14 +329,22 @@ def test_01_accounting_sets_up_fees_and_down_payment_policy(client):
             client.post('/cashier/batch-assessment', data={
                 'description': desc, 'amount': amount, 'academic_year': ay, 'semester': sem,
                 'course': S['title'], 'year_level': yl, 'scope': 'All'})
-            assert 'created' in flashes(client), (desc, yl)
+            msg = flashes(client)
+            if desc == 'Tuition Fee':                        # 2026-12-C (CR-2): refused, set per unit instead
+                assert 'Tuition is computed from units' in msg, msg
+                continue
+            assert 'created' in msg, (desc, yl)
+    add_rates(client, '2026-2027')
     n = S['db'].one("SELECT COUNT(*) n FROM batch_assessments_log WHERE course=%s AND is_active=1", (S['title'],))['n']
-    assert n == 7
+    assert n == 5
     # a cashier cannot change fees
     as_role(client, 'cashier', CASH)
     client.post('/cashier/batch-assessment', data={'description': 'Tuition Fee', 'amount': 1, 'academic_year': '2026-2027',
                                                    'semester': '1st Semester', 'course': S['title'], 'year_level': '3rd Year', 'scope': 'All'})
-    assert S['db'].one("SELECT COUNT(*) n FROM batch_assessments_log WHERE course=%s", (S['title'],))['n'] == 7
+    assert S['db'].one("SELECT COUNT(*) n FROM batch_assessments_log WHERE course=%s", (S['title'],))['n'] == 5
+    client.post('/accounting/enrollment-finance/tuition-per-unit/add', data={'residency': 'resident', 'rate_per_unit': '1',
+                                                                            'academic_year': '2026-2027', 'program_id': S['pid']})
+    assert 'Only accounting' in flashes(client)
     # policy: verified minimum down payment of ₱3,000 for the term
     as_role(client, 'accounting', ACCT)
     client.post('/accounting/enrollment-finance/policy', data={'mode': 'minimum', 'min_down_payment': '3000',
@@ -442,7 +472,7 @@ def test_04_cashier_collects_t1_partial_full_reversal_revision(client):
     check_term_figures(client, ben, 'T1', kb, payments=7000, remaining=total(kb) - 7000 + 1000, previous=1000)
     S['ben_t1_left'] = total(kb) - 7000
     # allocation: Tuition first, then the other fees in Accounting's order
-    rows = {r['description']: r['amount_paid'] for r in db.q(
+    rows = {('Tuition Fee' if r['description'].startswith('Tuition Fee (') else r['description']): r['amount_paid'] for r in db.q(
         "SELECT a.description, a.amount_paid FROM assessments a JOIN enrollment_assessment_items i ON i.assessment_id=a.id "
         "JOIN enrollment_assessments e ON e.id=i.enrollment_assessment_id WHERE e.student_user_id=%s AND e.academic_term_id=%s",
         (ben['student_user_id'], S['terms']['T1']))}
@@ -476,6 +506,8 @@ def test_06_registrar_opens_t2(client):
         if (ay, sem) != ('2026-2027', '2nd Semester'):
             continue
         for desc, amount in rows:
+            if desc == 'Tuition Fee':          # the 2026-2027 rate per unit covers every semester of the year
+                continue
             client.post('/cashier/batch-assessment', data={'description': desc, 'amount': amount, 'academic_year': ay,
                                                            'semester': sem, 'course': S['title'], 'year_level': yl, 'scope': 'All'})
             assert 'created' in flashes(client), (desc, yl)
@@ -620,16 +652,19 @@ def test_13_admin_adds_and_opens_the_new_academic_year(client):
         if ay != '2027-2028':
             continue
         for desc, amount in rows:
+            if desc == 'Tuition Fee':
+                continue
             client.post('/cashier/batch-assessment', data={'description': desc, 'amount': amount, 'academic_year': ay,
                                                            'semester': sem, 'course': S['title'], 'year_level': yl, 'scope': 'All'})
             assert 'created' in flashes(client), (desc, yl, ay)
-    # and edits the 2026-2027 1st-year Tuition rule WITHOUT a reason: finalized T1 must not move
-    rule = db.one("SELECT * FROM batch_assessments_log WHERE course=%s AND target_year='2026-2027' AND semester='1st Semester' "
-                  "AND year_level='1st Year' AND description='Tuition Fee'", (S['title'],))
-    client.post('/cashier/batch-assessment/edit/%d' % rule['id'], data={
-        'description': 'Tuition Fee', 'amount': '9999', 'academic_year': '2026-2027', 'semester': '1st Semester',
-        'course': S['title'], 'year_level': '1st Year', 'scope': 'All'})
-    flashes(client)
+    add_rates(client, '2027-2028')
+    # and raises the 2026-2027 rate per unit to P9,999 (with a reason): finalized T1 and T2 must not move
+    rate = db.one("SELECT id FROM tuition_unit_rates WHERE academic_year='2026-2027' AND residency='resident' "
+                  "AND program_id=%s AND is_active=1", (S['pid'],))
+    client.post('/accounting/enrollment-finance/tuition-per-unit/%d/edit' % rate['id'], data={
+        'residency': 'resident', 'rate_per_unit': '9999', 'academic_year': '2026-2027', 'semester': 'All',
+        'program_id': S['pid'], 'reason': 'Lifecycle test: late rate change'})
+    assert 'Rate updated' in flashes(client)
     client.post('/accounting/enrollment-finance/down-payment-requirements?term_id=%d' % S['terms']['T3'],
                 data={'scope': 'term', 'amount': '3500', 'reason': 'Down payment 2027-2028'})
     as_role(client, 'admin', 'Admin Lifecycle')
@@ -710,7 +745,7 @@ def test_17_history_is_preserved_across_the_academic_year():
             assert now['items'][:len(before['items'])] == before['items'], (n, term)
             assert now['payments'][:len(before['payments'])] == before['payments'], (n, term)
             assert now['eas'][:len(before['eas'])] == before['eas'], (n, term)
-    # Ana's T1 still at the original ₱7,500 tuition though the rule is now ₱9,999
+    # Ana's T1 still at the original ₱7,500 tuition though the 2026-2027 rate is now ₱9,999 per unit
     sm = summary(S['ana'], 'T1')
     assert sm['tuition'] == D('7500.00') and sm['remaining'] == 0
     assert summary(S['ana'], 'T2')['total_assessment'] == S['t2_summaries']['ana']['total_assessment']

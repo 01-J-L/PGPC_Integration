@@ -352,11 +352,23 @@ def _rate_redirect():
     return redirect(url_for('finance.tuition_rates'))
 
 
+def _rate_denied():
+    """None when the caller may change rates; otherwise the response: not signed in as staff -> the
+    login page; staff without the right (cashier) -> back to the read-only page with a message."""
+    role = session.get('user_role')
+    if role in service.TUITION_RATE_ROLES:
+        return None
+    if role not in TUITION_RATE_VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+    return _rate_redirect()
+
+
 @finance.route('/tuition-per-unit/add', methods=['POST'])
 def add_tuition_rate():
-    if session.get('user_role') not in service.TUITION_RATE_ROLES:
-        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
-        return _rate_redirect()
+    denied = _rate_denied()
+    if denied:
+        return denied
     try:
         r = service.create_tuition_rate(_actor(), request.form)
         db.session.commit()
@@ -369,9 +381,9 @@ def add_tuition_rate():
 
 @finance.route('/tuition-per-unit/<int:rate_id>/edit', methods=['POST'])
 def edit_tuition_rate(rate_id):
-    if session.get('user_role') not in service.TUITION_RATE_ROLES:
-        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
-        return _rate_redirect()
+    denied = _rate_denied()
+    if denied:
+        return denied
     try:
         service.update_tuition_rate(_actor(), rate_id, request.form, request.form.get('reason'))
         db.session.commit()
@@ -383,10 +395,12 @@ def edit_tuition_rate(rate_id):
     return _rate_redirect()
 
 
-@finance.route('/tuition-per-unit/<int:rate_id>/<any(activate, deactivate):action>', methods=['POST'])
+@finance.route('/tuition-per-unit/<int:rate_id>/<action>', methods=['POST'])
 def toggle_tuition_rate(rate_id, action):
-    if session.get('user_role') not in service.TUITION_RATE_ROLES:
-        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+    denied = _rate_denied()
+    if denied:
+        return denied
+    if action not in ('activate', 'deactivate'):
         return _rate_redirect()
     try:
         service.set_tuition_rate_active(_actor(), rate_id, action == 'activate', request.form.get('reason'))
@@ -400,9 +414,9 @@ def toggle_tuition_rate(rate_id, action):
 
 @finance.route('/tuition-per-unit/apply-missing', methods=['POST'])
 def apply_missing_tuition():
-    if session.get('user_role') not in service.TUITION_RATE_ROLES:
-        flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
-        return _rate_redirect()
+    denied = _rate_denied()
+    if denied:
+        return denied
     active = AcademicTerm.query.filter_by(is_active=True).first()
     if active is None:
         flash('There is no active academic term.', 'warning')

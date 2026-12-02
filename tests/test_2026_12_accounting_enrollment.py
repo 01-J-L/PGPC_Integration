@@ -501,7 +501,8 @@ def test_normal_check_in_with_complete_approvals_records_no_override(app, client
 # Phase 6: Accounting fee management
 # ---------------------------------------------------------------------------
 
-RULE = {'description': 'Tuition Fee', 'total_amount': '1500.00', 'academic_year': '2026-2027', 'semester': '1st Semester',
+# 2026-12-C (CR-2): tuition is no longer a fee rule, so the generic fee-rule checks use another fee
+RULE = {'description': 'Laboratory Fee', 'total_amount': '1500.00', 'academic_year': '2026-2027', 'semester': '1st Semester',
         'course': '', 'year_level': '1st Year', 'scope': ''}
 
 
@@ -527,7 +528,9 @@ def test_fee_rule_validation_duplicates_and_roles(app, client, dbx, world, fee_n
     with pytest.raises(E, match='already set up'):
         run(app, lambda: fin().create_fee_rule(A(*ACCT), rule))
     with pytest.raises(E, match='already set up'):                  # same fee, spelled differently / "All" blank
-        run(app, lambda: fin().create_fee_rule(A(*ACCT), dict(rule, description='tuition fee', scope='All')))
+        run(app, lambda: fin().create_fee_rule(A(*ACCT), dict(rule, description='laboratory fee', scope='All')))
+    with pytest.raises(E, match='Tuition is computed from units'):          # CR-2
+        run(app, lambda: fin().create_fee_rule(A(*ACCT), dict(rule, description='Tuition Fee')))
     rid2, _ = run(app, lambda: fin().create_fee_rule(A(*ACCT), dict(rule, academic_year='2027-2028')))   # another year: ok
     assert rid2 != rid
     row = dbx.one("SELECT * FROM batch_assessments_log WHERE id=%s", (rid,))
@@ -562,23 +565,29 @@ def test_editing_a_fee_never_silently_changes_a_finalized_assessment(app, client
     s = student_in(dbx, world, section='1A')
     finalize(client, dbx, s, world)
     enroll_and_assess(dbx, s, world['t1'])
-    tuition = charge(dbx, s, 'Tuition test')['id']
-    pay(app, s, tuition, '1000')
-    edit = {'description': 'Tuition test', 'amount': '3200.00', 'semester': '1st Semester', 'course': world['title'],
+    # 2026-12-C (CR-2): a tuition rule can no longer be edited at all; the same protection is
+    # checked on another fee (Misc test, P1,200.25)
+    edit_t = {'description': 'Tuition test', 'amount': '3200.00', 'semester': '1st Semester', 'course': world['title'],
+              'year_level': '1st Year', 'scope': 'All', 'academic_year': 'All'}
+    with pytest.raises(fin().FinanceError, match='Tuition is computed from units'):
+        run(app, lambda: fin().update_fee_rule(A(*ACCT), fees['tuition'], edit_t))
+    misc = charge(dbx, s, 'Misc test')['id']
+    pay(app, s, misc, '1000')
+    edit = {'description': 'Misc test', 'amount': '1500.00', 'semester': '1st Semester', 'course': world['title'],
             'year_level': '1st Year', 'scope': 'All', 'academic_year': 'All'}
-    out = run(app, lambda: fin().update_fee_rule(A(*ACCT), fees['tuition'], edit))
+    out = run(app, lambda: fin().update_fee_rule(A(*ACCT), fees['misc'], edit))
     assert out['assessed_unchanged'] == 1 and out['assessed_adjusted'] == 0
-    assert charge(dbx, s, 'Tuition test')['balance'] == Decimal('2000.50')       # unchanged
-    out = run(app, lambda: fin().update_fee_rule(A(*ACCT), fees['tuition'], edit, 'Board approved the new rate'))
+    assert charge(dbx, s, 'Misc test')['balance'] == Decimal('200.25')          # unchanged
+    out = run(app, lambda: fin().update_fee_rule(A(*ACCT), fees['misc'], edit, 'Board approved the new rate'))
     assert out['assessed_adjusted'] == 1
-    assert charge(dbx, s, 'Tuition test')['balance'] == Decimal('2200.00')
+    assert charge(dbx, s, 'Misc test')['balance'] == Decimal('500.00')
     sm = summary(app, s, world['t1'])
-    assert sm['total_assessment'] == Decimal('4400.25')
+    assert sm['total_assessment'] == Decimal('4500.50')
     ea = dbx.one("SELECT total_assessment FROM enrollment_assessments WHERE student_user_id=%s", (s['student_user_id'],))
-    assert ea['total_assessment'] == Decimal('4400.25')                         # assessment total kept in step
+    assert ea['total_assessment'] == Decimal('4500.50')                         # assessment total kept in step
     log = dbx.one("SELECT details FROM finance_audit_log WHERE action='adjust_charge' AND applicant_id=%s", (s['applicant_id'],))
     d = json.loads(log['details'])
-    assert d['amount_before'] == '3000.50' and d['amount_after'] == '3200.00' and 'Board approved' in d['reason']
+    assert d['amount_before'] == '1200.25' and d['amount_after'] == '1500.00' and 'Board approved' in d['reason']
 
 
 def test_adjust_charge_rules_and_route(app, client, dbx, world, fees):

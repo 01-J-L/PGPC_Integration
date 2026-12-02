@@ -1627,6 +1627,33 @@ def unit_tuition_for_form(form):
     return out
 
 
+def estimated_unit_tuition(student_user_id, applicant, term):
+    """Before the Reg Form exists: units of the regular curriculum load (the student's curriculum
+    version, else the program's default for new students) for the student's year level and the
+    term's semester x the matching rate per unit. None when no rate, curriculum or load is found."""
+    from website.models import CurriculumSubject, CurriculumVersion, Program, StudentCurriculum
+    from website.sections.year_rules import year_number
+    from website.sections.progression import sem_code
+    program = Program.query.filter_by(title=(applicant.program_choice or '').strip()).first()
+    if program is None:
+        return None
+    rate = tuition_rate_for(term.year_name, term.semester, program.id, residency_of(applicant))
+    year, sem = year_number(applicant.enrollment_year_level), sem_code(term.semester)
+    if rate is None or not year or not sem:
+        return None
+    sc = StudentCurriculum.query.filter_by(student_user_id=student_user_id, ended_at=None) \
+        .order_by(StudentCurriculum.id.desc()).first()
+    version_id = sc.curriculum_version_id if sc else None
+    if version_id is None:
+        v = CurriculumVersion.query.filter_by(program_id=program.id, is_default_for_new=True).first()
+        version_id = v.id if v else None
+    if version_id is None:
+        return None
+    units = sum((Decimal(str(cs.units)) for cs in CurriculumSubject.query.filter_by(
+        curriculum_version_id=version_id, year_level=int(year), semester=int(sem)).all()), Decimal('0'))
+    return unit_tuition_amount(units, rate['rate_per_unit']) if units > 0 else None
+
+
 def unit_tuition_item(ea):
     """The unit-based tuition item of a term assessment, or None."""
     return next((i for i in (ea.items if ea else []) if i.rate_per_unit is not None), None)
@@ -1865,6 +1892,11 @@ def tuition_ceiling(student_user_id, applicant_id, term):
         app = db.session.get(Applicant, applicant_id)
         if app is None:
             return None, None
+        # 2026-12-C (CR-1): no Reg Form yet - the regular curriculum load of the student's year and
+        # semester x the rate per unit is the most the down payment may be
+        est = estimated_unit_tuition(student_user_id, app, term)
+        if est is not None:
+            return est, 'tuition per unit (regular load)'
         rules = fee_rules_for(term.semester, app.program_choice, YEAR_LABELS.get(year_number(app.enrollment_year_level)),
                               residency_of(app) == 'resident', academic_year=term.year_name)
     tuition = sum((money(r['amount']) for r in rules if is_tuition(r['description'])), Decimal('0.00'))

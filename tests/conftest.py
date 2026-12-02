@@ -140,10 +140,13 @@ class DB:
 
 
 @pytest.fixture(autouse=True)
-def _no_tuition_rates_leak():
+def _no_tuition_rates_leak(request):
     """2026-12-C: a tuition-per-unit rate applies to every later assessment, so no test may leave one
-    behind (older tests set their tuition with flat fee rules)."""
+    behind (older tests set their tuition with flat fee rules). A module whose ordered steps share
+    rates (KEEP_TUITION_RATES = True) removes its own rates at the end of the module."""
     yield
+    if getattr(request.module, 'KEEP_TUITION_RATES', False):
+        return
     d = DB()
     try:
         d.x("DELETE FROM tuition_unit_rates")

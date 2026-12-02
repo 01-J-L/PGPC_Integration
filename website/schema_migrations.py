@@ -296,7 +296,7 @@ def _deactivate_tuition_fee_rules(cur):
 DOWN_PAYMENT_LINE = ('down_payment', 'Down Payment',
                      "Checked automatically when the Cashier records this term's enrollment down payment "
                      "(at least the required minimum). Un-checked when it is reversed. A deferral shows as Deferred.",
-                     'down_payment', 'cashier,accounting', 'all', 0, 1, 25)
+                     'down_payment', 'cashier', 'all', 0, 1, 25)
 
 
 def down_payment_line_sql():

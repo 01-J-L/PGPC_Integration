@@ -28,9 +28,14 @@ DISPLAY_DATE = '%m/%d/%Y'
 INPUT_DATE = '%Y-%m-%d'                              # <input type="date"> value
 
 
+def _utc_now():
+    """The real clock (UTC). Tests replace this to simulate e.g. 07:30 in Manila = 23:30 UTC the day before."""
+    return datetime.now(timezone.utc)
+
+
 def now_ph():
     """Current Manila date-time, naive (what the DATETIME columns hold)."""
-    return datetime.now(PH_TZ).replace(tzinfo=None)
+    return _utc_now().astimezone(PH_TZ).replace(tzinfo=None)
 
 
 def today_ph():

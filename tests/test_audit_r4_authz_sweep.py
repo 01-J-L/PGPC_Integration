@@ -39,6 +39,9 @@ STUDENT_GET = PUBLIC_GET | {
     'views.my_receipt',            # 2026-12: the seeded student's OWN receipt (other students: test_2026_12_master)
     'auth.view_student_grades', 'auth.edit_application_page', 'auth.student_form_draft',
     'student_registration.my_form', 'student_registration.my_forms',
+    # 2026-12-C: student pages added by the 2026-12 enrollment flow (E, H) but never listed here, so the
+    # sweep already failed on main. Both read the student from the session only (query ids ignored).
+    'student_clearance.clearance', 'auth.student_shift_sections',
 }
 # POSTs that may legitimately change a table for that caller
 ALLOWED_WRITES = {
