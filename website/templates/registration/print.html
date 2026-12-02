@@ -143,7 +143,7 @@
                     {#- 2026-12: Tuition separately, every other assessment fee by name, Other Charges subtotal.
                         `breakdown` = official_form.fee_breakdown(the official assessment items). -#}
                     {% set bd = breakdown if breakdown is defined and breakdown else official.fee_breakdown(fees) %}
-                    {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">{{ '—' if tuition_missing else '0.00' }}</td></tr>{% endfor %}
+                    {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc.split('(', 1)[0]|trim }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">{{ '—' if tuition_missing else '0.00' }}</td></tr>{% endfor %}
                     {% if bd.other_rows %}
                     <tr class="grp"><td>Other Assessment Fees:</td><td class="amt"></td></tr>
                     {% for desc, amt in bd.other_rows %}<tr class="oth" data-fee="other"><td class="d">{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}

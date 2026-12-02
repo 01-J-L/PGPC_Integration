@@ -289,7 +289,8 @@ def test_cr2_reg_form_preview_shows_the_computed_tuition_line(app, client, dbx, 
     login_as(client, 'registrar', name='Reg One')
     fid = create(client, s, world['t1'])                               # draft, 8 units
     html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
-    assert 'Tuition Fee (8 units × ₱300.00)' in html and '2,400.00' in html and '5,600.00' in html
+    assert 'Tuition Fee' in html and '2,400.00' in html and '5,600.00' in html
+    assert '(8 units × ₱300.00)' not in html
 
 
 # =============================================================================== CR-3
