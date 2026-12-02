@@ -169,7 +169,9 @@
             display: flex;
             font-size: 10px;
         }
-        .data-nature { width: 50%; padding-left: 5px; font-weight: bold; }
+        /* 2026-12-C (CR-6): the nature of collection wraps inside its own column, never into the next */
+        .data-nature { width: 50%; padding-left: 5px; padding-right: 4px; font-weight: bold; box-sizing: border-box;
+                       overflow-wrap: anywhere; overflow: hidden; max-height: 6em; }
         .data-code { width: 20%; text-align: center; }
         .data-amount { width: 30%; text-align: right; padding-right: 5px; font-weight: bold;}
 
@@ -338,7 +340,7 @@
                 <!-- Data (Overlay) -->
                 <div class="table-data-row">
                     <div class="data-nature uppercase">
-                        {{ payment.assessment.description if payment.assessment else 'School Fees' }}
+                        {{ payment.print_label or (payment.assessment.description if payment.assessment else 'School Fees') }}
                         {% if payment.remark %}
                         <br><span style="font-weight: normal; font-size: 9px;">({{ payment.remark }})</span>
                         {% endif %}

@@ -194,4 +194,7 @@ def test_receipt_names_the_down_payment(app, client, dbx, world, fees):
     r = client.get('/cashier/print-receipt/%d' % pid)
     assert r.status_code == 200
     page = r.get_data(as_text=True)
-    assert 'Enrollment Down Payment - 2026-2027 1st Semester' in page and 'Deductible from Tuition Fee.' in page
+    # 2026-12-C (CR-6): the pre-printed form prints the SHORT label (the long text overlapped the next
+    # field); the full description stays in the database, on screen (tooltip) and on the full receipt
+    assert re.search(r'id="rcpt-desc"[^>]*>\s*Enrollment DP \u2013 AY 2026-27 1st Sem\s*<', page)
+    assert 'title="Enrollment Down Payment - 2026-2027 1st Semester"' in page

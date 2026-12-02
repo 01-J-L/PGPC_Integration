@@ -17,7 +17,7 @@
         .title h2 { font-size: 16px; margin: 0; text-transform: uppercase; letter-spacing: 1px; }
         table { width: 100%; border-collapse: collapse; font-size: 13px; }
         th { text-align: left; color: #4b5563; font-weight: 600; width: 34%; padding: 6px 0; vertical-align: top; }
-        td { padding: 6px 0; }
+        td { padding: 6px 0; overflow-wrap: anywhere; }   /* 2026-12-C (CR-6): long lines wrap in their cell */
         .amount { font-size: 22px; font-weight: 700; }
         .note { margin-top: 12px; font-size: 12px; background: #eef2ff; border: 1px solid #c7d2fe; padding: 8px 10px; }
         .reprint { position: absolute; top: 40px; right: 40px; border: 2px solid #b91c1c; color: #b91c1c; font-weight: 700;
@@ -27,7 +27,9 @@
         .sign div { border-top: 1px solid #111; padding-top: 4px; min-width: 220px; text-align: center; }
         .bar { max-width: 720px; margin: 16px auto 0; display: flex; gap: 8px; }
         .bar a, .bar button { font-size: 13px; padding: 6px 12px; border: 1px solid #9ca3af; background: #fff; border-radius: 4px; cursor: pointer; text-decoration: none; color: #111; }
-        @media print { body { background: #fff; } .bar { display: none; } .sheet { border: 0; margin: 0; } }
+        /* A4, Letter or legal: the sheet takes the printable width instead of a fixed 720 px + padding */
+        @page { margin: 12mm; }
+        @media print { body { background: #fff; } .bar { display: none; } .sheet { border: 0; margin: 0; max-width: none; padding: 0; } }
     </style>
 </head>
 <body>

@@ -2598,8 +2598,11 @@ def print_receipt(payment_id):
         from website.curriculum.service import Actor as _Actor
         rd = _fin.receipt_data(payment_id)
         if rd:
-            payment['fee_description'] = rd['description']
-            payment['remark'] = rd['note'] if rd['payment'].get('dp_term_id') else None
+            # 2026-12-C (CR-6): the short print label ('Enrollment DP \u2013 AY 2026-27 1st Sem') so the
+            # nature-of-collection text stays inside its box; the full description stays on screen
+            payment['fee_description'] = rd['print_label']
+            payment['full_description'] = rd['description']
+            payment['remark'] = None
         _fin.log_receipt_print(_Actor(session.get('user_name'), session.get('user_role')), payment_id, 'preprinted form')
         _db.session.commit()
 

@@ -25,6 +25,11 @@
             font-weight: bold; color: #000; z-index: 10;
             line-height: 1; white-space: nowrap;
         }
+        /* 2026-12-C (CR-6): long text never runs into the next field. Each long field gets a box
+           (up to the field to its right, or the paper edge) and is clipped inside it: the
+           nature of collection may wrap to two lines, a name ends with an ellipsis. */
+        .data-field.boxed { overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+        .data-field.wrap2 { white-space: normal; overflow-wrap: anywhere; line-height: 1.15; max-height: 2.35em; }
 
         .no-print { position: fixed; top: 20px; right: 20px; display: flex; gap: 10px; z-index: 100; }
         .btn { padding: 12px 24px; border-radius: 6px; border: none; font-size: 14px; font-weight: bold; cursor: pointer; text-decoration: none; font-family: sans-serif; }
@@ -49,6 +54,14 @@
         <button onclick="window.print()" class="btn btn-print">Print to Form</button>
     </div>
 
+    {#- 2026-12-C (CR-6): widths of the long fields, from the saved layout (percent positions) -#}
+    {%- macro pct(v, default) -%}{{ (v|replace('%', '')|float) if (v is string and v.strip().endswith('%')) else default }}{%- endmacro -%}
+    {%- set desc_left = pct(layout.dragDesc.left_pos, 15)|float -%}
+    {%- set amount_left = pct(layout.dragAmount.left_pos, 70)|float -%}
+    {%- set same_row = (layout.dragDesc.top_pos == layout.dragAmount.top_pos) -%}
+    {%- set desc_w = (amount_left - desc_left - 2) if (same_row and amount_left > desc_left + 10) else (97 - desc_left) -%}
+    {%- set name_w = 97 - pct(layout.dragName.left_pos, 15)|float -%}
+    {%- set words_w = 97 - pct(layout.dragWords.left_pos, 15)|float -%}
     <div class="receipt-paper">
         {% if bg_file %}<img src="{{ url_for('static', filename='images/uploads/' + bg_file) }}" id="receipt-bg" alt="">{% endif %}
         {#- Round 2 (5.2): no logo / institutional header on the receipt output; the
@@ -61,11 +74,11 @@
             {{ payment.payment_date|ph_date }}
         </div>
 
-        <div class="data-field" style="top: {{ layout.dragName.top_pos }}; left: {{ layout.dragName.left_pos }}; font-size: {{ layout.dragName.font_size }};">
+        <div class="data-field boxed" id="rcpt-name" style="top: {{ layout.dragName.top_pos }}; left: {{ layout.dragName.left_pos }}; font-size: {{ layout.dragName.font_size }}; max-width: {{ name_w }}%;">
             {{ payment.last_name | upper }}, {{ payment.first_name | upper }}{% if payment.student_number %} ({{ payment.student_number }}){% endif %}
         </div>
 
-        <div class="data-field" style="top: {{ layout.dragDesc.top_pos }}; left: {{ layout.dragDesc.left_pos }}; font-size: {{ layout.dragDesc.font_size }};">
+        <div class="data-field boxed wrap2" id="rcpt-desc" title="{{ payment.full_description or payment.fee_description }}" style="top: {{ layout.dragDesc.top_pos }}; left: {{ layout.dragDesc.left_pos }}; font-size: {{ layout.dragDesc.font_size }}; width: {{ desc_w }}%;">
             {{ payment.fee_description }} {{ '(' ~ payment.remark ~ ')' if payment.remark else '' }}
         </div>
 
@@ -77,7 +90,7 @@
             {{ "{:,.2f}".format(payment.amount_paid) }}
         </div>
 
-        <div class="data-field" style="top: {{ layout.dragWords.top_pos }}; left: {{ layout.dragWords.left_pos }}; font-size: {{ layout.dragWords.font_size }};">
+        <div class="data-field boxed wrap2" id="rcpt-words" style="top: {{ layout.dragWords.top_pos }}; left: {{ layout.dragWords.left_pos }}; font-size: {{ layout.dragWords.font_size }}; width: {{ words_w }}%;">
             {{ payment.amount_paid | to_words }}
         </div>
 

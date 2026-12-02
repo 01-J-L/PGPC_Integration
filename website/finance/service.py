@@ -1453,6 +1453,28 @@ def down_payment_description(year_name, semester):
     return ('%s - %s %s' % (DOWN_PAYMENT_REMARK, (year_name or '').strip(), (semester or '').strip())).strip()
 
 
+def down_payment_print_label(year_name, semester):
+    """2026-12-C (CR-6): the SHORT label printed on the pre-printed receipt, e.g.
+    'Enrollment DP \u2013 AY 2026-27 1st Sem'. The full description (down_payment_description) stays
+    in the database and on every screen. Pure."""
+    y = (year_name or '').strip()
+    m = re.fullmatch(r'(\d{4})-(\d{2})(\d{2})', y)
+    year = '%s-%s' % (m.group(1), m.group(3)) if m else y
+    sem = (semester or '').strip()
+    sem = re.sub(r'(?i)\bsemester\b', 'Sem', sem)
+    return ('Enrollment DP \u2013 AY %s %s' % (year, sem)).strip()
+
+
+def receipt_print_label(row):
+    """What the nature-of-collection box of a pre-printed receipt shows (short, fits the box)."""
+    if row.get('dp_term_id') and row.get('dp_year'):
+        return down_payment_print_label(row['dp_year'], row['dp_semester'])
+    desc = payment_description(row)
+    if row.get('category_method') != 'Voucher' and is_tuition(desc) and '(' in desc:
+        return desc.split('(', 1)[0].strip()          # 'Tuition Fee (21 units x P300.00)' -> 'Tuition Fee'
+    return desc
+
+
 def payment_description(row):
     """One consistent description for a payment row of payment_rows() (pages, receipts, reports)."""
     if row.get('dp_term_id') and row.get('dp_year'):
@@ -2979,6 +3001,7 @@ def receipt_data(payment_id):
               'Verified' if row.get('verification') == 'verified' else 'Recorded (for verification)')
     prints = int(_q("SELECT COUNT(*) FROM finance_audit_log WHERE action = 'receipt_print' AND payment_id = :p", p=payment_id).scalar() or 0)
     return {'payment': row, 'student': dict(app), 'academic_year': year, 'semester': sem, 'description': row['description'],
+            'print_label': receipt_print_label(row),
             'fee_category': category, 'note': note, 'status': status, 'amount': money(row['amount_paid']),
             'reference': 'PAY-%06d' % row['id'], 'print_count': prints, 'is_reprint': prints > 0,
             'student_user_id': app['student_user_id']}
