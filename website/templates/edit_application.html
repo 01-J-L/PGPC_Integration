@@ -4,6 +4,18 @@
 
 {% block style %}
 <style>
+  /* 2026-12-C (CR-10): step buttons on phones (360-430 px). base.html loads Bootstrap 5, whose
+     p-*, gap-*, flex utilities are !important, so these use class names Bootstrap does not define.
+     < 640 px: buttons stack full width (primary action on top), at least 44 px tall, labels wrap;
+     >= 640 px: one row, Previous left and Next / Update right, as before. */
+  .appedit-actions { display: flex; flex-direction: column-reverse; align-items: stretch; margin-top: 2rem; row-gap: 0.75rem; column-gap: 0.75rem; }
+  .appedit-actions > .appedit-btn { width: 100%; min-height: 44px; white-space: normal; line-height: 1.25; text-align: center;
+                                    padding: 0.625rem 1rem; box-sizing: border-box; max-width: 100%; }
+  @media (min-width: 640px) {
+    .appedit-actions { flex-direction: row; justify-content: space-between; align-items: center; }
+    .appedit-actions.appedit-end { justify-content: flex-end; }
+    .appedit-actions > .appedit-btn { width: auto; padding: 0.5rem 1.5rem; }
+  }
   /* Styles from new_student.html for stepper and form layout */
   :where([class^="ri-"])::before {
     content: "\f3c2";
@@ -403,14 +415,14 @@
                     </div>
                     <p id="photoUploadStatus" class="text-sm text-gray-700 text-center mb-2">Current 2x2 Photo</p>
                     <input type="file" id="photoInput" name="photo" accept="image/*" class="hidden" />
-                    <button type="button" id="uploadPhotoBtn" class="bg-primary text-white px-4 py-2 rounded-button text-sm whitespace-nowrap">Upload New Photo</button>
+                    <button type="button" id="uploadPhotoBtn" class="bg-primary text-white px-4 py-2 rounded-button text-sm whitespace-nowrap" style="min-height:44px">Upload New Photo</button>
                     <div id="photoToast" class="fixed bottom-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white text-sm z-50 transform transition-transform duration-300 translate-y-full hidden"></div>
                   </div>
                 </div>
               </div>
-              <div class="mt-8 flex justify-end">
+              <div class="appedit-actions appedit-end">
                 <button type="button" id="nextToStep2"
-                  class="bg-primary text-white px-6 py-2 rounded-button font-medium whitespace-nowrap">Next: Family
+                  class="appedit-btn bg-primary text-white rounded-button font-medium">Next: Family
                   Details</button>
               </div>
             </div>
@@ -468,12 +480,12 @@
                       value="{{ application.guardian_contact_number or '' }}"></div>
                 </div>
               </div>
-              <div class="mt-8 flex justify-between">
+              <div class="appedit-actions">
                 <button type="button" id="backToStep1"
-                  class="border border-gray-300 text-gray-700 px-6 py-2 rounded-button font-medium whitespace-nowrap">Previous:
+                  class="appedit-btn border border-gray-300 text-gray-700 bg-white rounded-button font-medium">Previous:
                   Personal Information</button>
                 <button type="button" id="nextToStep3"
-                  class="bg-primary text-white px-6 py-2 rounded-button font-medium whitespace-nowrap">Next: Education &
+                  class="appedit-btn bg-primary text-white rounded-button font-medium">Next: Education &
                   Documents</button>
               </div>
             </div>
@@ -566,12 +578,12 @@
                   </div>
                 </div>
               </div>
-              <div class="mt-8 flex justify-between">
+              <div class="appedit-actions">
                 <button type="button" id="backToStep2"
-                  class="border border-gray-300 text-gray-700 px-6 py-2 rounded-button font-medium whitespace-nowrap">Previous:
+                  class="appedit-btn border border-gray-300 text-gray-700 bg-white rounded-button font-medium">Previous:
                   Family Details</button>
                 <button id="submitApplication"
-                  class="bg-primary text-white px-6 py-2 rounded-button font-medium whitespace-nowrap"
+                  class="appedit-btn bg-primary text-white rounded-button font-medium"
                   type="submit">Update Application</button>
               </div>
             </div>

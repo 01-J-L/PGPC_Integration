@@ -2,7 +2,7 @@
 {% block title %}{{ 'Edit' if step else 'Add' }} Admission Step{% endblock %}
 {% block page_title %}{{ 'Edit' if step else 'Add' }} Admission Step{% endblock %}
 {% block content %}
-<form method="POST" class="bg-white p-8 rounded-lg shadow-md max-w-2xl mx-auto space-y-6">
+<form method="POST" class="bg-white p-8 rounded-lg shadow-md max-w-2xl mx-auto space-y-6 admform">
     <div>
         <label class="block text-sm font-medium text-gray-700">Step Number</label>
         <input type="number" name="step_number" value="{{ step.step_number if step else '' }}" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm">
@@ -15,9 +15,18 @@
         <label class="block text-sm font-medium text-gray-700">Description</label>
         <textarea name="description" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm">{{ step.description if step else '' }}</textarea>
     </div>
-    <div class="flex justify-end space-x-3">
-        <a href="{{ url_for('auth.admin_manage_admission') }}" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-md">Cancel</a>
-        <button type="submit" class="px-4 py-2 bg-primary text-white rounded-md">Save</button>
+    {#- 2026-12-C (CR-10): same mobile rule as the edit form (class names Bootstrap does not define) -#}
+    <div class="admform-actions">
+        <a href="{{ url_for('auth.admin_manage_admission') }}" class="admform-btn bg-gray-200 text-gray-700 rounded-md">Cancel</a>
+        <button type="submit" class="admform-btn bg-primary text-white rounded-md">Save</button>
     </div>
 </form>
+<style>
+    .admform-actions { display: flex; flex-direction: column-reverse; row-gap: 0.75rem; column-gap: 0.75rem; }
+    .admform-actions > .admform-btn { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 100%;
+                                      padding: 0.5rem 1rem; box-sizing: border-box; text-align: center; }
+    @media (max-width: 639px) { .admform { padding: 1rem !important; } }
+    @media (min-width: 640px) { .admform-actions { flex-direction: row; justify-content: flex-end; }
+                                .admform-actions > .admform-btn { width: auto; } }
+</style>
 {% endblock %}
