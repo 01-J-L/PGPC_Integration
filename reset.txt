@@ -28,3 +28,37 @@ Then log in and check:
 - Admin → Manage Content — CMS content still there.
 - Admin → System User Management — your users still there.
 - Applicant/student lists should be empty.
+
+
+
+
+--------------------------------
+
+cd /var/www/pgpc/PGPC_Integration
+set -a; source .env; set +a
+
+# preview
+MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
+SELECT id, description, amount, target_year, semester, course, year_level, scope,
+       COALESCE(is_active,1) AS active
+FROM batch_assessments_log ORDER BY id;"
+
+# delete unused (or swap in the DELETE FROM batch_assessments_log; line)
+MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
+DELETE FROM batch_assessments_log
+WHERE id NOT IN (SELECT batch_id FROM assessments WHERE batch_id IS NOT NULL);"
+
+cd /var/www/pgpc/PGPC_Integration
+set -a; source .env; set +a
+
+# 1. Is this rule already used on official charges? (must be 0 for a clean delete)
+MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
+SELECT COUNT(*) AS used_on_charges FROM assessments WHERE batch_id = 1;"
+
+# 2. Delete it
+MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
+DELETE FROM batch_assessments_log WHERE id = 1;"
+
+# 3. Verify it's gone
+MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
+SELECT id, description, amount FROM batch_assessments_log WHERE id = 1;"
