@@ -4,7 +4,7 @@
 
 - It **never overwrites**: `.env`, `website/static/images/uploads/`, the Python `venv`, `.git`.
 - It **backs up before changing anything**: the database (`mysqldump`), the code (tar, which also holds `.env` and uploads) and the venv. Backups go to `~/pgpc_backups/<date_time>/`.
-- It **rehearses** the 11 database migrations on a copy (`<db>_rehearsal`) before touching the real database.
+- It **rehearses** every pending database migration on a copy (`<db>_rehearsal`) before touching the real database.
 - **If something fails after the app was stopped**, it puts back the old code and venv and starts the app again by itself.
 
 Tested on a copy of the original database (`full.sql` from the uploaded system), with these cases:
@@ -78,6 +78,38 @@ Then:
 1. Log in once as registrar, cashier, accounting and a student.
 2. Open their home pages.
 3. In the browser, press **Ctrl+F5** so the new CSS/JS loads.
+
+## 4b. Release 2026-12-C (tuition per unit, voucher, Manila time)
+
+**Migrations** (applied by step 4 through `scripts/migrate.py`; safe to run twice):
+
+| Id | What it does | Data touched |
+|---|---|---|
+| `0021_tuition_unit_rates` | new table `tuition_unit_rates`; 4 nullable columns on `enrollment_assessment_items` | none (new columns are NULL) |
+| `0022_deactivate_tuition_fee_rules` | every ACTIVE fee rule named "...tuition..." is set inactive, one audit row each | `batch_assessments_log.is_active` only; charges, payments, receipts untouched |
+| `0023_down_payment_checklist_line` | adds the checklist line "Down Payment" (automatic, informational) | one row in `enrollment_checklist_requirements` |
+
+By hand, if you do not use the script:
+
+```bash
+cd /var/www/pgpc && source venv/bin/activate
+python scripts/migrate.py status
+python scripts/rehearse_migrations.py          # on a copy first
+python scripts/migrate.py apply --backup-done  # after mysqldump
+```
+
+**Right after the update, before enrollment continues:** Accounting opens **Tuition per Unit** and adds the
+rate per unit for Garciano and Non-Garciano (per term/program if they differ). Until a rate exists, newly
+enrolled students get **no** tuition (never ₱0): the Registrar and Accounting are warned, and the page lists
+those students with an **Apply tuition to these students** button.
+
+**Time zone.** Business dates are Manila dates now, whatever the server clock is:
+- the app sets its process time zone to `APP_TIMEZONE` (default `Asia/Manila`) and every MySQL session to
+  `DB_TIME_ZONE` (default `+08:00`). Nothing to install: `+08:00` works without MySQL time-zone tables.
+- optional, in `.env`: `APP_TIMEZONE=Asia/Manila`, `DB_TIME_ZONE=+08:00` (only to override the defaults).
+- optional, for logs and cron: `sudo timedatectl set-timezone Asia/Manila` (not required by the app).
+- rows written **before** this release keep the time they were stored with (a UTC server stored
+  `created_at` 8 hours behind Manila); payment dates the cashier typed are unaffected.
 
 ## 5. Undo (only if needed)
 
