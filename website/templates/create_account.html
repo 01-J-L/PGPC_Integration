@@ -425,7 +425,9 @@ header {
 
                         <div id="old_student_id_wrapper" class="hidden">
                             <label for="old_student_id" class="sr-only">Old Student ID</label>
-                            <input id="old_student_id" name="old_student_id" type="text" placeholder="Enter your Old Student ID">
+                            <input id="old_student_id" name="old_student_id" type="text" placeholder="e.g. P202400000"
+                                inputmode="text" maxlength="10" minlength="10" pattern="P[0-9]{9}" autocomplete="off"
+                                title="Student ID must start with P followed by 9 digits (e.g., P202400000)">
                             <div id="studentIdWarning" class="text-red-600 text-sm mt-1 font-medium"></div>
                         </div>
 
@@ -494,9 +496,12 @@ header {
         const oldStudentIdWrapper = document.getElementById('old_student_id_wrapper');
         const oldStudentIdInput = document.getElementById('old_student_id');
         const studentIdWarning = document.getElementById('studentIdWarning');
+        const STUDENT_ID_RE = /^P\d{9}$/;
         if (oldStudentIdInput) {
             oldStudentIdInput.addEventListener('input', function () {
-                this.value = this.value.toUpperCase();
+                // Only the student-ID shape is allowed: a leading P, then up to 9 digits.
+                const digits = this.value.toUpperCase().replace(/[^0-9]/g, '').slice(0, 9);
+                this.value = digits ? 'P' + digits : (this.value.toUpperCase().includes('P') ? 'P' : '');
             });
         }
         const emailInput = document.getElementById('email-address');
@@ -546,6 +551,10 @@ header {
                 if (studentIdWarning) studentIdWarning.textContent = '';
                 isStudentIdValid = true;
                 if (oldStudentIdWrapper.classList.contains('hidden') || !studentId) {
+                    validateForm();
+                    return;
+                }
+                if (!STUDENT_ID_RE.test(studentId)) {
                     validateForm();
                     return;
                 }
@@ -638,8 +647,18 @@ header {
                 passwordInput.value.trim() !== '' &&
                 confirmPasswordInput.value.trim() !== '';
                 
-            if (oldStudentIdInput && oldStudentIdInput.required && oldStudentIdInput.value.trim() === '') {
-                allFieldsFilled = false;
+            let studentIdFormatOk = true;
+            if (oldStudentIdInput && oldStudentIdInput.required) {
+                const typedStudentId = oldStudentIdInput.value.trim();
+                studentIdFormatOk = STUDENT_ID_RE.test(typedStudentId);
+                if (!typedStudentId) {
+                    allFieldsFilled = false;
+                } else if (!studentIdFormatOk) {
+                    allFieldsFilled = false;
+                    if (studentIdWarning) {
+                        studentIdWarning.textContent = '⚠️ Student ID must start with P followed by 9 digits (e.g., P202400000).';
+                    }
+                }
             }
             
              const isCaptchaCorrect = captchaInput.value.trim().toUpperCase() === captchaCode;
@@ -652,7 +671,7 @@ header {
 
             // Disable if no type selected, fields empty, captcha incomplete, or invalid ID
             if (submitBtn) {
-                submitBtn.disabled = !(anyChecked && allFieldsFilled && isCaptchaCorrect && isStudentIdValid);
+                submitBtn.disabled = !(anyChecked && allFieldsFilled && isCaptchaCorrect && isStudentIdValid && studentIdFormatOk);
             }
         };
 
@@ -666,6 +685,9 @@ header {
                     if (input === oldStudentIdInput && !isStudentIdValid) {
                         if (studentIdWarning) studentIdWarning.textContent = '';
                         isStudentIdValid = true;
+                    } else if (input === oldStudentIdInput && studentIdWarning
+                               && studentIdWarning.textContent.includes('must start with P')) {
+                        studentIdWarning.textContent = '';
                     }
                     validateForm();
                 });

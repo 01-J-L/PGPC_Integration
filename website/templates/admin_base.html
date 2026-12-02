@@ -831,7 +831,9 @@
             <div>
                 <label for="editOldStudentIdInput" class="block text-xs font-medium text-gray-700">Old Student ID (for
                     transferees/returnees)</label>
-                <input type="text" id="editOldStudentIdInput"
+                <input type="text" id="editOldStudentIdInput" placeholder="e.g. P202400000"
+                    inputmode="text" maxlength="10" minlength="10" pattern="P[0-9]{9}" autocomplete="off"
+                    title="Student ID must start with P followed by 9 digits (e.g., P202400000)"
                     class="mt-1 block w-full shadow-sm sm:text-sm border-gray-300 rounded-md p-2">
             </div>
             <div>
@@ -1176,10 +1178,22 @@
                 });
             }
 
+            const editOldStudentIdInput = document.getElementById('editOldStudentIdInput');
+            if (editOldStudentIdInput) {
+                editOldStudentIdInput.addEventListener('input', function () {
+                    const digits = this.value.toUpperCase().replace(/[^0-9]/g, '').slice(0, 9);
+                    this.value = digits ? 'P' + digits : (this.value.toUpperCase().includes('P') ? 'P' : '');
+                });
+            }
+
             document.getElementById('saveEditStudentIdBtn')?.addEventListener('click', async function () {
                 const appId = this.dataset.id;
                 const oldStudentId = document.getElementById('editOldStudentIdInput').value;
                 const controlNumber = document.getElementById('editControlNoInput').value;
+                if (oldStudentId.trim() && !/^P\d{9}$/.test(oldStudentId.trim().toUpperCase())) {
+                    showToast('Student ID must start with P followed by 9 digits (e.g., P202400000).', 'error');
+                    return;
+                }
                 const formData = new FormData();
                 formData.append('old_student_id', oldStudentId);
                 formData.append('control_number', controlNumber);

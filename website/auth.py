@@ -69,6 +69,15 @@ def _clean_non_negative_int(value):
     return str(int(number))
 
 
+STUDENT_ID_PATTERN = re.compile(r'^P\d{9}$')
+STUDENT_ID_RULE = 'Student ID must start with P followed by 9 digits (e.g., P202400000).'
+
+
+def _valid_student_id(value):
+    """True when `value` is a PGPC student ID: P + 9 digits (P202400000)."""
+    return bool(STUDENT_ID_PATTERN.fullmatch(str(value or '').strip().upper()))
+
+
 def _whole_peso(value):
     """Parse an amount typed into a finance form; returns a Decimal or raises ValueError.
 
@@ -5315,6 +5324,9 @@ def admin_update_application_ids(applicant_id):
     old_student_id = (request.form.get('old_student_id') or '').strip().upper() or None
     control_number = request.form.get('control_number', '').strip() or None
 
+    if old_student_id and not _valid_student_id(old_student_id):
+        return jsonify({"success": False, "message": STUDENT_ID_RULE}), 400
+
     conn = None
     cursor = None
     try:
@@ -8429,6 +8441,8 @@ def admin_add_application_by_admin_action():
         if student_type == 'old':
             if not old_student_id or not old_student_id.strip():
                 return jsonify({"success": False, "message": "Old Student ID is required for existing students."}), 400
+            if not _valid_student_id(old_student_id):
+                return jsonify({"success": False, "message": STUDENT_ID_RULE}), 400
             
             # Server-side check for duplicate Old Student ID
             cursor.execute("SELECT id FROM student_users WHERE old_student_id = %s", (old_student_id,))
@@ -9443,6 +9457,9 @@ def create_student_account_page():
                 if not old_student_id or not old_student_id.strip():
                     flash('Please provide your Old Student ID.', 'danger')
                     return redirect(url_for('auth.create_student_account_page'))
+                if not _valid_student_id(old_student_id):
+                    flash(STUDENT_ID_RULE, 'danger')
+                    return redirect(url_for('auth.create_student_account_page'))
                 
                 # Check if ID is taken
                 cursor.execute("SELECT id, is_verified, email FROM student_users WHERE old_student_id = %s", (old_student_id,))
@@ -10076,6 +10093,10 @@ def submit_application():
 
         student_type = request.form.get('student_type', 'new')
         old_student_id = (request.form.get('old_student_id') or '').strip().upper() or None
+        if student_type == 'old' and old_student_id and not _valid_student_id(old_student_id):
+            conn.rollback()
+            flash(STUDENT_ID_RULE, 'danger')
+            return redirect(url_for('views.new_student'))
         
         # Generate Admission ID (A-series) for new students
         new_control_number = None

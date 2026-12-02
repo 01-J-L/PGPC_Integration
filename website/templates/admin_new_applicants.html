@@ -34,7 +34,9 @@
                         class="text-red-500">*</span></label>
                 <input id="old_student_id" name="old_student_id" type="text"
                     class="w-full md:w-1/2 px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary"
-                    placeholder="Enter the old student ID">
+                    placeholder="e.g. P202400000" inputmode="text" maxlength="10" minlength="10"
+                    pattern="P[0-9]{9}" autocomplete="off"
+                    title="Student ID must start with P followed by 9 digits (e.g., P202400000)">
             </div>
         </fieldset>
 
@@ -424,9 +426,11 @@
         const studentTypeRadiosAdmin = document.querySelectorAll('input[name="student_type"]');
         const oldStudentIdWrapperAdmin = document.getElementById('old_student_id_wrapper_admin');
         const oldStudentIdInputAdmin = document.getElementById('old_student_id');
+        const STUDENT_ID_RE_ADMIN = /^P\d{9}$/;
         if (oldStudentIdInputAdmin) {
             oldStudentIdInputAdmin.addEventListener('input', function () {
-                this.value = this.value.toUpperCase();
+                const digits = this.value.toUpperCase().replace(/[^0-9]/g, '').slice(0, 9);
+                this.value = digits ? 'P' + digits : (this.value.toUpperCase().includes('P') ? 'P' : '');
             });
         }
 
@@ -513,6 +517,17 @@
 
         form.addEventListener('submit', function (e) {
             e.preventDefault();
+            const studentType = form.querySelector('input[name="student_type"]:checked');
+            const typedStudentId = oldStudentIdInputAdmin ? oldStudentIdInputAdmin.value.trim() : '';
+            if (studentType && studentType.value === 'old' && !STUDENT_ID_RE_ADMIN.test(typedStudentId)) {
+                Swal.fire({
+                    title: 'Invalid Student ID',
+                    text: 'Student ID must start with P followed by 9 digits (e.g., P202400000).',
+                    icon: 'error',
+                    confirmButtonText: 'OK'
+                });
+                return;
+            }
             const formData = new FormData(form);
 
             submitBtn.disabled = true;
