@@ -4944,7 +4944,13 @@ def admin_enrollment_review_page(applicant_id):
 
         _, stats = _get_all_applications_and_stats()
 
+        # 2026-12-C (CR-7): read-only "Previous Section" note
+        from website.sections import progression as _prog_note
+        _sel_term = next((t for t in (all_academic_terms or []) if t.get('id') == selected_term_id), None) or _get_active_term()
+        previous_section_label = _prog_note.previous_section_note(cursor, application, _sel_term)
+
         return render_template('admin_enrollment_review.html', 
+                               previous_section_label=previous_section_label,
                                application=application, 
                                stats=stats,
                                enrollment_details=enrollment_details,

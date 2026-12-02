@@ -763,6 +763,10 @@ def enrollment_form_page(applicant_id):
         active_term = _get_active_term() 
         all_programs = _get_program_list()
 
+        # 2026-12-C (CR-7): read-only "Previous Section" note on both forms
+        from website.sections import progression as _prog_note
+        previous_section_label = _prog_note.previous_section_note(cursor, application, active_term)
+
         # 5. Check if this is a Re-enrollment (Existing student returning for a new term)
         # We check the original_enrollment_status set during the term-opening process
         is_re_enrollment = application.get('original_enrollment_status') == 'Enrolled'
@@ -797,6 +801,7 @@ def enrollment_form_page(applicant_id):
                     current_section = _prog.previous_section(cursor, application['section_id'])
 
             return render_template('re_enrollment_form.html', 
+                                   previous_section_label=previous_section_label,
                                    section_plan=section_plan,
                                    current_section=current_section,
                                    not_available_message='Your section is not available yet; the Registrar will assign you.',
@@ -832,6 +837,7 @@ def enrollment_form_page(applicant_id):
             }
 
             return render_template('enrollment_form.html', 
+                                   previous_section_label=previous_section_label,
                                    application=application, 
                                    calculated_age=age_val, 
                                    docs_submitted=docs_submitted, 

@@ -10,6 +10,7 @@
                 <i class="ri-refresh-line text-5xl text-primary"></i>
                 <h1 class="text-3xl font-bold text-gray-900 mt-4">Re-Enrollment Form</h1>
                 <p class="text-gray-600 mt-2">Academic Term: <strong>{{ active_school_year }}</strong></p>
+                {# 2026-12-C (CR-7): read-only #}{% include '_previous_section_note.html' %}
             </div>
 
             {% if is_graduating %}

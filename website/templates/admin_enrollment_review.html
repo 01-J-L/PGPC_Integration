@@ -160,6 +160,8 @@
                         </button>
                     </div>
                     <p class="text-sm text-gray-500">Program: {{ application.program_choice }}</p>
+                    {# 2026-12-C (CR-7): read-only #}
+                    {% if previous_section_label %}<p class="text-sm text-gray-600 mt-1" id="previous-section-note"><span class="font-semibold">Previous Section:</span> {{ previous_section_label }}</p>{% endif %}
 
                     {% if student_academic_status %}
                     <p class="text-sm text-gray-500 mt-1">

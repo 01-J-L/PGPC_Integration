@@ -197,3 +197,66 @@ def previous_section(cursor, section_id):
         return None
     cursor.execute("SELECT id, section_name, section_letter, year_level, program_id FROM sections WHERE id = %s", (section_id,))
     return cursor.fetchone()
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-C (CR-7): "Previous Section" note on the enrollment forms and the staff review
+# ---------------------------------------------------------------------------
+
+NEW_STUDENT_NOTE = 'None (new student)'
+
+
+def _sem_short(semester):
+    return re.sub(r'(?i)\bsemester\b', 'Sem', (semester or '').strip())
+
+
+def _term_rank(year_name, semester):
+    s = (semester or '').lower()
+    return ((year_name or ''), 3 if 'summer' in s else (2 if s.startswith('2') else 1))
+
+
+def section_label(program_code, section_name, year_name=None, semester=None):
+    """'BSCS 1-A (2025-2026 2nd Sem)' (pure). '1A' is shown as '1-A'; other names as they are."""
+    name = (section_name or '').strip()
+    m = re.fullmatch(r'(\d)\s*-?\s*([A-Za-z0-9]+)', name)
+    name = '%s-%s' % (m.group(1), m.group(2).upper()) if m else name
+    label = ('%s %s' % ((program_code or '').strip(), name)).strip()
+    term = ('%s %s' % ((year_name or '').strip(), _sem_short(semester))).strip()
+    return '%s (%s)' % (label, term) if term else label
+
+
+def previous_section_note(cursor, application, current_term=None):
+    """The section of the term the student most recently finished, for display only.
+
+    Source, in order: the student's finalized registration form of the latest term BEFORE the
+    current one in which they were officially enrolled (checked in); else, for a continuing
+    student, the section still on the application with its recorded term. A student with
+    neither is new: 'None (new student)'. `cursor` is a dictionary cursor."""
+    suid = application.get('student_user_id') if application else None
+    cur_rank = _term_rank(current_term.get('year_name'), current_term.get('semester')) if current_term else None
+    if suid:
+        cursor.execute("""
+            SELECT t.year_name, t.semester, s.section_name, p.program_code
+            FROM registration_forms rf
+            JOIN academic_terms t ON t.id = rf.academic_term_id
+            JOIN enrollment_checkins ci ON ci.student_user_id = rf.student_user_id
+                 AND ci.academic_term_id = rf.academic_term_id AND ci.active = 1
+            JOIN sections s ON s.id = rf.section_id
+            LEFT JOIN programs p ON p.program_id = s.program_id
+            WHERE rf.student_user_id = %s AND rf.status = 'finalized'""", (suid,))
+        rows = [r for r in cursor.fetchall()
+                if cur_rank is None or _term_rank(r['year_name'], r['semester']) < cur_rank]
+        if rows:
+            r = max(rows, key=lambda r: _term_rank(r['year_name'], r['semester']))
+            return section_label(r['program_code'], r['section_name'], r['year_name'], r['semester'])
+    if application and application.get('original_enrollment_status') == 'Enrolled' and application.get('section_id'):
+        cursor.execute("SELECT s.section_name, p.program_code FROM sections s LEFT JOIN programs p ON p.program_id = s.program_id "
+                       "WHERE s.id = %s", (application['section_id'],))
+        r = cursor.fetchone()
+        if r:
+            same = current_term and application.get('academic_year') == current_term.get('year_name') \
+                and application.get('enrollment_semester') == current_term.get('semester')
+            return section_label(r['program_code'], r['section_name'],
+                                 None if same else application.get('academic_year'),
+                                 None if same else application.get('enrollment_semester'))
+    return NEW_STUDENT_NOTE
