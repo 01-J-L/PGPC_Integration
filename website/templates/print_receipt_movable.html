@@ -58,7 +58,7 @@
         </div>
 
         <div class="data-field" style="top: {{ layout.dragDate.top_pos }}; left: {{ layout.dragDate.left_pos }}; font-size: {{ layout.dragDate.font_size }};">
-            {{ payment.payment_date.strftime('%Y-%m-%d') }}
+            {{ payment.payment_date|ph_date }}
         </div>
 
         <div class="data-field" style="top: {{ layout.dragName.top_pos }}; left: {{ layout.dragName.left_pos }}; font-size: {{ layout.dragName.font_size }};">

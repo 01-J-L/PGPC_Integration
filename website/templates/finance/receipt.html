@@ -44,7 +44,7 @@
     <div class="title"><h2>Official Receipt</h2><span>No. <strong>{{ r.payment.receipt_number or '—' }}</strong></span></div>
     <table>
         <tr><th>Transaction reference</th><td>{{ r.reference }}</td></tr>
-        <tr><th>Payment date</th><td>{{ r.payment.payment_date.strftime('%B %d, %Y') if r.payment.payment_date else '' }}</td></tr>
+        <tr><th>Payment date</th><td>{{ r.payment.payment_date|ph_date }}</td></tr>
         <tr><th>Student ID</th><td>{{ r.student.student_number or '—' }}</td></tr>
         <tr><th>Student name</th><td>{{ r.student.last_name|upper }}, {{ r.student.first_name|upper }}{% if r.student.middle_name %} {{ r.student.middle_name[:1]|upper }}.{% endif %}</td></tr>
         <tr><th>Academic year / Semester</th><td>{{ r.academic_year or '—' }}{% if r.semester %} &middot; {{ r.semester }}{% endif %}</td></tr>

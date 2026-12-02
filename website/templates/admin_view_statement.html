@@ -100,7 +100,7 @@
                     {% if t.previous_balance %}<tr class="bg-gray-50"><td class="px-4 py-2" colspan="3"><em>Balance brought forward</em></td><td class="px-4 py-2 text-right" colspan="2">{{ t.previous_balance|peso }}</td><td></td></tr>{% endif %}
                     {% for e in t.lines %}
                     <tr class="{{ 'text-gray-400' if e.kind in ['reversed', 'reversal'] }}">
-                        <td class="px-4 py-2 whitespace-nowrap">{{ e.date or '' }}</td>
+                        <td class="px-4 py-2 whitespace-nowrap">{{ e.date|ph_date }}</td>
                         <td class="px-4 py-2 whitespace-nowrap">{{ e.reference }}</td>
                         <td class="px-4 py-2">{{ e.description }}{% if e.method and e.kind == 'payment' %}<div class="text-xs text-gray-500">{{ e.method }}{% if e.cashier %} &middot; {{ e.cashier }}{% endif %}</div>{% endif %}</td>
                         <td class="px-4 py-2 text-right whitespace-nowrap">{{ e.debit|peso if e.debit else '' }}</td>

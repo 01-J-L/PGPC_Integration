@@ -10,6 +10,7 @@ from website import db
 from website.models import AcademicTerm, EnrollmentAssessment, Applicant, YEAR_LABELS
 from website.curriculum.service import Actor
 from website.finance import service
+from website.timeutil import today_ph
 from website.finance.service import FinanceError
 from website.finance import statement as statement_service
 from website.checkin.service import is_checked_in
@@ -274,7 +275,7 @@ def statements():
         from datetime import date as _date
         _audit_statement('statement_export', f, len(rows))
         return Response('﻿' + statement_service.to_csv(rows), mimetype='text/csv; charset=utf-8',
-                        headers={'Content-Disposition': 'attachment; filename=statement_of_account_%s.csv' % _date.today()})
+                        headers={'Content-Disposition': 'attachment; filename=statement_of_account_%s.csv' % today_ph()})
     template = 'finance/statements_print.html' if request.args.get('print') == '1' else 'finance/statements.html'
     if template.endswith('print.html'):
         _audit_statement('statement_print', f, len(rows))
@@ -429,7 +430,7 @@ def collections():
     if role not in VIEW_ROLES:
         return redirect(url_for('auth.admin_login'))
     from datetime import date as _date
-    day = statement_service.parse_date(request.values.get('date')) or _date.today()
+    day = statement_service.parse_date(request.values.get('date')) or today_ph()
     cashier = request.values.get('cashier') or (session.get('user_name') if role == 'cashier' else '')
     if role == 'cashier':
         cashier = session.get('user_name')            # a cashier sees and reconciles their own day
@@ -466,7 +467,7 @@ def reports():
     if session.get('user_role') not in VIEW_ROLES:
         return redirect(url_for('auth.admin_login'))
     from datetime import date as _date, timedelta
-    today = _date.today()
+    today = today_ph()
     period = request.args.get('period') or 'monthly'
     term_id = _term_id_arg()
     term = db.session.get(AcademicTerm, term_id) if term_id else None

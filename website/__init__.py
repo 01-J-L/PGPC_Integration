@@ -85,7 +85,13 @@ def create_app():
         f'mysql+mysqlconnector://{quote_plus(db_user)}:{quote_plus(db_password)}'
         f'@{db_host}:{db_port}/{quote_plus(db_name)}'
     )
-    app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False 
+    app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    # 2026-12-C (CR-5): business dates are Manila dates. The process and every MySQL session
+    # use Asia/Manila / +08:00, so NOW()/CURDATE()/CURRENT_TIMESTAMP and date.today() agree
+    # with what the cashier sees, also on a VPS that runs in UTC.
+    from .timeutil import DB_TIME_ZONE as _DB_TZ, apply_process_timezone as _apply_tz
+    _apply_tz()
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'connect_args': {'time_zone': _DB_TZ}, 'pool_pre_ping': True}
 
     # Initialize Extensions with App
     mail.init_app(app)
@@ -115,6 +121,9 @@ def create_app():
     from .branding import branding as _branding, INSTITUTION_NAME as _INSTITUTION_NAME
     app.jinja_env.globals['branding'] = _branding
     app.jinja_env.globals['INSTITUTION_NAME'] = _INSTITUTION_NAME
+    # 2026-12-C (CR-5): one date format (MM/DD/YYYY) for receipts and lists
+    from .timeutil import init_app as _init_timeutil
+    _init_timeutil(app)
     # 2026-12 (B): one strand list for every admission form
     from .strands import STRANDS as _STRANDS, strand_choice as _strand_choice
     app.jinja_env.globals['SHS_STRANDS'] = _STRANDS

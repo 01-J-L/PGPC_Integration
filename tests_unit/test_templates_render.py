@@ -72,7 +72,8 @@ def test_receipt_print_and_designer(ctx):
     html = render_template('print_receipt_movable.html', payment=payment, layout=layout, bg_file=None, receipt_settings=rs)
     # round 2 (5.2): no logo / institutional header, transaction data kept
     assert 'PADRE GARCIA POLYTECHNIC COLLEGE' not in html.split('<body>')[1] and 'College logo' not in html
-    for kept in ('OR-000777', 'CRUZ, ANA', 'P202601434', '1,500.00', '2026-06-02', 'cashier1', 'Tuition'):
+    # 2026-12-C (CR-5): one date format on receipts, MM/DD/YYYY
+    for kept in ('OR-000777', 'CRUZ, ANA', 'P202601434', '1,500.00', '06/02/2026', 'cashier1', 'Tuition'):
         assert kept in html, kept
     html = render_template('receipt_layout_tool.html', layout=layout, bg_file='receipt_bg_x.png', receipt_settings=rs, payment=None)
     assert 'Receipt template image' in html and 'Remove' in html and 'FileReader' in html

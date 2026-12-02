@@ -51,6 +51,7 @@ def _raw_conn(database=None):
         user=os.environ.get('DB_USER', 'root'),
         password=os.environ.get('DB_PASSWORD', ''),
         database=database,
+        time_zone='+08:00',      # 2026-12-C (CR-5): the same session time zone as the app
     )
 
 
@@ -136,6 +137,18 @@ class DB:
 
     def close(self):
         self.conn.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_tuition_rates_leak():
+    """2026-12-C: a tuition-per-unit rate applies to every later assessment, so no test may leave one
+    behind (older tests set their tuition with flat fee rules)."""
+    yield
+    d = DB()
+    try:
+        d.x("DELETE FROM tuition_unit_rates")
+    finally:
+        d.close()
 
 
 @pytest.fixture()

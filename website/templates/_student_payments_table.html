@@ -19,7 +19,7 @@
             <p class="shrink-0 text-right font-semibold tabular-nums whitespace-nowrap {{ 'line-through' if pay.reversed else 'text-gray-900' }}">{{ amount_text(pay) }}</p>
         </div>
         <dl class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-            <dt class="text-gray-500">Date</dt><dd class="text-right text-gray-800">{{ pay.date.strftime('%b %d, %Y') if pay.date else '—' }}</dd>
+            <dt class="text-gray-500">Date</dt><dd class="text-right text-gray-800">{{ (pay.date|ph_date) or '—' }}</dd>
             <dt class="text-gray-500">O.R. No.</dt><dd class="text-right text-gray-800 break-all">{{ pay.receipt_number or '—' }}</dd>
             <dt class="text-gray-500">Method</dt><dd class="text-right text-gray-800">{{ pay.method or '—' }}</dd>
             <dt class="text-gray-500">Status</dt><dd class="text-right"><span class="inline-block px-2 py-0.5 rounded-full font-medium {{ status_class(pay) }}">{{ status_text(pay) }}</span></dd>
@@ -41,7 +41,7 @@
         <tbody class="divide-y divide-gray-100">
             {% for pay in account.payments %}
             <tr class="{{ 'text-gray-400 line-through' if pay.reversed else '' }}">
-                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.date.strftime('%b %d, %Y') if pay.date else '' }}</td>
+                <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.date|ph_date }}</td>
                 <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.receipt_number or '—' }}</td>
                 <td class="px-3 lg:px-4 py-3 min-w-[9rem]">{{ pay.description }}{% if pay.dp_status %}<span class="block text-[10px] text-indigo-700">{{ pay.dp_status }}</span>{% endif %}</td>
                 <td class="px-3 lg:px-4 py-3 whitespace-nowrap">{{ pay.method or '' }}</td>

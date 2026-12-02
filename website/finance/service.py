@@ -30,6 +30,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from website import db
+from website.timeutil import now_ph, today_ph
 from website.models import (AcademicTerm, DownPayment, DownPaymentGuard, EnrollmentAssessment, FeeDescription, EnrollmentAssessmentItem,
                             FinanceAuditLog, PaymentReversal, PaymentRevision, PaymentSubmission, PaymentVerification,
                             RegistrationForm, YEAR_LABELS)
@@ -91,7 +92,7 @@ def _audit(action, actor, applicant_id=None, payment_id=None, ea_id=None, detail
     db.session.add(FinanceAuditLog(action=action, applicant_id=applicant_id, payment_id=payment_id,
                                    enrollment_assessment_id=ea_id, performed_by=actor.name, performed_role=actor.role,
                                    details=json.dumps(details, default=str, ensure_ascii=False) if details is not None else None,
-                                   performed_at=datetime.now()))
+                                   performed_at=now_ph()))
 
 
 def _q(sql, **params):
@@ -206,13 +207,13 @@ def generate_for_form(form, actor):
         ea = EnrollmentAssessment(registration_form_id=form.id, student_user_id=form.student_user_id,
                                   applicant_id=form.applicant_id, academic_term_id=form.academic_term_id,
                                   residency=residency_of(form.applicant), total_units=form.total_units,
-                                  total_assessment=Decimal('0'), generated_by=actor.name, generated_at=datetime.now())
+                                  total_assessment=Decimal('0'), generated_by=actor.name, generated_at=now_ph())
         db.session.add(ea)
         db.session.flush()
     else:
         ea.registration_form_id = form.id
         ea.total_units = form.total_units
-        ea.regenerated_at = datetime.now()
+        ea.regenerated_at = now_ph()
 
     aids = _student_applicant_ids(form.student_user_id)
     prev = _q("SELECT MAX(generated_at) FROM enrollment_assessments WHERE student_user_id = :s AND id <> :e",
@@ -908,7 +909,7 @@ def _payment_input(actor, amount, payment_date, method, receipt_number, token):
         raise FinanceError('This payment form has expired. Reload the page and enter the payment again.')
     try:
         with db.session.begin_nested():
-            db.session.add(PaymentSubmission(token=token, submitted_by=actor.name, created_at=datetime.now()))
+            db.session.add(PaymentSubmission(token=token, submitted_by=actor.name, created_at=now_ph()))
             db.session.flush()
     except IntegrityError:
         prior = db.session.get(PaymentSubmission, token)
@@ -923,7 +924,7 @@ def _payment_input(actor, amount, payment_date, method, receipt_number, token):
         pdate = datetime.strptime(str(payment_date), '%Y-%m-%d').date()
     except ValueError:
         raise FinanceError('Enter a valid payment date.')
-    if pdate > date.today():
+    if pdate > today_ph():
         raise FinanceError('The payment date cannot be in the future.')
     if method not in PAYMENT_METHODS:
         raise FinanceError('Choose a valid payment method.')
@@ -987,8 +988,8 @@ def apply_organization_discount(actor, applicant_id, org_discount_id, amount, or
         raise FinanceError('The student has no unpaid assessment to apply the discount to.')
     applied = min(amt, money(best['balance']))
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
-             "VALUES (:s, :a, :amt, CURRENT_DATE, 'Discount', :r, :c)",
-             s=applicant_id, a=best['id'], amt=applied,
+             "VALUES (:s, :a, :amt, :d, 'Discount', :r, :c)",
+             s=applicant_id, a=best['id'], amt=applied, d=today_ph(),
              r=('Org Discount: %s' % (organization_name or 'Organization'))[:100], c=actor.name)
     pid = res.lastrowid
     db.session.add(StudentDiscountApplied(student_id=applicant_id, org_discount_id=org_discount_id,
@@ -1024,7 +1025,7 @@ def verify_payment(actor, payment_id, notes=None):
     if (p['cashier_username'] or '') == actor.name:
         raise FinanceError('You recorded this payment; another accounting staff member must verify it.')
     db.session.add(PaymentVerification(payment_id=payment_id, status='verified', verified_by=actor.name,
-                                       verified_role=actor.role, verified_at=datetime.now(), notes=(notes or '').strip()[:255] or None))
+                                       verified_role=actor.role, verified_at=now_ph(), notes=(notes or '').strip()[:255] or None))
     _audit('verify_payment', actor, applicant_id=p['student_id'], payment_id=payment_id,
            details={'amount': p['amount_paid'], 'receipt_number': p['receipt_number'], 'notes': notes})
 
@@ -1110,12 +1111,12 @@ def reverse_payment(actor, payment_id, reason):
             if actor.role != 'accounting':
                 raise FinanceError('Only accounting personnel can cancel a waiver.')
             exc.status, exc.closed_by, exc.closed_at, exc.close_reason = \
-                'cancelled', actor.name, datetime.now(), reason[:500]
+                'cancelled', actor.name, now_ph(), reason[:500]
             _audit('financial_exception_cancelled', actor, applicant_id=p['student_id'],
                    details={'id': exc.id, 'reason': reason})
     verified = db.session.query(PaymentVerification).filter_by(payment_id=payment_id).first()
     if actor.role == 'cashier':
-        recorded_today = p['created_at'] is not None and p['created_at'].date() == date.today()
+        recorded_today = p['created_at'] is not None and p['created_at'].date() == today_ph()
         if verified or (p['cashier_username'] or '') != actor.name or not recorded_today:
             raise FinanceError('A cashier can only reverse their own unverified payment on the day it was recorded. '
                                'Ask accounting to process this correction.')
@@ -1124,10 +1125,10 @@ def reverse_payment(actor, payment_id, reason):
     amt = money(p['amount_paid'])
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
              "VALUES (:s, :a, :amt, :d, 'Reversal', :r, NULL, :c)", s=p['student_id'], a=p['assessment_id'], amt=-amt,
-             d=date.today(), r=f"Reversal of #{payment_id}"[:100], c=actor.name)
+             d=today_ph(), r=f"Reversal of #{payment_id}"[:100], c=actor.name)
     rid = res.lastrowid
     db.session.add(PaymentReversal(payment_id=payment_id, reversal_payment_id=rid, reason=reason[:255], reversed_by=actor.name,
-                                   reversed_role=actor.role, reversed_at=datetime.now()))
+                                   reversed_role=actor.role, reversed_at=now_ph()))
     if p['assessment_id']:
         resync_assessment(p['assessment_id'])
     dp = DownPayment.query.filter_by(payment_id=payment_id).first()
@@ -1160,7 +1161,7 @@ def _revise_credit(actor, payment_id, p, new_amt, reason):
                            % (peso(new_amt), peso(remaining)))
     res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
              "VALUES (:s, :a, :amt, :d, :m, :r, :c)",
-             s=p['student_id'], a=p['assessment_id'], amt=new_amt, d=date.today(), m=p['payment_method'],
+             s=p['student_id'], a=p['assessment_id'], amt=new_amt, d=today_ph(), m=p['payment_method'],
              r=('Revision of #%s' % payment_id)[:100], c=actor.name)
     new_id = res.lastrowid
     _restore_credit(actor, p, ctx, new_amt)
@@ -1169,7 +1170,7 @@ def _revise_credit(actor, payment_id, p, new_amt, reason):
     db.session.add(PaymentRevision(original_payment_id=payment_id, reversal_payment_id=rid, new_payment_id=new_id,
                                    previous_amount=money(p['amount_paid']), revised_amount=new_amt,
                                    reason=reason[:255], revised_by=actor.name, revised_role=actor.role,
-                                   revised_at=datetime.now()))
+                                   revised_at=now_ph()))
     _audit('revise_payment', actor, applicant_id=p['student_id'], payment_id=payment_id,
            details={'previous_amount': money(p['amount_paid']), 'revised_amount': new_amt, 'reason': reason,
                     'reversal_payment_id': rid, 'new_payment_id': new_id, 'credit': p['payment_method']})
@@ -1206,8 +1207,8 @@ def revise_payment(actor, payment_id, new_amount, reason, token=None, receipt_nu
     rid = reverse_payment(actor, payment_id, 'Revision: ' + reason)      # permission + state checks happen here
     db.session.flush()
     pdate = p['payment_date'].strftime('%Y-%m-%d') if hasattr(p['payment_date'], 'strftime') else str(p['payment_date'])
-    if pdate > date.today().strftime('%Y-%m-%d'):
-        pdate = date.today().strftime('%Y-%m-%d')
+    if pdate > today_ph().strftime('%Y-%m-%d'):
+        pdate = today_ph().strftime('%Y-%m-%d')
     token = token or new_submission_token()
     remark = 'Revision of #%s' % payment_id
     if dp is not None and (p['assessment_id'] is None or dp.status == 'applied'):
@@ -1226,7 +1227,7 @@ def revise_payment(actor, payment_id, new_amount, reason, token=None, receipt_nu
         raise FinanceError('This payment is not linked to a charge or a down payment and cannot be revised here.')
     db.session.add(PaymentRevision(original_payment_id=payment_id, reversal_payment_id=rid, new_payment_id=new_id,
                                    previous_amount=old_amt, revised_amount=new_amt, reason=reason[:255],
-                                   revised_by=actor.name, revised_role=actor.role, revised_at=datetime.now()))
+                                   revised_by=actor.name, revised_role=actor.role, revised_at=now_ph()))
     db.session.flush()
     _audit('revise_payment', actor, applicant_id=p['student_id'], payment_id=payment_id,
            details={'previous_amount': old_amt, 'revised_amount': new_amt, 'reason': reason,
@@ -1352,12 +1353,12 @@ def record_down_payment(actor, applicant_id, term_id, amount, payment_date, meth
     db.session.get(PaymentSubmission, token).payment_id = pid
     db.session.add(DownPayment(payment_id=pid, student_user_id=app['student_user_id'], applicant_id=applicant_id,
                                academic_term_id=term.id, amount=amt, status='held', created_by=actor.name,
-                               created_at=datetime.now()))
+                               created_at=now_ph()))
     try:
         with db.session.begin_nested():
             # database-level safeguard: a concurrent second request fails on the primary key
             db.session.add(DownPaymentGuard(student_user_id=app['student_user_id'], academic_term_id=term.id,
-                                            payment_id=pid, created_at=datetime.now()))
+                                            payment_id=pid, created_at=now_ph()))
             db.session.flush()
     except IntegrityError:
         raise FinanceError('An enrollment down payment is already recorded for this student and term.')
@@ -1478,7 +1479,7 @@ def apply_down_payments(actor, student_user_id, term_id):
         if not n:
             continue
         allocated = min(amt, target['remaining'])
-        dp.status, dp.applied_assessment_id, dp.applied_by, dp.applied_at = 'applied', target['id'], actor.name, datetime.now()
+        dp.status, dp.applied_assessment_id, dp.applied_by, dp.applied_at = 'applied', target['id'], actor.name, now_ph()
         resync_assessment(target['id'])
         _audit('apply_down_payment', actor, applicant_id=dp.applicant_id, payment_id=dp.payment_id,
                details={'amount': amt, 'allocated': allocated, 'unapplied_credit': amt - allocated,
@@ -1552,12 +1553,12 @@ def add_fee_description(actor, name, amount=None):
     if existing is not None:
         if existing.is_active:
             raise FinanceError(f'"{existing.name}" is already in the list.')
-        existing.is_active, existing.updated_by, existing.updated_at = True, actor.name, datetime.now()
+        existing.is_active, existing.updated_by, existing.updated_at = True, actor.name, now_ph()
         if amount not in (None, ''):
             existing.amount = amt
         _audit('fee_description_show', actor, details={'name': existing.name, 'amount': money(existing.amount)})
         return existing, False
-    fd = FeeDescription(name=name, amount=amt, is_active=True, created_by=actor.name, created_at=datetime.now())
+    fd = FeeDescription(name=name, amount=amt, is_active=True, created_by=actor.name, created_at=now_ph())
     db.session.add(fd)
     db.session.flush()
     _audit('fee_description_add', actor, details={'name': name, 'amount': amt})
@@ -1576,7 +1577,7 @@ def set_fee_description_amount(actor, fee_description_id, amount):
     before = money(fd.amount)
     if amt == before:
         raise FinanceError('The amount is unchanged.')
-    fd.amount, fd.updated_by, fd.updated_at = amt, actor.name, datetime.now()
+    fd.amount, fd.updated_by, fd.updated_at = amt, actor.name, now_ph()
     _audit('fee_description_amount', actor, details={'id': fd.id, 'name': fd.name, 'before': before, 'after': amt})
     return fd
 
@@ -1589,7 +1590,7 @@ def set_fee_description_active(actor, fee_description_id, active):
         raise FinanceError('Fee description not found.')
     if is_tuition(fd.name) and not active:
         raise FinanceError('Tuition is built in and is always shown in the Assessment Description list.')
-    fd.is_active, fd.updated_by, fd.updated_at = bool(active), actor.name, datetime.now()
+    fd.is_active, fd.updated_by, fd.updated_at = bool(active), actor.name, now_ph()
     _audit('fee_description_show' if active else 'fee_description_hide', actor, details={'name': fd.name})
     return fd
 
@@ -1926,7 +1927,7 @@ def save_down_payment_rule(actor, data):
         raise FinanceError('A down payment rule for this exact target already exists (%s%s). '
                            'Change its amount in the list instead of adding a duplicate.'
                            % (peso(existing.amount), '' if existing.is_active else ', inactive'))
-    row = R(amount=amount, is_active=True, created_by=actor.name, created_at=datetime.now(), **vals)
+    row = R(amount=amount, is_active=True, created_by=actor.name, created_at=now_ph(), **vals)
     db.session.add(row)
     db.session.flush()
     _audit('down_payment_rule_create', actor, details={'id': row.id, 'amount': amount, 'target': vals})
@@ -1945,7 +1946,7 @@ def update_down_payment_rule_amount(actor, rule_id, amount):
         raise FinanceError('The minimum down payment must be greater than zero.')
     before = money(row.amount)
     if new != before:
-        row.amount, row.updated_by, row.updated_at = new, actor.name, datetime.now()
+        row.amount, row.updated_by, row.updated_at = new, actor.name, now_ph()
         _audit('down_payment_rule_amount', actor, details={'id': row.id, 'before': before, 'after': new})
     db.session.flush()
     return row
@@ -1958,7 +1959,7 @@ def set_down_payment_rule_active(actor, rule_id, active):
     row = db.session.get(R, int(rule_id))
     if row is None:
         raise FinanceError('Down payment rule not found.')
-    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, datetime.now()
+    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, now_ph()
     _audit('down_payment_rule_activate' if active else 'down_payment_rule_deactivate', actor,
            details={'id': row.id, 'amount': money(row.amount)})
     db.session.flush()
@@ -2078,7 +2079,7 @@ def save_dp_requirement(actor, term_id, scope, amount, program_id=None, student_
         if paid and money(row.amount) != amt and not reason:
             raise FinanceError('%d student(s) covered by this requirement already paid their down payment. '
                                'Give the reason for changing it (recorded in the audit log).' % paid)
-        row.amount, row.is_active, row.updated_by, row.updated_at = amt, True, actor.name, datetime.now()
+        row.amount, row.is_active, row.updated_by, row.updated_at = amt, True, actor.name, now_ph()
         if notes is not None:
             row.notes = (notes or '').strip()[:255] or None
         _audit('dp_requirement_update', actor, details={'id': row.id, 'term_id': term.id, 'scope_key': key, 'before': before,
@@ -2086,7 +2087,7 @@ def save_dp_requirement(actor, term_id, scope, amount, program_id=None, student_
     else:
         row = R(academic_term_id=term.id, scope=scope, scope_key=key, program_id=program_id, student_user_id=student_user_id,
                 amount=amt, is_active=True, notes=(notes or '').strip()[:255] or None, created_by=actor.name,
-                created_at=datetime.now())
+                created_at=now_ph())
         db.session.add(row)
         db.session.flush()
         _audit('dp_requirement_create', actor, details={'id': row.id, 'term_id': term.id, 'scope_key': key, 'amount': amt})
@@ -2104,7 +2105,7 @@ def set_dp_requirement_active(actor, requirement_id, active, reason=None):
     paid = _covered_paid_count(row.academic_term_id, row.scope, row.program_id, row.student_user_id)
     if not active and paid and not reason:
         raise FinanceError('Students already paid under this requirement; give the reason for removing it.')
-    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, datetime.now()
+    row.is_active, row.updated_by, row.updated_at = bool(active), actor.name, now_ph()
     _audit('dp_requirement_activate' if active else 'dp_requirement_deactivate', actor,
            details={'id': row.id, 'scope_key': row.scope_key, 'amount': row.amount, 'reason': reason or None, 'paid_students': paid})
     return row
@@ -2228,7 +2229,7 @@ def create_financial_exception(actor, applicant_id, term_id, exception_type, amo
             academic_term_id=term.id, enrollment_assessment_id=ea.id if ea else None,
             assessment_id=int(assessment_id) if assessment_id else None, amount=amt, reason=reason[:1000],
             period_start=ps, period_end=pe, status='active', authorized_by=actor.name, authorized_role=actor.role,
-            authorized_user_id=user_id, approved_at=datetime.now(), override_id=override_id)
+            authorized_user_id=user_id, approved_at=now_ph(), override_id=override_id)
     db.session.add(exc)
     db.session.flush()
     if exception_type == 'waiver':
@@ -2237,7 +2238,7 @@ def create_financial_exception(actor, applicant_id, term_id, exception_type, amo
             raise FinanceError('The waiver (%s) is more than what is still owed on the charge (%s).' % (peso(amt), peso(owed)))
         res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, cashier_username) "
                  "VALUES (:s, :a, :amt, :d, 'Waiver', :r, :c)", s=_q("SELECT student_id FROM assessments WHERE id = :a", a=assessment_id).scalar(),
-                 a=assessment_id, amt=amt, d=date.today(), r=('Waiver #%s' % exc.id)[:100], c=actor.name)
+                 a=assessment_id, amt=amt, d=today_ph(), r=('Waiver #%s' % exc.id)[:100], c=actor.name)
         exc.credit_payment_id = res.lastrowid
         resync_assessment(assessment_id)
     elif exception_type == 'adjustment':
@@ -2269,11 +2270,11 @@ def close_financial_exception(actor, exception_id, status, reason):
         p = _payment(exc.credit_payment_id)
         res = _q("INSERT INTO payments (student_id, assessment_id, amount_paid, payment_date, payment_method, remark, receipt_number, cashier_username) "
                  "VALUES (:s, :a, :amt, :d, 'Reversal', :r, NULL, :c)", s=p['student_id'], a=p['assessment_id'],
-                 amt=-money(p['amount_paid']), d=date.today(), r=('Reversal of waiver #%s' % exc.id)[:100], c=actor.name)
+                 amt=-money(p['amount_paid']), d=today_ph(), r=('Reversal of waiver #%s' % exc.id)[:100], c=actor.name)
         db.session.add(PaymentReversal(payment_id=p['id'], reversal_payment_id=res.lastrowid, reason=('Waiver cancelled: ' + reason)[:255],
-                                       reversed_by=actor.name, reversed_role=actor.role, reversed_at=datetime.now()))
+                                       reversed_by=actor.name, reversed_role=actor.role, reversed_at=now_ph()))
         resync_assessment(p['assessment_id'])
-    exc.status, exc.closed_by, exc.closed_at, exc.close_reason = status, actor.name, datetime.now(), reason[:500]
+    exc.status, exc.closed_by, exc.closed_at, exc.close_reason = status, actor.name, now_ph(), reason[:500]
     _audit('financial_exception_' + status, actor, applicant_id=exc.applicant_id, details={'id': exc.id, 'reason': reason})
     return exc
 
@@ -2387,7 +2388,7 @@ def save_reconciliation(actor, collection_date, cashier_username, counted_cash, 
         day = datetime.strptime(str(collection_date), '%Y-%m-%d').date()
     except ValueError:
         raise FinanceError('Enter a valid date.')
-    if day > date.today():
+    if day > today_ph():
         raise FinanceError('The date cannot be in the future.')
     # Counted cash must be able to match the ledger exactly, and a day's collections
     # can include a legacy centavo payment. Not a whole-peso-only field.
@@ -2401,7 +2402,7 @@ def save_reconciliation(actor, collection_date, cashier_username, counted_cash, 
         raise FinanceError('This day is already reconciled for %s.' % cashier_username)
     rec = C(collection_date=day, cashier_username=cashier_username, expected_cash=expected_cash, counted_cash=counted,
             variance=counted - expected_cash, expected_total=expected_total, payment_count=len(rows),
-            notes=(notes or '').strip()[:500] or None, recorded_by=actor.name, recorded_role=actor.role, recorded_at=datetime.now())
+            notes=(notes or '').strip()[:500] or None, recorded_by=actor.name, recorded_role=actor.role, recorded_at=now_ph())
     db.session.add(rec)
     db.session.flush()
     _audit('cash_reconciliation', actor, details={'id': rec.id, 'date': day, 'cashier': cashier_username, 'expected_cash': expected_cash,

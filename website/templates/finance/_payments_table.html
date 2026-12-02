@@ -10,7 +10,7 @@
     {% for p in payment_history %}
         <tr class="align-top {{ 'text-gray-400' if p.is_reversed or p.is_reversal }}">
             <td class="px-3 py-2">{{ p.id }}</td>
-            <td class="px-3 py-2 whitespace-nowrap">{{ p.payment_date }}</td>
+            <td class="px-3 py-2 whitespace-nowrap">{{ p.payment_date|ph_date }}</td>
             <td class="px-3 py-2">{{ p.receipt_number or '—' }}</td>
             <td class="px-3 py-2 text-xs">{{ p.description }}{% if p.dp_status_label and not p.is_reversal %}<div class="text-indigo-700">{% if p.dp_status == 'held' %}Advance payment &middot; waiting for the Tuition Fee{% else %}{{ p.dp_status_label }}{% endif %}</div>{% endif %}{% if p.dp_term_id and p.charge_description %}<div class="text-gray-500">&rarr; {{ p.charge_description }}</div>{% endif %}{% if p.term_year %}<div class="text-gray-500">{{ p.term_year }} {{ p.term_semester }}</div>{% endif %}</td>
             <td class="px-3 py-2">{{ p.payment_method }}{% if p.remark and p.remark != p.description %}<div class="text-xs text-gray-500">{{ p.remark }}</div>{% endif %}</td>

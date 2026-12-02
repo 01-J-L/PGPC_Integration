@@ -53,5 +53,5 @@
 {% if term_summary.assessment is none %}
 <p class="text-xs text-gray-500 mt-2"><strong>Assessment Not Yet Generated.</strong> The official assessment is generated from Accounting's fee rules when the student is officially enrolled (checked in). Until then no tuition balance is shown.</p>
 {% elif term_summary.latest_payment %}
-<p class="text-xs text-gray-500 mt-2">Latest payment: {{ term_summary.latest_payment.payment_date }}{% if term_summary.latest_payment.receipt_number %} &middot; O.R. {{ term_summary.latest_payment.receipt_number }}{% endif %} &middot; {{ term_summary.verified_count }} verified, {{ term_summary.unverified_count }} waiting for verification.</p>
+<p class="text-xs text-gray-500 mt-2">Latest payment: {{ term_summary.latest_payment.payment_date|ph_date }}{% if term_summary.latest_payment.receipt_number %} &middot; O.R. {{ term_summary.latest_payment.receipt_number }}{% endif %} &middot; {{ term_summary.verified_count }} verified, {{ term_summary.unverified_count }} waiting for verification.</p>
 {% endif %}

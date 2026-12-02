@@ -38,6 +38,7 @@ from flask import abort
 from . import messaging
 from . import security
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
+from .timeutil import DB_TIME_ZONE as _DB_TIME_ZONE, today_ph as _today_ph, today_input as _today_input
 
 
 # ----------------- BLUEPRINT SETUP -----------------
@@ -127,7 +128,8 @@ def get_db_connection():
         user=db_user,
         password=db_password,
         database=db_name,
-        port=db_port
+        port=db_port,
+        time_zone=_DB_TIME_ZONE,      # 2026-12-C (CR-5): NOW()/CURDATE() in Manila time
     )
         # print("Database connection successful.")
         return conn
@@ -3155,7 +3157,7 @@ def cashier_dashboard():
         # contra entries, no reversed payments, no discount/voucher credits), so a revised
         # payment is counted once at its corrected amount and the total can never go negative.
         from website.finance import service as _fin
-        _today = datetime.date.today()
+        _today = _today_ph()
         _t = _fin.collection_totals(_today, _today)
         _m = _fin.collection_totals(_today.replace(day=1), _today)
         stats['today_collections'] = _t['total']
@@ -3588,7 +3590,7 @@ def update_payment(student_id_db):
                            submission_token=finance.new_submission_token(),
                            user_role=session.get('user_role'),
                            user_name=session.get('user_name'),
-                           today_date=datetime.date.today().strftime('%Y-%m-%d'),
+                           today_date=_today_input(),     # CR-5: Manila date, not the server's
                            base_template=base_template)
 
 
@@ -3915,7 +3917,7 @@ def generate_report():
     start_date = None
     end_date = None
     active_filter_display = "Custom Range"
-    today = datetime.date.today()
+    today = _today_ph()
 
     if filter_type == 'daily':
         start_date = today
@@ -4580,7 +4582,7 @@ def admin_add_application_page():
         return redirect(url_for('auth.admin_dashboard'))
 
     _, stats = _get_all_applications_and_stats() # We only need stats for the sidebar
-    today_date = datetime.date.today().strftime('%Y-%m-%d')
+    today_date = _today_input()
     programs_list = _get_program_list()
     return render_template('admin_new_applicants.html', stats=stats, active_page='add_application', today_date_for_form=today_date, programs=programs_list, active_school_year=active_term['year_name'])
 

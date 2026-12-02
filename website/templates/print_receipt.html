@@ -310,7 +310,7 @@
                 <div class="receipt-value">No. BTG {{ payment.receipt_number.split('-')[-1] }}</div> <!-- Shows only last sequence -->
                 <div class="date-box">
                     <div class="date-label">DATE</div>
-                    <div class="date-value">{{ payment.payment_date.strftime('%m/%d/%y') }}</div>
+                    <div class="date-value">{{ payment.payment_date|ph_date }}</div>
                 </div>
             </div>
         </div>
@@ -391,7 +391,7 @@
                         <span class="font-bold">{{ 'N/A' if payment.payment_method == 'Cash' else 'See Ref' }}</span>
                     </div>
                     <div class="payment-line" style="border: none;">Date of Treasury Warrant, Check, Money Order: <br>
-                        <span class="font-bold">{{ payment.payment_date.strftime('%m/%d/%y') }}</span>
+                        <span class="font-bold">{{ payment.payment_date|ph_date }}</span>
                     </div>
                 </div>
             </div>

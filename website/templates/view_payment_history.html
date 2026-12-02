@@ -47,7 +47,7 @@
                 <tbody class="divide-y divide-gray-50">
                     {% for pay in history %}
                     <tr class="hover:bg-gray-50 transition-colors">
-                        <td class="px-6 py-4 whitespace-nowrap text-gray-900">{{ pay.payment_date.strftime('%b %d, %Y') }}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-gray-900">{{ pay.payment_date|ph_date }}</td>
                         <td class="px-6 py-4 font-mono text-xs text-gray-500">
                              {{ pay.receipt_number or ("%06d" | format(pay.id)) }}
                         </td>

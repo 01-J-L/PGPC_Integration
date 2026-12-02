@@ -131,7 +131,7 @@
             <tbody>
                 {% for record in history %}
                 <tr class="bg-white border-b hover:bg-gray-50">
-                    <td class="px-4 py-3 whitespace-nowrap">{{ record.payment_date.strftime('%m/%d/%Y') }}</td>
+                    <td class="px-4 py-3 whitespace-nowrap">{{ record.payment_date|ph_date }}</td>
                     <td class="px-4 py-3 font-medium text-gray-900">{{ record.student.last_name }}, {{ record.student.first_name }}</td>
                     <td class="px-4 py-3 font-bold text-green-600">₱{{ "{:,.2f}".format(record.amount_paid) }}</td>
                     <td class="px-4 py-3">{{ record.type or 'Cash' }}</td>
