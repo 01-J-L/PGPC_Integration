@@ -63,6 +63,13 @@ def create_app():
     app.config['MAIL_SENDER_NAME'] = os.getenv('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     app.config['ADMIN_EMAIL'] = os.getenv('ADMIN_EMAIL')
 
+    # --- 3b. AhaSend HTTP API (used instead of SMTP when both keys are set) ---
+    app.config['AHA_SEND_ACCOUNT_ID'] = os.getenv('AHA_SEND_ACCOUNT_ID')
+    app.config['AHA_SEND_API_KEY'] = os.getenv('AHA_SEND_API_KEY')
+    app.config['AHA_SEND_API_URL'] = os.getenv('AHA_SEND_API_URL', 'https://api.ahasend.com')
+    app.config['AHA_SEND_SANDBOX'] = os.getenv('AHA_SEND_SANDBOX', 'False').lower() in ('true', '1', 't')
+    app.config['AHA_SEND_TIMEOUT'] = int(os.getenv('AHA_SEND_TIMEOUT', 15))
+
     # --- 4. SERVER CONFIG ---
     app.config['SERVER_NAME'] = os.getenv('FLASK_SERVER_NAME')
     app.config['PREFERRED_URL_SCHEME'] = os.getenv('FLASK_PREFERRED_URL_SCHEME', 'http')

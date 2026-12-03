@@ -2,7 +2,8 @@
 
 from flask import Blueprint, render_template, flash, redirect, url_for, jsonify, request, session, current_app
 from flask_login import login_required, logout_user, current_user
-from website import db, mail
+from website import db
+from website.mailer import send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
 
@@ -169,7 +170,7 @@ def send_schedule_update_email(faculty, schedule_details, action):
             action_text=action_text
         )
         
-        mail.send(msg)
+        send_message(msg)
     except Exception as e:
         # If email fails, flash a warning to the dean but don't crash
         flash(f"Warning: The schedule was saved, but the notification email to {faculty.email} could not be sent. Error: {e}", 'warning')
@@ -192,7 +193,7 @@ def send_substitution_notification_emails(substitution_request):
         try:
             msg = Message('Faculty Substitution Request', recipients=[dean.email])
             msg.html = render_template('faculty/email/substitution_notice_dean.html', request=substitution_request, load=load)
-            mail.send(msg)
+            send_message(msg)
         except Exception as e:
             print(f"Failed to send email to dean {dean.email}: {e}")
     # --- END: MODIFIED DEAN NOTIFICATION LOGIC ---
@@ -210,7 +211,7 @@ def send_substitution_notification_emails(substitution_request):
         try:
             msg = Message('Opportunity to Substitute a Class', recipients=[faculty.email])
             msg.html = render_template('faculty/email/substitution_opportunity.html', request=substitution_request, load=load)
-            mail.send(msg)
+            send_message(msg)
         except Exception as e:
             print(f"Failed to send email to faculty {faculty.email}: {e}")
     # --- END: MODIFIED FACULTY NOTIFICATION LOGIC ---

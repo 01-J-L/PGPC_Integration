@@ -1,11 +1,11 @@
 # website/faculty/auth/routes.py
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request
-from website import db, mail
+from website import db
 from website.faculty.auth.forms import LoginForm, RegistrationForm, PasswordResetRequestForm, PasswordResetForm, VerifyOTPForm
 from website.faculty.models import User
 from flask_login import current_user, login_user, logout_user
-from flask_mail import Message
+from website.mailer import send_email
 from website import security
 import os
 
@@ -15,26 +15,28 @@ auth = Blueprint('faculty_auth', __name__)
 def send_otp_email(user):
     otp = user.generate_otp()
     db.session.commit() 
-    msg = Message('Your Verification Code - Faculty System',
-                  recipients=[user.email])
-    msg.body = f'''Your verification code is: {otp}
+    send_email(
+        'Your Verification Code - Faculty System',
+        [user.email],
+        text_body=f'''Your verification code is: {otp}
 
 This code will expire in 10 minutes.
 If you did not request this, please ignore this email.
-'''
-    mail.send(msg)
+''',
+    )
 
 def send_password_reset_email(user):
     token = user.get_reset_password_token()
-    msg = Message('Password Reset Request - Faculty System',
-                  recipients=[user.email])
-    msg.body = f'''To reset your password, visit the following link:
+    send_email(
+        'Password Reset Request - Faculty System',
+        [user.email],
+        text_body=f'''To reset your password, visit the following link:
 {url_for('faculty_auth.reset_password', token=token, _external=True)}
 
 This link will expire in 30 minutes.
 If you did not make this request then simply ignore this email.
-'''
-    mail.send(msg)
+''',
+    )
 
 # --- Routes ---
 @auth.route('/', methods=['GET', 'POST'])       # Make /admin-load work directly

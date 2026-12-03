@@ -8,7 +8,6 @@ import base64
 import traceback
 import secrets
 import hmac
-from flask_mail import Message
 import os
 import io
 import time
@@ -37,6 +36,7 @@ from decimal import Decimal
 from flask import abort
 from . import messaging
 from . import security
+from .mailer import send_email as send_via_provider, ahasend_enabled
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 from .timeutil import DB_TIME_ZONE as _DB_TIME_ZONE, today_ph as _today_ph, today_input as _today_input
 
@@ -1271,24 +1271,18 @@ def _is_email_trigger_enabled(trigger_name):
 
 def _send_email(subject, recipients, html_body, sender_name_override=None):
     """
-    Base function to send emails. 
+    Base function to send emails.
+    Uses the AhaSend HTTP API when configured, otherwise Flask-Mail SMTP.
     """
-    mail_handler = current_app.extensions.get('mail')
-    
-    # 1. Check if Flask-Mail is loaded
-    if not mail_handler:
-        print("CRITICAL ERROR: Flask-Mail extension not found.")
-        return False
+    # 1. Check Credentials (AhaSend needs its API key; SMTP needs username/password)
+    if not ahasend_enabled():
+        username = current_app.config.get('MAIL_USERNAME')
+        password = current_app.config.get('MAIL_PASSWORD')
+        if not username or not password:
+            print("CRITICAL ERROR: MAIL_USERNAME or MAIL_PASSWORD is missing in .env file.")
+            return False
 
-    # 2. Check Credentials
-    username = current_app.config.get('MAIL_USERNAME')
-    password = current_app.config.get('MAIL_PASSWORD')
-    
-    if not username or not password:
-        print("CRITICAL ERROR: MAIL_USERNAME or MAIL_PASSWORD is missing in .env file.")
-        return False
-
-    # 3. Configure Sender
+    # 2. Configure Sender
     effective_sender_name = sender_name_override or current_app.config.get('MAIL_SENDER_NAME')
     default_sender_config = current_app.config.get('MAIL_DEFAULT_SENDER')
     sender_email_address = None
@@ -1300,24 +1294,20 @@ def _send_email(subject, recipients, html_body, sender_name_override=None):
         sender_email_address = default_sender_config
 
     if not sender_email_address:
-        sender_email_address = username
-    
-    if not effective_sender_name: 
+        sender_email_address = current_app.config.get('MAIL_USERNAME')
+
+    if not effective_sender_name:
         effective_sender_name = "PGPC System"
 
     final_sender = (effective_sender_name, sender_email_address)
 
-    # 4. Attempt Send
-    try:
-        msg = Message(subject=subject, sender=final_sender, recipients=recipients, html=html_body)
-        mail_handler.send(msg)
-        print(f"SUCCESS: Email '{subject}' sent to {recipients}.")
-        return True
-    except Exception as e:
-        # !!! CHECK YOUR TERMINAL FOR THIS ERROR MESSAGE !!!
-        print(f"CRITICAL SENDING ERROR: {e}")
-        traceback.print_exc()
-        return False
+    # 3. Attempt Send
+    return send_via_provider(
+        subject=subject,
+        recipients=recipients,
+        html_body=html_body,
+        sender=final_sender,
+    )
     
 def send_otp_email(user_email, otp_code):
     """
@@ -8362,7 +8352,6 @@ def admin_announcement_form(announcement_id):
                 
                 if recipients:
                     sender_name = current_app.config.get('MAIL_SENDER_NAME', 'PGPC')
-                    sender_email = current_app.config.get('MAIL_USERNAME')
                     
                     email_subject = f"New Announcement: {title}"
                     from markupsafe import escape as _esc
@@ -8373,12 +8362,23 @@ def admin_announcement_form(announcement_id):
                     <p>Visit our website for more details.</p>
                     """
                     
-                    # Use BCC for mass email privacy
-                    msg = Message(subject=email_subject, sender=(sender_name, sender_email), bcc=recipients, html=email_body)
-                    
+                    # Each recipient gets an individual copy (no addresses shared).
+                    # AhaSend accepts at most 100 recipients per request, so batch them.
                     try:
-                        current_app.extensions.get('mail').send(msg)
-                        flash("Announcement saved and email blast sent to all students.", "success")
+                        all_sent = True
+                        for start in range(0, len(recipients), 100):
+                            batch = recipients[start:start + 100]
+                            if not send_via_provider(
+                                subject=email_subject,
+                                recipients=batch,
+                                html_body=email_body,
+                                sender_name_override=sender_name,
+                            ):
+                                all_sent = False
+                        if all_sent:
+                            flash("Announcement saved and email blast sent to all students.", "success")
+                        else:
+                            flash("Announcement saved, but some email blast messages failed.", "warning")
                         return redirect(url_for('auth.admin_manage_announcements'))
                     except Exception as e:
                         print(f"Email Blast Error: {e}")

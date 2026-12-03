@@ -1,64 +1,9 @@
-1. Upload the script from your PC
-scp "C:\Users\John Lester\Downloads\21 checking\PGPC_Integration\scripts\reset_keep_cms_and_users.sql" root@YOUR_VPS_IP:/var/www/pgpc/PGPC_Integration/scripts/
-2. Back up the database on the VPS
 cd /var/www/pgpc/PGPC_Integration
-set -a; source .env; set +a
-
-mysqldump -u "$DB_USER" -p --single-transaction --routines --triggers --events "$DB_NAME" \
-  > ~/pgpc_before_reset_$(date +%F_%H%M).sql
-
-ls -lh ~/pgpc_before_reset_*.sql
-tail -1 ~/pgpc_before_reset_*.sql
-3. Stop the app
-sudo systemctl stop pgpc
-4. Preview only
-mysql -u "$DB_USER" -p "$DB_NAME" < scripts/reset_keep_cms_and_users.sql
-It will list every table that will be truncated, then stop with:
-ERROR 1644 ... Reset cancelled — that is expected.
-Review the list. If you want to keep more tables (for example academic_terms, sections, subjects, curriculum_versions, fee_descriptions), edit the @keep_tables list first:
-nano scripts/reset_keep_cms_and_users.sql
-5. Enable and run the reset
-sed -i 's/^SET @confirm_reset = 0;/SET @confirm_reset = 1;/' scripts/reset_keep_cms_and_users.sql
-mysql -u "$DB_USER" -p "$DB_NAME" < scripts/reset_keep_cms_and_users.sql
-It will print exact row counts of the kept tables afterward.
-6. Start and verify
-sudo systemctl start pgpc
-sudo systemctl status pgpc --no-pager
-Then log in and check:
-- Admin → Manage Content — CMS content still there.
-- Admin → System User Management — your users still there.
-- Applicant/student lists should be empty.
+mysqldump --single-transaction -u pgpc -p'Pgpc2026Pass' pgpc_db > ~/pgpc_backup_$(date +%F_%H%M%S).sql
+mysql -u pgpc -p'Pgpc2026Pass' pgpc_db < scripts/fix_public_administration.sql
 
 
-
-
---------------------------------
-
-cd /var/www/pgpc/PGPC_Integration
-set -a; source .env; set +a
-
-# preview
-MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
-SELECT id, description, amount, target_year, semester, course, year_level, scope,
-       COALESCE(is_active,1) AS active
-FROM batch_assessments_log ORDER BY id;"
-
-# delete unused (or swap in the DELETE FROM batch_assessments_log; line)
-MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
-DELETE FROM batch_assessments_log
-WHERE id NOT IN (SELECT batch_id FROM assessments WHERE batch_id IS NOT NULL);"
-
-cd /var/www/pgpc/PGPC_Integration
-set -a; source .env; set +a
-
-# 1. Is this rule already used on official charges? (must be 0 for a clean delete)
-MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
-SELECT COUNT(*) AS used_on_charges FROM assessments WHERE batch_id = 1;"
-
-# 2. Delete it
-MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
-DELETE FROM batch_assessments_log WHERE id = 1;"
-
-# 3. Verify it's gone
-MYSQL_PWD="$DB_PASSWORD" mysql -u "$DB_USER" "$DB_NAME" -e "
-SELECT id, description, amount FROM batch_assessments_log WHERE id = 1;"
+--Ahasend--
+Name: PGPC
+Account ID: c3f815a6-27e8-4859-a61d-e0db2f4d06e3
+secret key: stored in .env as AHA_SEND_API_KEY (never commit it)
