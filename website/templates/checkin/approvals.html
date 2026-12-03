@@ -23,7 +23,7 @@
         <tbody class="divide-y divide-gray-100">
         {% for r in rows %}{% for it in r['items'] %}
             <tr class="align-top" id="appr-{{ r.applicant.applicant_id }}-{{ it.req.code }}">
-                {% if loop.first %}<td class="px-4 py-2 font-medium text-gray-900" rowspan="{{ r['items']|length }}">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}
+                {% if loop.first %}<td class="px-4 py-2 font-medium text-gray-900" rowspan="{{ r['items']|length }}">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}{% set suid = r.applicant.student_user_id %}{% include '_student_badges.html' %}
                     <div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div>
                     {% if r.applicant.application_status != 'Enrolling' %}<span class="inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">{{ r.applicant.application_status }}</span>{% endif %}
                     {#- 2026-12-C (CR-4): the Down Payment line, read-only, for every office -#}

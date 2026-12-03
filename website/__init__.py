@@ -189,6 +189,8 @@ def create_app():
     app.jinja_env.globals['form_settings_payload'] = _fs_payload
     app.jinja_env.globals['form_settings_effective'] = _fs_effective
     app.jinja_env.globals['form_editable'] = _fs_editable
+    from .finance.student_assistants import student_flags as _student_flags
+    app.jinja_env.globals['student_flags'] = _student_flags
 
     # Phase 7: grade visibility (release per term / program, holds)
     from .grades.routes import grade_release

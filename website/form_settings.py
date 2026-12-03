@@ -61,7 +61,8 @@ ADMISSION = (
         ('email_address', 'Email Address', {'required': True, 'core': True}),
         ('permanent_address', 'Permanent Address (Street/Barangay, City/Municipality, Province)',
          {'names': ('permanent_address_street_barangay', 'permanent_address_city_municipality',
-                    'permanent_address_province'), 'required': True, 'core': True,
+                    'permanent_address_province', 'addr_region', 'addr_province', 'addr_city', 'addr_barangay'),
+          'required': True, 'core': True,
           'note': 'Decides Garciano / Non-Garciano tuition.'}),
         ('permanent_address_postal_code', 'Postal Code', {'required': True, 'not_null': ''}),
         ('religion', 'Religion', {'required': True, 'not_null': NA}),
@@ -83,7 +84,9 @@ ADMISSION = (
     + _f('admission', 'education', [
         ('senior_high_school', 'Senior High School', {'required': True}),
         ('senior_high_school_address', 'Senior High School Address', {'required': True}),
-        ('senior_high_school_track_strand', 'Strand', {'required': True, 'not_null': NA}),
+        ('senior_high_school_track_strand', 'Strand', {'names': ('senior_high_school_track_strand',
+                                                                 'senior_high_school_track_strand_other'),
+                                                       'required': True, 'not_null': NA}),
         ('shs_years', 'SHS Inclusive Years', {'names': ('senior_high_school_year_from', 'senior_high_school_year_to'),
                                               'required': True, 'not_null': ''}),
         ('tertiary', 'Tertiary (college) background', {'names': ('tertiary_school', 'tertiary_school_address',
@@ -240,12 +243,24 @@ def form_editable(form_key):
     return row is None or str(row[0]).strip() != '0'
 
 
-def client_payload(form_key, extra_forms=()):
-    """JSON for static/js/form_settings.js: {name: {v, r, e}} for every switchable input name."""
+NEW_STUDENT_ONLY_UPLOADS = ('shs_diploma_file_input', 'shs_card_file_input', 'birth_certificate_file_input',
+                            'pwd_id_file_input')
+
+
+def client_payload(form_key, extra_forms=(), only=None):
+    """JSON for static/js/form_settings.js: {name: {v, r, e, g, keep}} for every switchable input
+    name of the form(s). `only`: limit to these input names (e.g. the uploads one page has).
+    keep = the page itself decides 'required' (new vs existing student, PWD answer)."""
     data = {}
     for fk in (form_key,) + tuple(extra_forms):
-        for name, s in by_input_name(fk).items():
-            data[name] = {'v': s['visible'], 'r': s['required'], 'e': s['editable'], 'core': s['core']}
+        eff = effective(fk)
+        for key, s in eff.items():
+            for name in s['names']:
+                if only is not None and name not in only:
+                    continue
+                keep = fk == 'uploads' and name in NEW_STUDENT_ONLY_UPLOADS and s['required']
+                data[name] = {'v': s['visible'], 'r': s['required'], 'e': s['editable'], 'g': fk + ':' + key,
+                              'keep': keep}
     return json.dumps(data)
 
 

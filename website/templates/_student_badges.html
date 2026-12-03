@@ -1,0 +1,4 @@
+{#- 2026-12-D: SA (F8) and "REGFORM changed after check-in" (F11) badges. Expects suid (student_user_id), optional term_id. -#}
+{%- set _fl = student_flags(suid, term_id if term_id is defined else None) if suid else {} -%}
+{%- if _fl.sa %}<span class="sa-badge inline-block px-1.5 py-0.5 mx-1 rounded text-[10px] font-bold bg-teal-100 text-teal-800 border border-teal-200 align-middle" title="Student Assistant: no enrollment down payment this term">SA</span>{% endif -%}
+{%- if _fl.post_checkin %}<span class="post-checkin-badge inline-block px-1.5 py-0.5 mx-1 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 align-middle" title="The registration form was reopened after check-in; it must be finalized again (re-assessment)">REGFORM changed after check-in</span>{% endif -%}

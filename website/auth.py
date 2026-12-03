@@ -7198,11 +7198,30 @@ def edit_application_page(applicant_id):
             flash(f"This application cannot be edited because its status is '{application['application_status']}'.", "warning")
             return redirect(url_for('views.application_status_page'))
         program_locked = is_program_locked(application['application_status'])
+        # 2026-12-D (F1): Form Settings - editing switch, hidden / read-only fields
+        from website import form_settings as _fs
+        _fs_eff = _fs.by_input_name('admission')
+        _up_eff = _fs.by_input_name('uploads')
+        form_locked = not _fs.form_editable('admission')
+
+        if request.method == 'POST' and form_locked:
+            flash("Editing of submitted admission forms is turned off by the school. Contact the Registrar's Office for changes.", "warning")
+            return redirect(url_for('auth.edit_application_page', applicant_id=applicant_id))
 
         if request.method == 'POST':
             # --- Handle Form Submission (UPDATE logic) ---
             update_clauses = []
             update_values = []
+            # 2026-12-D (F9): PSGC address dropdowns (validated); the old text columns keep their format
+            from website import psgc as _psgc
+            _psgc_addr = _psgc_street = None
+            _addr_cols = None
+            if _fs.accepts_edit(_fs_eff, 'permanent_address_city_municipality'):
+                try:
+                    _addr_cols, _psgc_addr, _psgc_street = _psgc.address_from_post(request.form, required=False)
+                except _psgc.AddressError as _ae:
+                    flash("⚠️ " + str(_ae), "danger")
+                    return redirect(url_for('auth.edit_application_page', applicant_id=applicant_id))
             
             # Process text fields
             field_list = [
@@ -7234,7 +7253,11 @@ def edit_application_page(applicant_id):
                     program_change_ignored = (request.form.get('program_choice') or application.get('program_choice') or '').strip() \
                         != (application.get('program_choice') or '').strip()
                     continue
-                if field == 'senior_high_school_track_strand':
+                if not _fs.accepts_edit(_fs_eff, field):
+                    continue              # 2026-12-D (F1): hidden or read-only: the stored value is kept
+                if _addr_cols and field in _addr_cols:
+                    val = _addr_cols[field]
+                elif field == 'senior_high_school_track_strand':
                     val = strand_val
                 elif field not in request.form:
                     continue
@@ -7255,6 +7278,8 @@ def edit_application_page(applicant_id):
                 'birth_certificate_file_input': 'birth_certificate'
             }
             for form_key, db_prefix in file_fields.items():
+                if not _fs.is_visible(_up_eff, form_key):
+                    continue              # 2026-12-D (F1): hidden upload - a posted file is ignored
                 file_storage = request.files.get(form_key)
                 if file_storage and file_storage.filename:
                     data, fname, mtype, err = process_uploaded_file(file_storage, f"New {db_prefix} file")
@@ -7287,6 +7312,8 @@ def edit_application_page(applicant_id):
 
             update_cursor = conn.cursor()
             update_cursor.execute(update_query, tuple(update_values))
+            if _psgc_addr:
+                _psgc.save_address_raw(update_cursor, applicant_id, _psgc_addr, _psgc_street, 'student')
             # 2026-12 (A): audit the student's edit (field names only, never file contents)
             _term_row = _get_active_term()
             update_cursor.execute(
@@ -7307,10 +7334,12 @@ def edit_application_page(applicant_id):
 
         # --- Handle GET request (Show the form) ---
         all_programs = _get_program_list()
+        from website import psgc as _psgc
         return render_template('edit_application.html', 
                                application=application, 
                                programs=all_programs, 
                                program_locked=program_locked,
+                               form_locked=form_locked, psgc_pre=_psgc.preselect(application),
                                student_logged_in=True)
 
     except Exception as e:
@@ -10014,14 +10043,20 @@ def submit_application():
         # and OPTIONAL for existing students (normally already on file; they can be uploaded
         # later from "My Documents" and are not needed to enroll).
         _is_old = (request.form.get('student_type', 'new') == 'old')
+        # 2026-12-D (F1): the Form Settings decide which fields/uploads are shown and required.
+        from website import form_settings as _fs
+        _fs_eff = _fs.by_input_name('admission')
+        _up_eff = _fs.by_input_name('uploads')
         files_to_upload = {
-            'photo': ('2x2 Photo', MAX_PHOTO_SIZE_MB, False), 
-            'shs_diploma_file_input': ('SHS Diploma', MAX_DOC_SIZE_MB, not _is_old),
-            'shs_card_file_input': ('SHS Card', MAX_DOC_SIZE_MB, not _is_old),
-            'birth_certificate_file_input': ('Birth Certificate', MAX_DOC_SIZE_MB, not _is_old)
+            'photo': ('2x2 Photo', MAX_PHOTO_SIZE_MB, _fs.upload_required('photo', not _is_old, False)),
+            'shs_diploma_file_input': ('SHS Diploma', MAX_DOC_SIZE_MB, _fs.upload_required('shs_diploma_file_input', not _is_old, not _is_old)),
+            'shs_card_file_input': ('SHS Card', MAX_DOC_SIZE_MB, _fs.upload_required('shs_card_file_input', not _is_old, not _is_old)),
+            'birth_certificate_file_input': ('Birth Certificate', MAX_DOC_SIZE_MB, _fs.upload_required('birth_certificate_file_input', not _is_old, not _is_old))
         }
         processed_files = {}
         for key, (desc, max_size, is_required) in files_to_upload.items():
+            if not _fs.is_visible(_up_eff, key):
+                continue                      # hidden upload: never required, a posted file is ignored
             file_storage = request.files.get(key)
             data, fname, mtype, err = process_uploaded_file(file_storage, desc, max_size)
             if err: flash(f"⚠️ {err}", "danger"); return redirect(url_for('views.new_student'))
@@ -10030,7 +10065,8 @@ def submit_application():
 
         # 2. NEW: Handle Conditional PWD File
         physical_disability_status = request.form.get('physical_disability')
-        if physical_disability_status == 'Yes':
+        if physical_disability_status == 'Yes' and _fs.is_visible(_fs_eff, 'physical_disability') \
+                and _fs.is_visible(_up_eff, 'pwd_id_file_input'):
             pwd_file_storage = request.files.get('pwd_id_file_input')
             if pwd_file_storage and pwd_file_storage.filename:
                 p_data, p_fname, p_mtype, p_err = process_uploaded_file(pwd_file_storage, "PWD/Medical Certificate", MAX_DOC_SIZE_MB)
@@ -10038,7 +10074,7 @@ def submit_application():
                     flash(f"⚠️ {p_err}", "danger")
                     return redirect(url_for('views.new_student'))
                 processed_files['pwd_id_file_input'] = {'data': p_data, 'filename': p_fname, 'mimetype': p_mtype}
-            else:
+            elif _fs.upload_required('pwd_id_file_input', True, True):
                 flash("⚠️ PWD ID or Medical Certificate is required when selecting 'Yes'.", "danger")
                 return redirect(url_for('views.new_student'))
 
@@ -10067,21 +10103,40 @@ def submit_application():
             'tertiary_year_from', 'tertiary_year_to'
         ]]
         req_date_fields = ['date_of_birth', 'date_of_application', 'final_submission_date']
+        # 2026-12-D (F1): a field switched to Optional is not required; a HIDDEN field is never
+        # required, its posted value is ignored and a NOT NULL column gets its safe default.
+        req_text_fields = [f for f in field_list if _fs.is_required(_fs_eff, f, f in req_text_fields)]
         
         form_data = {}
         for field in field_list:
             val = request.form.get(field)
+            if not _fs.is_visible(_fs_eff, field):
+                form_data[field] = _fs.admission_value(_fs_eff, field, None)
+                continue
             if field in req_text_fields and (not val or not val.strip()): flash(f"⚠️ {field.replace('_',' ').title()} is required.", "danger"); return redirect(url_for('views.new_student'))
             if field in req_date_fields and not val: flash(f"⚠️ {field.replace('_',' ').title()} date required.", "danger"); return redirect(url_for('views.new_student'))
             if field == 'agreements' and val != 'Yes': flash("⚠️ Agree to terms.", "danger"); return redirect(url_for('views.new_student'))
             form_data[field] = val.strip() if val and isinstance(val, str) else val
         # 2026-12 (B): strand list + "Others" (the typed strand is stored)
         from website.strands import resolve_strand
-        form_data['senior_high_school_track_strand'], _strand_err = resolve_strand(
-            request.form.get('senior_high_school_track_strand'), request.form.get('senior_high_school_track_strand_other'))
-        if _strand_err:
-            flash("⚠️ " + _strand_err, "danger")
+        if _fs.is_visible(_fs_eff, 'senior_high_school_track_strand'):
+            form_data['senior_high_school_track_strand'], _strand_err = resolve_strand(
+                request.form.get('senior_high_school_track_strand'), request.form.get('senior_high_school_track_strand_other'))
+            if _strand_err and not (not _fs.is_required(_fs_eff, 'senior_high_school_track_strand', True)
+                                    and not (request.form.get('senior_high_school_track_strand') or '').strip()):
+                flash("⚠️ " + _strand_err, "danger")
+                return redirect(url_for('views.new_student'))
+            if not form_data['senior_high_school_track_strand']:
+                form_data['senior_high_school_track_strand'] = _fs.NA      # optional and left empty (NOT NULL column)
+        # 2026-12-D (F9): permanent address from the PSGC dropdowns (validated; old text columns kept)
+        from website import psgc as _psgc
+        try:
+            _addr_cols, _psgc_addr, _psgc_street = _psgc.address_from_post(request.form, required=True)
+        except _psgc.AddressError as _ae:
+            flash("⚠️ " + str(_ae), "danger")
             return redirect(url_for('views.new_student'))
+        if _addr_cols:
+            form_data.update(_addr_cols)
 
         # Validate Date of Birth (must be at least 16 years old)
         dob_str = form_data.get('date_of_birth')
@@ -10223,6 +10278,8 @@ def submit_application():
         insert_cursor.execute(query, tuple(app_insert_vals))
         new_applicant_id = insert_cursor.lastrowid
         insert_cursor.close()
+        if _psgc_addr:
+            _psgc.save_address_raw(cursor, new_applicant_id, _psgc_addr, _psgc_street, 'student')
         # 2026-11 audit (6.1): the autosaved draft is discarded with the submission
         _delete_form_drafts(cursor, student_user_id, ('admission',))
         
@@ -10694,6 +10751,14 @@ def submit_enrollment(applicant_id):
                 flash("You are already officially enrolled for this term. Contact the Registrar's Office for changes.", "warning")
                 return redirect(url_for('views.application_status_page'))
 
+        # 2026-12-D (F1): the school can stop students from changing a SUBMITTED enrollment form
+        from website import form_settings as _fs
+        if application['application_status'] == 'Enrolling' and not _fs.form_editable('enrollment'):
+            flash("Your enrollment form is already submitted and editing is turned off. Contact the Registrar's Office for changes.", "warning")
+            return redirect(url_for('views.application_status_page'))
+        _fs_eff = _fs.by_input_name('enrollment')
+        _up_eff = _fs.by_input_name('uploads')
+
         # Check User Type (New vs Old)
         cursor.execute("SELECT student_type FROM student_users WHERE id = %s", (student_user_id,))
         user_data = cursor.fetchone()
@@ -10722,7 +10787,13 @@ def submit_enrollment(applicant_id):
         }
         
         for form_name, db_prefix in enrollment_files_map.items():
+            if not _fs.is_visible(_up_eff, form_name):
+                continue                  # 2026-12-D (F1): hidden upload - a posted file is ignored
             file_storage = request.files.get(form_name)
+            if not (file_storage and file_storage.filename) and _fs.upload_required(form_name, True, False) \
+                    and not application.get(db_prefix + '_filename'):
+                flash("⚠️ Please upload the required document: %s." % _fs.effective('uploads')[form_name]['label'], "danger")
+                return redirect(url_for('views.enrollment_form_page', applicant_id=applicant_id))
             if file_storage and file_storage.filename:
                 file_data, filename, mimetype, error = process_uploaded_file(file_storage, "Document") 
                 if not error:
@@ -10792,6 +10863,9 @@ def submit_enrollment(applicant_id):
         }
 
         for db_col, form_name in inventory_map.items():
+            if not _fs.accepts_edit(_fs_eff, form_name) and (application.get('application_status') == 'Enrolling'
+                                                             or not _fs.is_visible(_fs_eff, form_name)):
+                continue                  # 2026-12-D (F1): hidden / read-only field: the stored value is kept
             val = request.form.get(form_name)
             # Counts and ages are non-negative whole numbers: a student cannot submit
             # "-2" brothers, "1.5" children or a negative age.

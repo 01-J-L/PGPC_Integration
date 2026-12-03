@@ -93,6 +93,10 @@
         
     {% include '_csrf.html' %}
     {% include '_responsive.html' %}
+    {# 2026-12-D (F5/F6): floating labels + live password match on student forms (only forms that opt in) #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/floating_labels.css') }}">
+    <script src="{{ url_for('static', filename='js/floating_labels.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/password_match.js') }}" defer></script>
     {% block head %}{% endblock%}
     {% block style %}{% endblock%}
 <body>

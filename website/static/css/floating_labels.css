@@ -1,0 +1,32 @@
+/* 2026-12-D (F5): floating labels on the student forms.
+   static/js/floating_labels.js moves each field's <label> after its control inside a .fl-field box.
+   Resting: the label sits inside the empty field like a placeholder. Focused or filled: it moves
+   up onto the field's top border (outlined style), so it never overlaps the typed text.
+   CSS covers focus and typed values (:focus, :not(:placeholder-shown)); the script adds
+   .fl-active for what CSS cannot see (select, date, autofill, restored drafts, server values). */
+.fl-field { position: relative; }
+.fl-field > .fl-label {
+    position: absolute; left: .7rem; top: var(--fl-rest, .7rem); z-index: 1;
+    margin: 0 !important; padding: 0 .3rem; max-width: calc(100% - 1.6rem);
+    font-size: .95rem; line-height: 1.1rem; font-weight: 400; color: #6b7280;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    pointer-events: none; background: transparent; border-radius: 3px;
+    transform-origin: left center; transition: top .15s ease, font-size .15s ease, color .15s ease, background-color .15s ease;
+}
+.fl-field > .fl-label.fl-textarea { top: .75rem; }
+.fl-field > :focus ~ .fl-label,
+.fl-field > :not(:placeholder-shown) ~ .fl-label,
+.fl-field > :-webkit-autofill ~ .fl-label,
+.fl-field.fl-active > .fl-label {
+    top: var(--fl-up, -.55rem); font-size: .75rem; font-weight: 600; color: #1e40af;
+    background: #fff; white-space: nowrap;
+}
+.fl-field > :focus ~ .fl-label { color: #1d4ed8; }
+/* the original placeholder text is a hint shown only while typing */
+.fl-field > input::placeholder, .fl-field > textarea::placeholder { opacity: 0; transition: opacity .15s; }
+.fl-field > input:focus::placeholder, .fl-field > textarea:focus::placeholder { opacity: .6; }
+.fl-field > input, .fl-field > select, .fl-field > textarea { background-clip: padding-box; }
+/* invalid fields keep the label readable */
+.fl-field > .border-red-500 ~ .fl-label, .fl-field > [aria-invalid="true"] ~ .fl-label { color: #b91c1c; }
+@media (max-width: 400px) { .fl-field > .fl-label { font-size: .9rem; } }
+@media print { .fl-field > .fl-label { position: static; background: none; } }

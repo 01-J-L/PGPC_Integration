@@ -8,7 +8,7 @@
             <p class="text-sm font-medium text-gray-800">{{ it.req.label }}
                 {% if not it.required %}<span class="text-xs font-normal text-gray-500">(optional)</span>{% endif %}
                 {#- 2026-12-C (CR-4): automatic Down Payment line - Paid / Deferred / Waiting, never ticked by hand -#}
-                {% if it.dp %}<span class="ml-1 text-[11px] font-semibold px-1.5 py-0.5 rounded {{ 'bg-green-100 text-green-800' if it.dp.state == 'paid' else ('bg-amber-100 text-amber-800' if it.dp.state == 'deferred' else 'bg-gray-100 text-gray-700') }}" data-dp-state="{{ it.dp.state }}">{{ it.dp.label }}</span>{% endif %}
+                {% if it.dp %}<span class="ml-1 text-[11px] font-semibold px-1.5 py-0.5 rounded {{ 'bg-green-100 text-green-800' if it.dp.state in ('paid', 'waived') else ('bg-amber-100 text-amber-800' if it.dp.state == 'deferred' else 'bg-gray-100 text-gray-700') }}" data-dp-state="{{ it.dp.state }}">{{ it.dp.label }}</span>{% endif %}
                 <span class="sr-only">{{ 'met' if it.met else 'not met' }}</span></p>
             <p class="text-xs text-gray-500 break-words">{{ it.detail }}
                 {% if it.approved and it.by %}{% if it.detail %}&middot; {% endif %}Approved by {{ it.by }}{% if it.at %}, {{ it.at.strftime('%b %d, %Y %I:%M %p') }}{% endif %}{% endif %}</p>

@@ -24,7 +24,7 @@
         <tbody class="divide-y divide-gray-100">
         {% for r in rows %}
             <tr class="align-top">
-                <td class="px-4 py-2 font-medium text-gray-900">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}
+                <td class="px-4 py-2 font-medium text-gray-900">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}{% set suid = r.applicant.student_user_id %}{% include '_student_badges.html' %}
                     <div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }} &middot; {{ r.cl.kind|title }}</div></td>
                 <td class="px-3 py-2">{{ r.applicant.program_choice }}<div class="text-xs text-gray-500">{{ r.applicant.enrollment_year_level or '' }}</div></td>
                 <td class="px-3 py-2 whitespace-nowrap">

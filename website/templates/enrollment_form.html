@@ -103,9 +103,17 @@
             </div>
 
             {% if application %}
-            <form id="enrollmentForm"
+            {# 2026-12-D (F1): a submitted enrollment form is read-only when the school switched editing off #}
+            {% set enrollment_locked = application.application_status == 'Enrolling' and not form_editable('enrollment') %}
+            {% if enrollment_locked %}
+            <div class="mb-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900" role="status" data-form-locked>
+                <i class="ri-lock-line mr-1"></i>Your enrollment form is submitted and editing is turned off. It is shown read-only;
+                contact the Registrar's Office if something must be corrected.</div>
+            {% endif %}
+            <form id="enrollmentForm" data-float-labels
                 action="{{ url_for('auth.submit_enrollment', applicant_id=application.applicant_id) }}" method="POST"
                 enctype="multipart/form-data">
+                {% if enrollment_locked %}<fieldset disabled class="contents">{% endif %}
 
                 <!-- Applicant Summary -->
                 <div class="space-y-6 text-sm">
@@ -223,12 +231,14 @@
                             } %}
 
                             <!-- Standard Files Loop -->
+                            {% set _up = form_settings_effective('uploads') %}
                             {% for name, info in doc_map.items() %}
                             {% set label, submitted = info %}
+                            {% set _req = _up.get(name, {}).get('required') %}
                             <div>
                                 <label for="{{ name }}" class="block text-sm font-medium text-gray-700">{{ label
-                                    }} <span class="text-xs text-gray-500 font-normal">(Optional)</span></label>
-                                <input type="file" name="{{ name }}" id="{{ name }}" accept=".pdf,.jpg,.jpeg,.png"
+                                    }} {% if _req %}<span class="text-red-500">*</span>{% else %}<span class="text-xs text-gray-500 font-normal">(Optional)</span>{% endif %}</label>
+                                <input type="file" name="{{ name }}" id="{{ name }}" accept=".pdf,.jpg,.jpeg,.png" {% if application.get(name[:-11] ~ '_filename') %}data-has-file{% endif %}
                                     class="mt-1 block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-primary hover:file:bg-indigo-100">
                             </div>
                             {% endfor %}
@@ -669,7 +679,12 @@
 
                     </div>
                 </div>
+                {% if enrollment_locked %}</fieldset>{% endif %}
             </form>
+            {% set fs_form_id = 'enrollmentForm' %}{% set fs_forms = ['enrollment', 'uploads'] %}
+            {% set fs_editing = application.application_status == 'Enrolling' %}
+            {% set fs_only = ['gender', 'age', 'religion', 'complete_address', 'mobile_number', 'facebook_account', 'interest_hobbies', 'health_condition', 'pre_elementary_school', 'pre_elementary_dates', 'pre_elementary_awards', 'elementary_school', 'elementary_dates', 'elementary_awards', 'secondary_school', 'secondary_dates', 'secondary_awards', 'vocational_school', 'vocational_dates', 'vocational_awards', 'father_name', 'father_age', 'father_status', 'father_education', 'father_occupation', 'father_contact', 'mother_name', 'mother_age', 'mother_status', 'mother_education', 'mother_occupation', 'mother_contact', 'parents_marital_status', 'number_of_children', 'number_of_brothers', 'number_of_sisters', 'guardian_name', 'guardian_relationship', 'guardian_contact', 'family_income', 'favorite_colors', 'favorite_sports', 'favorite_foods', 'family_description', 'emergency_contact_name', 'emergency_contact_number', 'emergency_contact_relationship', 'enrollment_shs_card_file_input', 'enrollment_shs_diploma_file_input', 'enrollment_good_moral_file_input', 'enrollment_psa_birth_file_input', 'enrollment_photos_2x2_file_input', 'enrollment_entrance_fee_proof_file_input', 'enrollment_voters_id_file_input', 'enrollment_cbs_file_input', 'enrollment_brgy_cert_file_input'] %}
+            {% include '_form_settings.html' %}
             {% else %}
             <div class="text-center text-red-600 bg-red-50 p-4 rounded-md">
                 <p>Error: Could not load application details. Please go back and try again.</p><a

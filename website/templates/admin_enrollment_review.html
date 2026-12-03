@@ -144,7 +144,7 @@
                 <img src="{{ url_for('auth.get_applicant_photo', applicant_id=application.applicant_id) }}"
                     alt="Student Photo" class="w-20 h-20 rounded-full object-cover mr-4 border-2 border-primary/20">
                 <div>
-                    <p class="font-bold text-xl text-gray-900">{{ application.first_name }} {{ application.last_name }}
+                    <p class="font-bold text-xl text-gray-900">{{ application.first_name }} {{ application.last_name }}{% set suid = application.student_user_id %}{% include '_student_badges.html' %}
                     </p>
                     <div class="flex items-center gap-2">
                         <p class="text-sm text-gray-500">Student ID:

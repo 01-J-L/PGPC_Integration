@@ -194,3 +194,29 @@ def preselect(applicant):
     m['matched'] = bool(m['barangay'])
     m['old'] = old
     return m
+
+
+def address_from_post(form, required=True):
+    """Shared by the student forms. Returns (columns, addr, street):
+
+    * dropdown codes posted -> they are validated; `columns` are the three permanent_address_*
+      text columns in the old format (they replace any typed text) and `addr` is saved to
+      applicant_addresses;
+    * no codes (an old page or a script posting the text fields) -> the typed city/municipality
+      must be a real PSGC place (exact name, in the typed province) or the form is refused;
+      columns = None (the typed text is stored as before).
+    Raises AddressError with a message for the student."""
+    addr, street = from_form(form)
+    if addr is not None:
+        return legacy_columns(addr, street), addr, street
+    city = (form.get('permanent_address_city_municipality') or '').strip()
+    prov = (form.get('permanent_address_province') or '').strip()
+    if not city:
+        if required:
+            raise AddressError('Choose your region, province, city / municipality and barangay from the lists.')
+        return None, None, street
+    m = match_text(city, prov)
+    if not m['city']:
+        raise AddressError('"%s%s" is not a city / municipality of the Philippine Standard Geographic Code. '
+                           'Choose it from the list.' % (city, (', ' + prov) if prov else ''))
+    return None, None, street

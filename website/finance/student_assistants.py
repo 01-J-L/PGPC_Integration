@@ -133,3 +133,21 @@ def untag(actor, sa_id, reason):
         'reason': reason, 'note': 'normal down payment rules apply again; recorded payments are unchanged'})
     db.session.flush()
     return row
+
+
+def student_flags(student_user_id, term_id=None):
+    """Badges for one student in a term (default: the active term), for the templates:
+    {'sa': bool, 'post_checkin': bool}. Cheap; safe before the migrations."""
+    out = {'sa': False, 'post_checkin': False}
+    if not student_user_id:
+        return out
+    try:
+        term_id = term_id or active_term_id()
+        if not term_id:
+            return out
+        out['sa'] = is_student_assistant(student_user_id, term_id)
+        from website.registration.service import flagged_student_ids
+        out['post_checkin'] = int(student_user_id) in flagged_student_ids(term_id)
+    except Exception as e:          # a badge never breaks the page it decorates
+        print('[WARN] student badges unavailable: %s' % e)
+    return out

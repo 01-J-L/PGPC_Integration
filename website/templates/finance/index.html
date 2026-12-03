@@ -91,7 +91,7 @@
                 <tbody class="divide-y divide-gray-100">
                 {% for r in rows %}
                     <tr class="align-top">
-                        <td class="px-4 py-2 font-medium text-gray-900">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}<div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div></td>
+                        <td class="px-4 py-2 font-medium text-gray-900">{{ r.applicant.last_name }}, {{ r.applicant.first_name }}{% set suid = r.applicant.student_user_id %}{% include '_student_badges.html' %}<div class="text-xs text-gray-500 font-normal">{{ r.applicant.old_student_id or r.applicant.control_number or '' }}</div></td>
                         <td class="px-3 py-2">{% if r.form %}{{ r.form.program.program_code }} {{ years.get(r.form.year_level) }}{% endif %}{% if r.ea %}<div class="text-xs text-gray-500">{{ r.ea.residency|replace('_', '-')|title }}</div>{% endif %}</td>
                         <td class="px-3 py-2 text-right">{% if r.ea %}{{ r.s.total_assessment|peso }}{% else %}<span class="text-xs text-gray-500">Not yet generated</span>{% endif %}</td>
                         <td class="px-3 py-2 text-right">{{ r.s.previous_balance|peso }}</td>

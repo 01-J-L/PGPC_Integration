@@ -36,7 +36,7 @@
     <!-- Student Header Card -->
     <div class="soa-card bg-white p-6 rounded-lg shadow-sm border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div class="min-w-0">
-            <h2 class="text-xl sm:text-2xl font-bold text-gray-800 break-words">{{ student.last_name }}, {{ student.first_name }} {{ student.middle_name or '' }}</h2>
+            <h2 class="text-xl sm:text-2xl font-bold text-gray-800 break-words">{{ student.last_name }}, {{ student.first_name }} {{ student.middle_name or '' }}{% set suid = student.student_user_id %}{% include '_student_badges.html' %}</h2>
             <div class="text-sm text-gray-500 mt-1 flex flex-wrap gap-x-2 gap-y-1">
                 <span class="font-mono bg-gray-100 px-2 py-0.5 rounded">{{ student.display_id }}</span>
                 <span>{{ student.program_choice }}</span>

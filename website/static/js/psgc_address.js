@@ -6,6 +6,7 @@
 (function () {
     'use strict';
     var cache = {};
+    var filling = false;      // events dispatched by fill() itself are not user/autosave changes
     function getJSON(url) {
         if (!cache[url]) {
             cache[url] = fetch(url, {credentials: 'same-origin'}).then(function (r) {
@@ -26,7 +27,8 @@
             sel.appendChild(op);
         });
         sel.disabled = items.length === 0;
-        sel.dispatchEvent(new Event('change', {bubbles: true}));
+        filling = true;
+        try { sel.dispatchEvent(new Event('change', {bubbles: true})); } finally { filling = false; }
     }
     function init(box) {
         if (box.dataset.psgcReady) return;
@@ -58,9 +60,10 @@
         getJSON(base + '/index.json').then(function (d) {
             index = d;
             fill(s.region, d.regions.map(function (r) { return [r.c, r.n]; }), 'Select region', want.region);
-            s.region.addEventListener('change', function (e) { if (e.isTrusted) regionChanged(false); });
-            s.province.addEventListener('change', function (e) { if (e.isTrusted) provinceChanged(false); });
-            s.city.addEventListener('change', function (e) { if (e.isTrusted) cityChanged(false); });
+            // user changes AND values restored by form_autosave.js (it fires 'change'), not our own fills
+            s.region.addEventListener('change', function () { if (!filling) regionChanged(false); });
+            s.province.addEventListener('change', function () { if (!filling) provinceChanged(false); });
+            s.city.addEventListener('change', function () { if (!filling) cityChanged(false); });
             if (s.region.value) regionChanged(true);
         }).catch(function (err) {
             box.insertAdjacentHTML('beforeend', '<p class="text-xs text-red-700 sm:col-span-2">The address lists could not be loaded. Reload the page.</p>');

@@ -25,7 +25,7 @@
             <div class="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                 <div>
                     <p class="text-xs text-gray-500">Name</p>
-                    <p class="font-semibold text-lg">{{ student.last_name }}, {{ student.first_name }}</p>
+                    <p class="font-semibold text-lg">{{ student.last_name }}, {{ student.first_name }}{% set suid = student.student_user_id %}{% include '_student_badges.html' %}</p>
                 </div>
                 <div>
                     <p class="text-xs text-gray-500">Student ID</p>

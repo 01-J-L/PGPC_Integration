@@ -1,0 +1,8 @@
+{#- 2026-12-D (F1): place right AFTER the student form. Expects fs_form_id, fs_forms (list of form keys),
+    optional fs_only (input names), fs_editing (an already-submitted form is being edited). -#}
+<script src="{{ url_for('static', filename='js/form_settings.js') }}"></script>
+<script>
+PGPCFormSettings.apply(document.getElementById({{ fs_form_id|tojson }}),
+    {{ form_settings_payload(fs_forms[0], fs_forms[1:], fs_only if fs_only is defined else None)|safe }},
+    {editing: {{ 'true' if fs_editing is defined and fs_editing else 'false' }}});
+</script>
