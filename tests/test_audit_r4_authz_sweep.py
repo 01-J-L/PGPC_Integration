@@ -122,3 +122,16 @@ def test_post_routes_change_nothing_for_callers_without_the_role(app, seeded, wh
         d.x("DELETE FROM auth_throttle")
         d.close()
     assert not bad, bad
+
+
+# 2026-12-D: the new admin tools are part of the sweep above (every rule of the url_map is called);
+# this guards against someone adding them to SKIP_ENDPOINTS or the allow-lists by mistake.
+NEW_2026_12_D = {'admin_tools.form_settings', 'admin_tools.irregular_masterlist', 'admin_tools.edit_student',
+                 'admin_tools.transfer_section', 'admin_tools.delete_student', 'finance.student_assistants'}
+
+
+def test_2026_12_d_routes_are_swept(app, seeded):
+    swept = {e for e, _ in _urls(app, seeded['values'], 'GET')} | {e for e, _ in _urls(app, seeded['values'], 'POST')}
+    assert NEW_2026_12_D <= swept, NEW_2026_12_D - swept
+    assert not NEW_2026_12_D & (PUBLIC_GET | STUDENT_GET)
+    assert not any(e in NEW_2026_12_D for allowed in ALLOWED_WRITES.values() for e, _ in allowed)

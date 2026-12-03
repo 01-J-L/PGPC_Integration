@@ -83,10 +83,13 @@ def _existing_tables():
 
 
 def _exec(sql, params):
+    """Run `sql` with the list parameters it uses (each bound as an expanding IN list)."""
+    import re
+    used = {k: v for k, v in params.items() if re.search(r':%s\b' % k, sql)}
     stmt = text(sql)
-    for k in params:
+    for k in used:
         stmt = stmt.bindparams(bindparam(k, expanding=True))
-    return db.session.execute(stmt, params)
+    return db.session.execute(stmt, used)
 
 
 def _ids(applicant_id):

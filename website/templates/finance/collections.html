@@ -5,7 +5,7 @@
 
 {% block content %}
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
-<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
+<form method="GET" class="flex flex-wrap items-end gap-3 mb-4" data-auto-search>
     <div><label for="date" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Date</label><input id="date" type="date" name="date" value="{{ day.isoformat() }}" class="{{ ic }} w-44"></div>
     {% if session.user_role != 'cashier' %}
     <div><label for="cashier" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Cashier</label>
@@ -14,6 +14,7 @@
     <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Show</button>
     <button type="button" onclick="window.print()" class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Print</button>
 </form>
+<div data-auto-search-results>
 <p class="text-xs text-gray-600 mb-3">Valid money received only: reversed payments, reversal entries, discounts, vouchers and waivers are not collections.</p>
 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
     <div class="bg-white p-4 rounded-xl border border-gray-200"><p class="text-xs text-gray-500 uppercase">Total collected</p><p class="text-2xl font-bold" id="collections-total">{{ total|peso }}</p><p class="text-xs text-gray-500">{{ rows|length }} payment(s)</p></div>
@@ -63,4 +64,5 @@
     </form>
     {% else %}<p class="text-xs text-gray-500">Choose a cashier to reconcile their cash.</p>{% endif %}
 </section>
+</div>
 {% endblock %}

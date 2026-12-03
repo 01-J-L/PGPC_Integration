@@ -69,6 +69,8 @@ def form_settings():
                 sec = f.section if f else key[len(fs.SECTION_PREFIX):]
                 if sec not in allowed_sections:
                     continue
+            if ('v__' + key) not in request.form:
+                continue              # not on the submitted page: leave that switch as it is
             posted[key] = {'visible': request.form.get('v__' + key) == '1',
                            'required': request.form.get('r__' + key) == '1',
                            'editable': request.form.get('e__' + key, '1') == '1'}

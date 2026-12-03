@@ -111,6 +111,42 @@ those students with an **Apply tuition to these students** button.
 - rows written **before** this release keep the time they were stored with (a UTC server stored
   `created_at` 8 hours behind Manila); payment dates the cashier typed are unaffected.
 
+## 4c. Release 2026-12-D (admin tools: form settings, edit student / ID, section transfer, SA, delete, PSGC address)
+
+**Migrations** (applied by step 4 through `scripts/migrate.py`; safe to run twice; **new tables only**,
+no existing table gains a column and no existing row is changed):
+
+| Id | What it does | Data touched |
+|---|---|---|
+| `0024_form_field_settings` | new table `form_field_settings`, seeded with today's behaviour of every field / section / upload switch; `system_settings` `admission_form_editable` and `enrollment_form_editable` = `1` (only when missing) | 2 new `system_settings` rows |
+| `0025_student_assistants` | new table `student_assistants` (SA per term) | none |
+| `0026_address_psgc` | new table `applicant_addresses` (PSGC region/province/city/barangay names and codes) | none |
+| `0027_deleted_student_archive` | new table `deleted_student_archive` (JSON copy of a deleted student) | none |
+| `0028_regform_post_checkin_flag` | new table `regform_post_checkin_changes` ("REGFORM changed after check-in") | none |
+
+Before the update, on a copy of production:
+
+```bash
+python scripts/clone_db.py ...                         # or the rehearsal does the copy itself
+python scripts/rehearse_migrations.py --source pgpc_db --rollback   # must end in RESULT: PASSED
+python scripts/check_garciano_parity.py                # must end in RESULT: PASSED (nobody changes group)
+```
+
+After the update:
+1. `python scripts/migrate.py status` - every line `[applied]`.
+2. `python scripts/smoke_pages.py` and `python scripts/audit_data.py` (no new *high* finding).
+3. Press **Ctrl+F5** once in each office: the student forms load new JS/CSS (floating labels, address lists).
+4. The address lists are files in `website/static/psgc/` (about 1.4 MB, 85 files); nothing is downloaded at runtime.
+   To update them to a newer PSA edition see `website/static/psgc/README.md`.
+
+**If a large student is deleted** (many big documents): the archive row holds every document as base64. MySQL's
+`max_allowed_packet` must be larger than that row (default 64 MB on MariaDB 10.6+/MySQL 8; 16 MB on older
+servers). If it is too small the delete is refused and **nothing** is deleted; raise `max_allowed_packet`.
+
+**Undo:** the code rollback of section 5 is enough: the old code ignores the five new tables. To remove a new
+table too, newest first, only while it is empty: `python scripts/migrate.py rollback 0028_regform_post_checkin_flag --backup-done`
+(each rollback refuses while its table holds data).
+
 ## 5. Undo (only if needed)
 
 ```bash

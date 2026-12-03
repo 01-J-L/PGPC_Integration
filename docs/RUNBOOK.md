@@ -173,6 +173,55 @@ The application keeps working before step 4: message edit/delete answer "needs d
 - Students who are still *Enrolling* see only the enrollment payment (required / paid / verification / remaining). After check-in they see the full statement with "Less: Enrollment Payment".
 - New passwords need 8 characters; existing shorter passwords still log in.
 
+## 10b. Round 2026-12-D (admin tools) - migrations 0024-0028
+
+| Migration | What it does | Notes |
+|---|---|---|
+| `0021_tuition_unit_rates` .. `0023_down_payment_checklist_line` | round 2026-12-C (see `docs/DEPLOY_VPS.md` 4b) | |
+| `0024_form_field_settings` | Form Settings: show/hide, required/optional, editable switch of every admission / enrollment field, section and upload; seeded with today's behaviour. `system_settings.admission_form_editable` / `enrollment_form_editable` = `1`. | New table + INSERT IGNORE. Rollback refuses once an administrator changed a switch. |
+| `0025_student_assistants` | Student Assistants per term (no enrollment down payment). | New table. |
+| `0026_address_psgc` | PSGC address (region / province / city / barangay names and codes) per application. The old `permanent_address_*` columns are still written. | New table. |
+| `0027_deleted_student_archive` | JSON archive of every row of a deleted student. | New table. |
+| `0028_regform_post_checkin_flag` | "REGFORM changed after check-in" flag with units / assessment before and after. | New table. |
+
+Rehearse: `python scripts/rehearse_migrations.py --source <prod_db> --rollback` (must end `RESULT: PASSED`), then
+`python scripts/check_garciano_parity.py` on the same copy (must end `RESULT: PASSED`: no student changes
+Garciano / Non-Garciano group). Apply: `python scripts/migrate.py apply --backup-done`.
+
+Before the migrations the application still starts and every page works with today's behaviour
+(the new tables are checked with `website/schema_guard.py` before they are read): Form Settings shows the
+defaults, nobody is a Student Assistant, addresses use the typed text, and reopening a form after check-in
+asks for migration 0028.
+
+**Who can do what (new)**
+
+| Function | Admin / superadmin | Registrar | Accounting | Cashier | Dean | OSA / Guidance | Student |
+|---|---|---|---|---|---|---|---|
+| Form Settings - Admission form, admission uploads | ✓ | | | | | | |
+| Form Settings - Enrollment form, enrollment uploads | ✓ | ✓ | | | | | |
+| Irregular Students Masterlist (screen, print, Excel) | ✓ | ✓ | | | view | | |
+| Edit student information and Student ID | ✓ | ✓ | | | | | |
+| Section transfer | ✓ | ✓ | | | | | |
+| Reopen a finalized REGFORM (also after check-in) | ✓ | ✓ | | | | | |
+| Tag / untag Student Assistant | ✓ | | ✓ | view | | | |
+| Garciano / Non-Garciano filter (SOA, records) | ✓ | | ✓ | ✓ | | | |
+| Delete a student | ✓ | | | | | | |
+
+**Where to look (new)**
+
+| Question | Table / action |
+|---|---|
+| Who changed a student's name, address, ... (old -> new)? | `enrollment_audit_log` action `student_info_edit` |
+| Who changed a Student ID, why? | `enrollment_audit_log` action `student_id_change` |
+| Who moved a student to another section? | `enrollment_audit_log` `section_transfer` and `registration_form_changes` `section_transfer` |
+| Who changed the Form Settings? | `enrollment_audit_log` action `form_settings` |
+| Who tagged / untagged a Student Assistant? | `finance_audit_log` `student_assistant_tag` / `student_assistant_untag` |
+| REGFORM reopened after check-in, re-assessment difference | `regform_post_checkin_changes`, `registration_form_changes` `reopen_after_checkin`, `finance_audit_log` `regform_reassessment` |
+| Who deleted a student, and what was deleted? | `deleted_student_archive` (JSON of every row) and `enrollment_audit_log` `student_deleted` |
+
+**Day one checks**: Admin opens *Form Settings* (nothing should differ from the old forms); Accounting tags
+the term's Student Assistants; Registrar opens *Irregular Students*; every office presses Ctrl+F5 once.
+
 ## 11. 2026-11 audit, round 3 (no migration)
 
 - Copy the new code and restart. No database change.

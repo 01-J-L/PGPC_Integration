@@ -44,7 +44,7 @@
     </section>
 
     <section class="2xl:col-span-3 space-y-4">
-        <form method="GET" class="flex flex-wrap items-end gap-3">
+        <form method="GET" class="flex flex-wrap items-end gap-3" data-auto-search>
             <div><label for="f-term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic term</label>
                 <select id="f-term" name="term_id" class="{{ ic }} w-60">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
             <div><label for="f-status" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Status</label>
@@ -52,6 +52,7 @@
                     {% for st in ['Assessment Not Yet Generated', 'Unpaid', 'Partially Paid', 'Fully Paid', 'No Fees Assessed', 'For Verification', 'Payment Verified'] %}<option value="{{ st }}" {% if st == status %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></div>
             <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
         </form>
+        <div data-auto-search-results class="space-y-4">
         {% if down %}
         <div class="bg-white rounded-xl shadow-sm border border-indigo-200 relative overflow-x-auto" id="down-payments">
             <h2 class="px-4 py-2 text-sm font-semibold text-indigo-800 bg-indigo-50">Advance payments: down payments waiting for the official assessment ({{ down|length }})</h2>
@@ -124,6 +125,7 @@
                 {% else %}<tr><td colspan="11" class="px-4 py-8 text-center text-gray-500">No students for this filter. Students appear once they have a registration form; the official assessment is generated when they are enrolled.</td></tr>{% endfor %}
                 </tbody>
             </table>
+        </div>
         </div>
     </section>
 </div>

@@ -10107,9 +10107,19 @@ def submit_application():
         # required, its posted value is ignored and a NOT NULL column gets its safe default.
         req_text_fields = [f for f in field_list if _fs.is_required(_fs_eff, f, f in req_text_fields)]
         
+        # 2026-12-D (F9): permanent address from the PSGC dropdowns (validated). The three old text
+        # columns are filled from the chosen places, in their old format, before the required check.
+        from website import psgc as _psgc
+        try:
+            _addr_cols, _psgc_addr, _psgc_street = _psgc.address_from_post(request.form, required=True)
+        except _psgc.AddressError as _ae:
+            flash("⚠️ " + str(_ae), "danger")
+            return redirect(url_for('views.new_student'))
+        _addr_cols = _addr_cols or {}
+
         form_data = {}
         for field in field_list:
-            val = request.form.get(field)
+            val = _addr_cols[field] if field in _addr_cols else request.form.get(field)
             if not _fs.is_visible(_fs_eff, field):
                 form_data[field] = _fs.admission_value(_fs_eff, field, None)
                 continue
@@ -10128,15 +10138,6 @@ def submit_application():
                 return redirect(url_for('views.new_student'))
             if not form_data['senior_high_school_track_strand']:
                 form_data['senior_high_school_track_strand'] = _fs.NA      # optional and left empty (NOT NULL column)
-        # 2026-12-D (F9): permanent address from the PSGC dropdowns (validated; old text columns kept)
-        from website import psgc as _psgc
-        try:
-            _addr_cols, _psgc_addr, _psgc_street = _psgc.address_from_post(request.form, required=True)
-        except _psgc.AddressError as _ae:
-            flash("⚠️ " + str(_ae), "danger")
-            return redirect(url_for('views.new_student'))
-        if _addr_cols:
-            form_data.update(_addr_cols)
 
         # Validate Date of Birth (must be at least 16 years old)
         dob_str = form_data.get('date_of_birth')
