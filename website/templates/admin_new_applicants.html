@@ -392,8 +392,9 @@
                     <label class="block text-gray-700 text-sm mb-2" for="admin_final_submission_date_input">Final
                         Submission Date (Student) <span class="text-red-500">*</span></label>
                     <input type="date" id="admin_final_submission_date_input" name="final_submission_date"
-                        class="w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary"
-                        value="{{ today_date_for_form }}" required>
+                        class="w-full px-4 py-2 border border-gray-300 rounded bg-gray-100 text-gray-600 cursor-not-allowed focus:outline-none"
+                        value="{{ today_date_for_form }}" readonly tabindex="-1" aria-readonly="true">
+                    <p class="text-xs text-gray-500 mt-1">Set automatically to the date the application is submitted. This cannot be changed.</p>
                 </div>
                 <div>
                     <label class="block text-gray-700 text-sm mb-2">Agreements (Student Declaration) <span

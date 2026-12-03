@@ -593,12 +593,13 @@
     </label>
   </div>
 
-  <!-- Submission Date -->
+  <!-- Submission Date: set automatically on the day the form is submitted and cannot be changed. -->
   <div class="mb-8 px-2">
     <label class="block text-gray-700 text-xs font-bold uppercase mb-2">Final Submission Date</label>
     <input type="date" name="final_submission_date" 
-           class="w-full md:w-64 px-4 py-2 border border-gray-300 rounded bg-gray-50 focus:ring-2 focus:ring-primary/50 outline-none" 
-           value="{{ today_date_for_form }}" required>
+           class="w-full md:w-64 px-4 py-2 border border-gray-300 rounded bg-gray-100 text-gray-600 cursor-not-allowed outline-none" 
+           value="{{ today_date_for_form }}" readonly tabindex="-1" aria-readonly="true">
+    <p class="text-xs text-gray-500 mt-1">Automatically set to the date you submit. This cannot be changed.</p>
   </div>
 
   <!-- Navigation Buttons (Responsive) -->

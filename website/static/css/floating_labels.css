@@ -26,6 +26,13 @@
 .fl-field > input::placeholder, .fl-field > textarea::placeholder { opacity: 0; transition: opacity .15s; }
 .fl-field > input:focus::placeholder, .fl-field > textarea:focus::placeholder { opacity: .6; }
 .fl-field > input, .fl-field > select, .fl-field > textarea { background-clip: padding-box; }
+/* Room under the floated label so it never covers the control's value. Without
+   this, the label's lower half overlaps the selected option / typed text. */
+.fl-field > input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
+.fl-field > select,
+.fl-field > textarea {
+    padding-top: 1.15rem;
+}
 /* invalid fields keep the label readable */
 .fl-field > .border-red-500 ~ .fl-label, .fl-field > [aria-invalid="true"] ~ .fl-label { color: #b91c1c; }
 @media (max-width: 400px) { .fl-field > .fl-label { font-size: .9rem; } }

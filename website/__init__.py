@@ -9,10 +9,10 @@ import os
 from flask import request, session, render_template, flash, redirect, jsonify
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
-# Load environment variables from the project-root .env. override=True makes
-# the file win over stale values inherited from the shell, so a restart always
-# picks up .env edits.
-load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / '.env', override=True)
+# Load environment variables from the project-root .env (explicit path so the
+# server finds it regardless of the working directory). Values already set in
+# the environment still win, so tests and deployments can override .env.
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / '.env')
 
 # Initialize Extensions
 mail = Mail()

@@ -397,15 +397,16 @@ tailwind.config = {
                                 <li class="flex gap-3">
                                     <i class="ri-mail-fill text-blue-600 text-lg"></i>
                                     <div>
-                                        <p class="font-semibold text-gray-800">Email</p>
-                                        <a href="mailto:{{ global_content.sidebar_email_value }}" class="text-gray-600 hover:text-blue-600 break-all">{{ global_content.sidebar_email_value }}</a>
+                                        <p class="font-semibold text-gray-800">{{ global_content.sidebar_email_label or 'Email' }}</p>
+                                        {% set contact_email = global_content.sidebar_email_value or global_content.contact_email %}
+                                        <a href="mailto:{{ contact_email }}" class="text-gray-600 hover:text-blue-600 break-all">{{ contact_email or '—' }}</a>
                                     </div>
                                 </li>
                                 <li class="flex gap-3">
                                     <i class="ri-time-fill text-blue-600 text-lg"></i>
                                     <div>
-                                        <p class="font-semibold text-gray-800">Hours</p>
-                                        <p class="text-gray-600">{{ global_content.sidebar_hours_value }}</p>
+                                        <p class="font-semibold text-gray-800">{{ global_content.sidebar_hours_label or 'Hours' }}</p>
+                                        <p class="text-gray-600">{{ global_content.sidebar_hours_value or global_content.contact_hours or '—' }}</p>
                                     </div>
                                 </li>
                             </ul>

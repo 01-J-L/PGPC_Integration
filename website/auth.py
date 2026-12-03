@@ -8547,14 +8547,14 @@ def admin_add_application_by_admin_action():
             'tertiary_year_from', 'tertiary_year_to', 'agreements', 'final_submission_date'
         ]
         # MODIFIED: Guardian is required, Father/Mother are not.
-        req_text_fields = [f for f in field_list if f not in [
+        req_text_fields = [f for f in field_list if f != 'final_submission_date' and f not in [
             'middle_name', 
             'father_name', 'father_occupation', 'father_company_address', 'father_contact_number',
             'mother_maiden_name', 'mother_occupation', 'mother_company_address', 'mother_contact_number',
             'tertiary_school', 'tertiary_school_address', 'tertiary_course', 
             'tertiary_year_from', 'tertiary_year_to'
         ]]
-        req_date_fields = ['date_of_birth', 'date_of_application', 'final_submission_date']
+        req_date_fields = ['date_of_birth', 'date_of_application']
         
         form_data = {}
         for field in field_list:
@@ -8563,6 +8563,8 @@ def admin_add_application_by_admin_action():
             if field in req_date_fields and not val: return jsonify({"success": False, "message": f"{field.replace('_',' ').title()} date is required."}), 400
             if field == 'agreements' and val != 'Yes': return jsonify({"success": False, "message": "Admin must confirm agreement."}), 400
             form_data[field] = val.strip() if val and isinstance(val, str) else val
+        # Always the day the application is actually submitted; never the posted value.
+        form_data['final_submission_date'] = date.today().isoformat()
         # 2026-12 (B): strand list + "Others" (the typed strand is stored)
         from website.strands import resolve_strand
         form_data['senior_high_school_track_strand'], _strand_err = resolve_strand(
@@ -10095,17 +10097,17 @@ def submit_application():
             'tertiary_year_from', 'tertiary_year_to', 'agreements', 'final_submission_date'
         ]
         # Guardian is required, Father/Mother are not.
-        req_text_fields = [f for f in field_list if f not in [
+        req_text_fields = [f for f in field_list if f != 'final_submission_date' and f not in [
             'middle_name', 
             'father_name', 'father_occupation', 'father_company_address', 'father_contact_number',
             'mother_maiden_name', 'mother_occupation', 'mother_company_address', 'mother_contact_number',
             'tertiary_school', 'tertiary_school_address', 'tertiary_course', 
             'tertiary_year_from', 'tertiary_year_to'
         ]]
-        req_date_fields = ['date_of_birth', 'date_of_application', 'final_submission_date']
+        req_date_fields = ['date_of_birth', 'date_of_application']
         # 2026-12-D (F1): a field switched to Optional is not required; a HIDDEN field is never
         # required, its posted value is ignored and a NOT NULL column gets its safe default.
-        req_text_fields = [f for f in field_list if _fs.is_required(_fs_eff, f, f in req_text_fields)]
+        req_text_fields = [f for f in field_list if f != 'final_submission_date' and _fs.is_required(_fs_eff, f, f in req_text_fields)]
         
         # 2026-12-D (F9): permanent address from the PSGC dropdowns (validated). The three old text
         # columns are filled from the chosen places, in their old format, before the required check.
@@ -10127,6 +10129,8 @@ def submit_application():
             if field in req_date_fields and not val: flash(f"⚠️ {field.replace('_',' ').title()} date required.", "danger"); return redirect(url_for('views.new_student'))
             if field == 'agreements' and val != 'Yes': flash("⚠️ Agree to terms.", "danger"); return redirect(url_for('views.new_student'))
             form_data[field] = val.strip() if val and isinstance(val, str) else val
+        # Always the day the application is actually submitted; never the posted value.
+        form_data['final_submission_date'] = date.today().isoformat()
         # 2026-12 (B): strand list + "Others" (the typed strand is stored)
         from website.strands import resolve_strand
         if _fs.is_visible(_fs_eff, 'senior_high_school_track_strand'):

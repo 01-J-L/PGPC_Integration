@@ -221,12 +221,12 @@ def send_email(subject, recipients, html_body=None, text_body=None,
     if ahasend_enabled():
         sent = _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_to)
         if sent:
-            log_message(f"SUCCESS: Email '{subject}' sent via AhaSend to {recipients}.")
+            log_message(f"SUCCESS: Email sent via AhaSend to {recipients}.")
         return sent
 
     sent = _send_via_smtp(subject, recipients, html_body, text_body, sender)
     if sent:
-        log_message(f"SUCCESS: Email '{subject}' sent via SMTP to {recipients}.")
+        log_message(f"SUCCESS: Email sent via SMTP to {recipients}.")
     return sent
 
 
@@ -249,7 +249,7 @@ def send_message(msg):
         return False
     try:
         mail_handler.send(msg)
-        log_message(f"SUCCESS: Email '{msg.subject}' sent via SMTP to {msg.recipients}.")
+        log_message(f"SUCCESS: Email sent via SMTP to {msg.recipients}.")
         return True
     except Exception as exc:
         log_message(f"CRITICAL SENDING ERROR: {exc}")

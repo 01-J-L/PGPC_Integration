@@ -225,7 +225,7 @@ def test_cr1_rate_validation_permissions_and_audit(app, client, dbx, world):
     assert 'id="tuition-read-only"' in page and 'id="tuition-rate-form"' not in page
     for url in (RATES + '/add', RATES + '/%d/edit' % row['id'], RATES + '/%d/deactivate' % row['id'], RATES + '/apply-missing'):
         client.post(url, data={'residency': 'resident', 'rate_per_unit': '1', 'reason': 'cashier try'})
-        assert 'Only accounting or an administrator' in flashes(client)
+        assert 'Only Accounting can set the tuition per unit' in flashes(client)
     assert dbx.one("SELECT rate_per_unit, is_active FROM tuition_unit_rates WHERE id=%s", (row['id'],)) == \
         {'rate_per_unit': D('312.50'), 'is_active': 1}
     # registrar / student: no access at all

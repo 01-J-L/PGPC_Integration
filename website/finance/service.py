@@ -1592,7 +1592,7 @@ def is_tuition(description):
 # At most one active rate exists per combination (UNIQUE active_key), so there is never a tie.
 
 RESIDENCY_LABELS = {'resident': 'Garciano', 'non_resident': 'Non-Garciano'}
-TUITION_RATE_ROLES = ('accounting', 'admin')
+TUITION_RATE_ROLES = ('accounting',)
 TUITION_NOT_A_FEE = 'Tuition is computed from units. Set it in Tuition per Unit.'
 
 
@@ -1739,7 +1739,7 @@ def tuition_rates(include_inactive=True):
 
 def _require_rate_role(actor):
     if actor.role not in TUITION_RATE_ROLES:
-        raise FinanceError('Only accounting or an administrator can set the tuition per unit.')
+        raise FinanceError('Only Accounting can set the tuition per unit.')
 
 
 def _rate_value(value):

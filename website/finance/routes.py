@@ -327,7 +327,7 @@ def _base():
 # 2026-12-C (CR-1): Tuition per Unit - tuition = units on the Reg Form x rate per unit
 # ---------------------------------------------------------------------------
 
-TUITION_RATE_VIEW_ROLES = ('accounting', 'admin', 'cashier')      # cashier: read-only
+TUITION_RATE_VIEW_ROLES = ('accounting', 'cashier')      # cashier: read-only; Admin/Registrar: no access
 
 
 @finance.route('/tuition-per-unit', methods=['GET'])
@@ -366,7 +366,7 @@ def _rate_denied():
         return None
     if role not in TUITION_RATE_VIEW_ROLES:
         return redirect(url_for('auth.admin_login'))
-    flash('Only accounting or an administrator can set the tuition per unit.', 'danger')
+    flash('Only Accounting can set the tuition per unit.', 'danger')
     return _rate_redirect()
 
 
