@@ -1,0 +1,258 @@
+"""2026-12-D admin tools (URL prefix /admin/tools).
+
+F1 Form Settings, F2 Irregular Students Masterlist, F3 Edit Student (info + Student ID),
+F4 Section transfer, F10 Delete student. Every route checks the role on the server; every POST
+is covered by the global CSRFProtect. Services raise AdminToolError; routes flash and roll back.
+"""
+
+import json
+
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
+
+from website import db
+from website.admin_tools import common
+from website.admin_tools.common import AdminToolError, current_actor, role_ok
+
+admin_tools = Blueprint('admin_tools', __name__)
+
+FORM_SETTINGS_ADMIN = ('admin',)
+FORM_SETTINGS_REGISTRAR = ('registrar',)          # Enrollment form (and its uploads) only
+
+
+def _deny(message='You do not have permission to use this page.'):
+    flash(message, 'danger')
+    return redirect(url_for('auth.admin'))
+
+
+def _fail(e):
+    db.session.rollback()
+    flash(' '.join(e.messages) if isinstance(e, AdminToolError) else str(e), 'danger')
+
+
+def _stats():
+    try:
+        from website.auth import _get_all_applications_and_stats
+        return _get_all_applications_and_stats()[1]
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# F1 Form Settings
+# ---------------------------------------------------------------------------
+
+def _form_settings_scope():
+    """Which forms/sections the signed-in user may change: None = not allowed."""
+    if role_ok(FORM_SETTINGS_ADMIN):
+        return {'forms': ('admission', 'enrollment', 'uploads'), 'upload_sections': None}
+    if role_ok(FORM_SETTINGS_REGISTRAR):
+        return {'forms': ('enrollment', 'uploads'), 'upload_sections': ('enrollment_docs',)}
+    return None
+
+
+@admin_tools.route('/form-settings', methods=['GET', 'POST'])
+def form_settings():
+    from website import form_settings as fs
+    scope = _form_settings_scope()
+    if scope is None:
+        return _deny()
+    tab = request.values.get('tab') or scope['forms'][0]
+    if tab not in scope['forms']:
+        tab = scope['forms'][0]
+    if request.method == 'POST':
+        posted = {}
+        allowed_sections = scope['upload_sections']
+        keys = [f.key for f in fs.fields(tab)] + [fs.SECTION_PREFIX + s for s, _ in fs.SECTIONS[tab]]
+        for key in keys:
+            f = fs.field(tab, key)
+            if tab == 'uploads' and allowed_sections is not None:
+                sec = f.section if f else key[len(fs.SECTION_PREFIX):]
+                if sec not in allowed_sections:
+                    continue
+            posted[key] = {'visible': request.form.get('v__' + key) == '1',
+                           'required': request.form.get('r__' + key) == '1',
+                           'editable': request.form.get('e__' + key, '1') == '1'}
+        editable = None
+        if tab in fs.EDITABLE_KEYS:
+            editable = request.form.get('form_editable') == '1'
+        try:
+            changes, edit_change = fs.save(current_actor(), tab, posted, editable=editable)
+            db.session.commit()
+            n = len(changes) + (1 if edit_change else 0)
+            flash('%s saved: %d change(s). They apply to the student forms immediately.' % (fs.FORM_LABELS[tab], n)
+                  if n else 'No change to save.', 'success' if n else 'info')
+        except (ValueError, AdminToolError) as e:
+            db.session.rollback()
+            flash(str(e), 'danger')
+        return redirect(url_for('admin_tools.form_settings', tab=tab))
+    eff = fs.effective(tab)
+    rows = fs._rows(tab)
+    sections = []
+    for sec, label in fs.SECTIONS[tab]:
+        srow = rows.get(fs.SECTION_PREFIX + sec)
+        locked = tab == 'uploads' and scope['upload_sections'] is not None and sec not in scope['upload_sections']
+        sections.append({'key': sec, 'label': label, 'visible': True if srow is None else bool(srow['is_visible']),
+                         'locked': locked,
+                         'fields': [(f, eff[f.key], (rows.get(f.key) or {}).get('is_visible', True))
+                                    for f in fs.fields(tab) if f.section == sec]})
+    from sqlalchemy import text
+    toggles = {r[0]: r[1] for r in db.session.execute(text(
+        "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN "
+        "('admission_open_new', 'admission_open_old')"))}
+    return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=sections, fs=fs,
+                           form_editable=fs.form_editable(tab) if tab in fs.EDITABLE_KEYS else None,
+                           admission_open_new=toggles.get('admission_open_new', 'true') != 'false',
+                           admission_open_old=toggles.get('admission_open_old', 'true') != 'false',
+                           stats=_stats(), active_page='form_settings')
+
+
+# ---------------------------------------------------------------------------
+# F2 Irregular Students Masterlist
+# ---------------------------------------------------------------------------
+
+@admin_tools.route('/irregular-masterlist')
+def irregular_masterlist():
+    from website.admin_tools import irregular
+    if not role_ok(common.MASTERLIST_VIEW_ROLES):
+        return _deny()
+    term = common.active_term()
+    term_id = request.args.get('term_id', type=int) or (term.id if term else None)
+    f = {k: (request.args.get(k) or '').strip() for k in ('program', 'year_level', 'section_id', 'status', 'q')}
+    data = irregular.rows(term_id, f['program'], f['year_level'], f['section_id'], f['status'], f['q'])
+    opts = irregular.options(term_id)
+    t = next((x for x in opts['terms'] if x['id'] == term_id), None)
+    term_label = ('%s %s' % (t['year_name'], t['semester'])) if t else ''
+    parts = []
+    if f['program']:
+        p = next((x for x in opts['programs'] if x['program_id'] == f['program']), None)
+        parts.append('Program: %s' % ((p or {}).get('program_code') or f['program']))
+    if f['year_level']:
+        parts.append('Year: %s' % irregular.YEAR_LABELS.get(int(f['year_level']), f['year_level']) if f['year_level'].isdigit() else f['year_level'])
+    if f['section_id']:
+        s = next((x for x in opts['sections'] if str(x['id']) == f['section_id']), None)
+        parts.append('Section: %s %s' % ((s or {}).get('program_code') or '', (s or {}).get('section_name') or ''))
+    if f['status']:
+        parts.append('Reg form: %s' % f['status'])
+    if f['q']:
+        parts.append('Search: "%s"' % f['q'])
+    filters_label = '; '.join(parts) or 'All irregular students of the term'
+    if request.args.get('export') == 'xlsx':
+        body = irregular.to_xlsx(data, term_label, filters_label)
+        return Response(body, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': 'attachment; filename=irregular_students_%s.xlsx'
+                                 % term_label.replace(' ', '_').replace('/', '-')})
+    template = 'admin_tools/irregular_masterlist_print.html' if request.args.get('print') == '1' \
+        else 'admin_tools/irregular_masterlist.html'
+    return render_template(template, rows=data, f=f, term_id=term_id, term_label=term_label, opts=opts,
+                           filters_label=filters_label, stats=_stats(), active_page='irregular_masterlist',
+                           read_only=not role_ok(common.STAFF_EDIT_ROLES))
+
+
+# ---------------------------------------------------------------------------
+# F3 Edit student information and Student ID
+# ---------------------------------------------------------------------------
+
+@admin_tools.route('/student/<int:applicant_id>/edit', methods=['GET', 'POST'])
+def edit_student(applicant_id):
+    from website.admin_tools import student_edit as se
+    from website import psgc
+    if not role_ok(common.STAFF_EDIT_ROLES):
+        return _deny('Only the Registrar or an administrator can edit student information.')
+    cur = se.load(applicant_id)
+    if cur is None:
+        abort(404)
+    if request.method == 'POST':
+        try:
+            data = {c: request.form.get(c) for c in se.COLUMNS if c in request.form}
+            if 'old_student_id' in request.form:
+                data['old_student_id'] = request.form.get('old_student_id')
+            address, street = None, None
+            if request.form.get('address_mode') == 'psgc':
+                try:
+                    address, street = psgc.from_form(request.form)
+                except psgc.AddressError as e:
+                    raise AdminToolError(str(e))
+                for c in ('permanent_address_street_barangay', 'permanent_address_city_municipality',
+                          'permanent_address_province'):
+                    data.pop(c, None)            # the dropdowns decide these three
+            res = se.edit_student(current_actor(), applicant_id, data, request.form.get('reason'), address, street)
+            db.session.commit()
+            msg = []
+            if res['id_change']:
+                msg.append('Student ID changed from %s to %s.' % (res['id_change'][0] or '(none)', res['id_change'][1]))
+            if res['changed']:
+                msg.append('%d field(s) updated.' % len(res['changed']))
+            flash(' '.join(msg) or 'Nothing changed.', 'success' if msg else 'info')
+            return redirect(url_for('admin_tools.edit_student', applicant_id=applicant_id))
+        except AdminToolError as e:
+            _fail(e)
+            cur = dict(cur, **{k: v for k, v in request.form.items() if k in se.COLUMNS or k == 'old_student_id'})
+    pre = psgc.preselect(cur)
+    from website.finance.student_assistants import is_student_assistant
+    term = common.active_term()
+    return render_template('admin_tools/edit_student.html', a=cur, se=se, history=se.history(applicant_id), pre=pre,
+                           psgc_edition=psgc.edition(), stats=_stats(), active_page='enrolled',
+                           is_sa=is_student_assistant(cur['student_user_id'], term.id if term else None),
+                           is_admin=role_ok(common.ADMIN_ROLES))
+
+
+# ---------------------------------------------------------------------------
+# F4 Section transfer
+# ---------------------------------------------------------------------------
+
+@admin_tools.route('/student/<int:applicant_id>/transfer-section', methods=['GET', 'POST'])
+def transfer_section(applicant_id):
+    from website.admin_tools import section_transfer as st
+    if not role_ok(common.STAFF_EDIT_ROLES):
+        return _deny('Only the Registrar or an administrator can transfer a student to another section.')
+    if request.method == 'POST':
+        try:
+            res = st.transfer(current_actor(), applicant_id, request.form.get('section_id'), request.form.get('reason'),
+                              override=request.form.get('override') == '1',
+                              move_lines=request.form.get('move_lines') or 'block')
+            db.session.commit()
+            flash('Transferred from %s to %s.%s%s' % (
+                res['from'] or '(no section)', res['to'],
+                (' Subjects moved: %s.' % ', '.join(res['moved'])) if res['moved'] else '',
+                (' Kept in their sections: %s.' % ', '.join(res['kept'])) if res['kept'] else ''), 'success')
+            nxt = request.form.get('next') or ''
+            if nxt.startswith('/') and not nxt.startswith('//'):
+                return redirect(nxt)
+            return redirect(url_for('admin_tools.transfer_section', applicant_id=applicant_id))
+        except AdminToolError as e:
+            _fail(e)
+    try:
+        ctx = st.context(applicant_id)
+    except AdminToolError:
+        abort(404)
+    return render_template('admin_tools/transfer_section.html', c=ctx, stats=_stats(), active_page='enrolled',
+                           next_url=request.args.get('next') or '')
+
+
+# ---------------------------------------------------------------------------
+# F10 Delete student
+# ---------------------------------------------------------------------------
+
+@admin_tools.route('/student/<int:applicant_id>/delete', methods=['GET', 'POST'])
+def delete_student(applicant_id):
+    from website.admin_tools import delete_student as ds
+    if not role_ok(common.ADMIN_ROLES):
+        return _deny('Only an administrator can delete a student.')
+    if request.method == 'POST':
+        try:
+            res = ds.delete(current_actor(), applicant_id, request.form.get('confirm_text'), request.form.get('reason'),
+                            money_confirmed=request.form.get('confirm_money') == '1')
+            db.session.commit()
+            flash('Student %s deleted. %d row(s) removed; a copy is kept in the deletion archive (#%d).'
+                  % (res['name'], sum(res['counts'].values()), res['archive_id']), 'success')
+            return redirect(url_for('auth.admin_all_applications'))
+        except AdminToolError as e:
+            _fail(e)
+        except Exception as e:                       # any database error: nothing was deleted
+            db.session.rollback()
+            flash('The student was NOT deleted (the change was rolled back): %s' % e, 'danger')
+    try:
+        info = ds.preview(applicant_id)
+    except AdminToolError:
+        abort(404)
+    return render_template('admin_tools/delete_student.html', info=info, stats=_stats(), active_page='all_applications')

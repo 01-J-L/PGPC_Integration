@@ -25,7 +25,8 @@
     .toolbar button, .toolbar a { padding: 8px 14px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font-size: 10pt; cursor: pointer; text-decoration: none; color: #111; }
     .toolbar button { background: #4f46e5; color: #fff; border-color: #4f46e5; }
     @media (max-width: 640px) { .meta { grid-template-columns: 1fr; } .sheet { padding: 10px; } body { padding: 6px; } }
-    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; padding: 0; max-width: none; } .toolbar { display: none; } }
+    .staff-links { font-size: 8pt; } .staff-links a { color: #1d4ed8; }
+    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; padding: 0; max-width: none; } .toolbar { display: none; } .staff-links { display: none; } }
 </style>
 </head>
 <body>
@@ -49,7 +50,9 @@
         {% for s in students %}
             <tr><td class="n">{{ loop.index }}</td>
                 <td>{{ s.old_student_id or s.control_number or '' }}</td>
-                <td>{{ s.last_name|upper }}, {{ s.first_name }}{% if s.middle_name %} {{ s.middle_name[:1] }}.{% endif %}</td>
+                <td>{{ s.last_name|upper }}, {{ s.first_name }}{% if s.middle_name %} {{ s.middle_name[:1] }}.{% endif %}
+                    {#- 2026-12-D (F3/F4): staff links, never printed -#}
+                    {% if session.user_role in ['admin', 'registrar'] or session.get('is_superadmin') %}<span class="staff-links"> &middot; <a href="{{ url_for('admin_tools.edit_student', applicant_id=s.applicant_id) }}">Edit</a> &middot; <a href="{{ url_for('admin_tools.transfer_section', applicant_id=s.applicant_id, next=request.full_path) }}">Transfer</a></span>{% endif %}</td>
                 <td>{{ (s.sex or '')[:1] }}</td>
                 <td>{{ s.enrollment_student_type or '' }}</td>
                 <td>{{ s.application_status }}</td></tr>

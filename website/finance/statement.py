@@ -157,7 +157,8 @@ def student_statement(applicant_ids, date_from=None, date_to=None):
 
 def search_students(filters):
     """Latest application of every student account (or stand-alone application) that
-    matches the filters. filters: q, academic_year, semester, course, year_level."""
+    matches the filters. filters: q, academic_year, semester, course, year_level, residency
+    ('' | 'garciano' | 'non_garciano')."""
     sql = """
         SELECT a.applicant_id, a.student_user_id, a.first_name, a.last_name, a.middle_name, a.old_student_id,
                a.control_number, a.program_choice, a.enrollment_year_level, a.enrollment_semester,
@@ -173,6 +174,9 @@ def search_students(filters):
         if filters.get(key):
             sql += f" AND TRIM({col}) = TRIM(:{key})"
             params[key] = filters[key]
+    # 2026-12-D (F12): Garciano / Non-Garciano - the single rule of website/garciano.py
+    from website.garciano import garciano_filter_sql
+    sql += garciano_filter_sql(filters.get('residency') or '', 'a')
     q = (filters.get('q') or '').strip()
     if q:
         sql += """ AND (a.old_student_id LIKE :q OR a.control_number LIKE :q OR CONCAT(a.last_name, ', ', a.first_name) LIKE :q

@@ -443,6 +443,12 @@
                 Grade Release
                 <span class="ml-auto bg-red-100 text-red-800 text-xs font-medium px-2 py-0.5 rounded-full" title="Active student holds" id="grade_holdsCountSide">{{ sidebar_counts.grade_holds }}</span>
             </a>
+            {# 2026-12-D (F2): Irregular Students Masterlist #}
+            <a href="{{ url_for('admin_tools.irregular_masterlist') }}" id="irregularMasterlistMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'irregular_masterlist' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-git-branch-line"></i></div>
+                Irregular Students
+            </a>
             {# Statement of Account belongs to Accounting: never in the Registrar menu (admin keeps access) #}
             {% if session.user_role == 'admin' %}
             <a href="{{ url_for('finance.statements') }}" id="statementsMenu"
@@ -538,6 +544,12 @@
                 class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'manage_sections' %}active{% endif %}">
                 <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-layout-grid-line"></i></div>
                 Manage Sections
+            </a>
+            {# 2026-12-D (F1): show/hide and required switches of the student forms #}
+            <a href="{{ url_for('admin_tools.form_settings') }}" id="formSettingsMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'form_settings' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-toggle-line"></i></div>
+                Form Settings
             </a>
             <a href="{{ url_for('curriculum.index') }}" id="curriculumMenu"
                 class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'curriculum' %}active{% endif %}">
@@ -1420,6 +1432,7 @@
     </script>
 
     <script src="{{ url_for('static', filename='js/table-pagination.js') }}"></script>
+<script src="{{ url_for('static', filename='js/auto_search.js') }}"></script>
 </body>
 
 </html>

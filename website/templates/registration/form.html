@@ -60,8 +60,23 @@
         {% elif f.status == 'finalized' %}
         <button type="button" class="{{ btn_secondary() }} ml-auto" onclick="document.getElementById('reopen-dialog').showModal()"><i class="ri-lock-unlock-line mr-2"></i>Reopen for changes</button>
         {% endif %}
+        {# 2026-12-D (F3 / F4): edit the student's information / transfer the section #}
+        <a href="{{ url_for('admin_tools.edit_student', applicant_id=a.applicant_id) }}" class="{{ btn_secondary() }}"><i class="ri-user-settings-line mr-2"></i>Edit student</a>
+        <a href="{{ url_for('admin_tools.transfer_section', applicant_id=a.applicant_id) }}" class="{{ btn_secondary() }}"><i class="ri-arrow-left-right-line mr-2"></i>Transfer section</a>
     </div>
 </section>
+
+{% if is_sa %}<p class="mb-4 text-sm"><span class="sa-badge inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200" title="Student Assistant: no enrollment down payment this term">SA</span> <span class="text-gray-600">Student Assistant this term: the enrollment down payment is waived; tuition and fees are still assessed.</span></p>{% endif %}
+{% if post_checkin_flag %}
+<div class="mb-6 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900" role="alert" data-post-checkin-flag>
+    <p class="font-semibold"><i class="ri-error-warning-line mr-1"></i>REGFORM changed after check-in</p>
+    <p>Reopened by {{ post_checkin_flag.reopened_by }} on {{ post_checkin_flag.reopened_at.strftime('%b %d, %Y %I:%M %p') }}: {{ post_checkin_flag.reason }}.
+       The check-in, payments, receipts and control number are unchanged. Finalize the form again to re-assess the term
+       ({{ post_checkin_flag.units_before|fmt_units if post_checkin_flag.units_before is not none else '?' }} units before{% if post_checkin_flag.assessment_before is not none %}, assessment {{ post_checkin_flag.assessment_before|peso }}{% endif %}).</p>
+</div>
+{% elif checked_in and f.status == 'finalized' %}
+<p class="mb-4 text-xs text-gray-500">The student is checked in. Reopening is still possible (reason required): the student is flagged for Accounting until the form is finalized again and re-assessed.</p>
+{% endif %}
 
 {% if ctx_error %}
 <div class="p-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800 mb-6" role="alert">{{ ctx_error }}</div>

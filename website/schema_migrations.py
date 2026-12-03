@@ -305,6 +305,29 @@ def down_payment_line_sql():
             "VALUES (" + ', '.join(_sql_literal(v) for v in DOWN_PAYMENT_LINE) + ", 'migration 0023')")
 
 
+
+# ---------------------------------------------------------------------------
+# 2026-12-D admin tools (0024-0028): new tables only, nothing existing is altered
+# ---------------------------------------------------------------------------
+
+_MIGRATION_0024 = 'migration 0024'
+
+
+def _create_and_seed_form_settings(cur):
+    """F1: form_field_settings + one row per switch with TODAY's behaviour (INSERT IGNORE), and the
+    two 'editing allowed' switches set to on ('1') only when they do not exist yet."""
+    from website.form_settings import seed_rows, EDITABLE_KEYS
+    out = _create_model_tables(['form_field_settings'])(cur)
+    rows = ',\n  '.join('(%s, %s, %d, %d, %d, %d, %s)' % (_sql_literal(f), _sql_literal(k), v, r, e, o,
+                                                         _sql_literal(_MIGRATION_0024))
+                        for f, k, v, r, e, o in seed_rows())
+    out.append("INSERT IGNORE INTO form_field_settings (form_key, field_key, is_visible, is_required, is_editable, "
+               "sort_order, updated_by) VALUES\n  " + rows)
+    for key in EDITABLE_KEYS.values():
+        out.append("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (%s, '1')" % _sql_literal(key))
+    return out
+
+
 MIGRATIONS = [
     {
         'id': '0001_enrollment_shs_document_columns',
@@ -602,6 +625,54 @@ MIGRATIONS = [
         'rollback_guard': ("SELECT COUNT(*) FROM enrollment_checklist_items i JOIN enrollment_checklist_requirements r "
                            "ON r.id = i.requirement_id WHERE r.code = 'down_payment'"),
         'rollback': ["DELETE FROM enrollment_checklist_requirements WHERE code = 'down_payment'"],
+    },
+    {
+        'id': '0024_form_field_settings',
+        'description': ("2026-12-D (F1): form_field_settings - show/hide, required/optional and editable switch of every "
+                        "field, section and upload of the student Admission and Enrollment forms, seeded with the "
+                        "current behaviour; system_settings admission_form_editable / enrollment_form_editable = '1'. "
+                        "New table + INSERT IGNORE only; no existing row is changed."),
+        'build': _create_and_seed_form_settings,
+        'adds_rows': ['system_settings'],
+        'rollback_guard': "SELECT COUNT(*) FROM form_field_settings WHERE updated_by <> 'migration 0024'",
+        'rollback': ["DROP TABLE IF EXISTS `form_field_settings`",
+                     "DELETE FROM system_settings WHERE setting_key IN ('admission_form_editable', 'enrollment_form_editable') "
+                     "AND setting_value = '1'"],
+    },
+    {
+        'id': '0025_student_assistants',
+        'description': ("2026-12-D (F8): student_assistants - Accounting tags a student as Student Assistant for one "
+                        "academic term; the term's enrollment down payment is waived (tuition and fees are still "
+                        "assessed). New table only."),
+        'build': _create_model_tables(['student_assistants']),
+        'rollback_guard': "SELECT COUNT(*) FROM student_assistants",
+        'rollback': ["DROP TABLE IF EXISTS `student_assistants`"],
+    },
+    {
+        'id': '0026_address_psgc',
+        'description': ("2026-12-D (F9): applicant_addresses - region / province / city-municipality / barangay names "
+                        "and PSGC codes picked from the address dropdowns. The permanent_address_* columns of "
+                        "applicants keep being written in their old format. New table only."),
+        'build': _create_model_tables(['applicant_addresses']),
+        'rollback_guard': "SELECT COUNT(*) FROM applicant_addresses",
+        'rollback': ["DROP TABLE IF EXISTS `applicant_addresses`"],
+    },
+    {
+        'id': '0027_deleted_student_archive',
+        'description': ("2026-12-D (F10): deleted_student_archive - JSON copy of every row of a student deleted by an "
+                        "administrator (who, why, when, row counts). New table only."),
+        'build': _create_model_tables(['deleted_student_archive']),
+        'rollback_guard': "SELECT COUNT(*) FROM deleted_student_archive",
+        'rollback': ["DROP TABLE IF EXISTS `deleted_student_archive`"],
+    },
+    {
+        'id': '0028_regform_post_checkin_flag',
+        'description': ("2026-12-D (F11): regform_post_checkin_changes - a finalized registration form reopened after "
+                        "check-in (flag 'REGFORM changed after check-in' until re-finalized and re-assessed, with the "
+                        "units and assessment before/after). New table only."),
+        'build': _create_model_tables(['regform_post_checkin_changes']),
+        'rollback_guard': "SELECT COUNT(*) FROM regform_post_checkin_changes",
+        'rollback': ["DROP TABLE IF EXISTS `regform_post_checkin_changes`"],
     },
 ]
 

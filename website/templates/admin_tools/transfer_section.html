@@ -1,0 +1,50 @@
+{% extends 'admin_base.html' %}
+{% block title %}Transfer Section{% endblock %}
+{% block breadcrumb %}Transfer Section{% endblock %}
+{% block page_title %}Transfer to Another Section{% endblock %}
+
+{% block content %}
+{#- 2026-12-D (F4) -#}
+{% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white' %}
+{% set a = c.a %}
+<div class="flex flex-wrap gap-2 mb-4">
+    <a href="{{ url_for('auth.admin_view_application_page', applicant_id=a.applicant_id) }}" class="px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50"><i class="ri-arrow-left-line mr-1"></i>Application</a>
+    <a href="{{ url_for('admin_tools.edit_student', applicant_id=a.applicant_id) }}" class="px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50"><i class="ri-user-settings-line mr-1"></i>Edit student</a>
+    {% if c.form %}<a href="{{ url_for('registration.form', form_id=c.form.id) }}" class="px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50"><i class="ri-file-list-3-line mr-1"></i>Registration form</a>{% endif %}
+</div>
+<section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-6">
+    <h2 class="text-lg font-semibold text-gray-800">{{ a.last_name }}, {{ a.first_name }} <span class="text-sm font-normal text-gray-500">{{ a.old_student_id or a.control_number or '' }}</span></h2>
+    <dl class="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-3 text-sm">
+        <div><dt class="text-xs uppercase text-gray-500">Program</dt><dd>{{ a.program_choice or '—' }}</dd></div>
+        <div><dt class="text-xs uppercase text-gray-500">Year level</dt><dd>{{ c.year or '—' }}</dd></div>
+        <div><dt class="text-xs uppercase text-gray-500">Current section</dt><dd class="font-semibold">{{ c.current_label or 'None' }}{% if a.is_section_permanent %} <span class="text-xs text-amber-700">(permanent)</span>{% endif %}</dd></div>
+        <div><dt class="text-xs uppercase text-gray-500">Registration form ({{ c.term.year_name ~ ' ' ~ c.term.semester if c.term else 'no active term' }})</dt>
+            <dd>{% if c.form %}{{ c.form.status|title }} &middot; {{ c.form.classification }}{% else %}None this term{% endif %}</dd></div>
+    </dl>
+    {% if c.form and c.form.status == 'finalized' %}<p class="mt-3 text-xs text-gray-600">The form is finalized: the transfer is recorded as a registration-form change and the reprint shows the new section.</p>{% endif %}
+</section>
+
+<form method="POST" class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 space-y-4">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <div><label for="section_id" class="block text-xs font-semibold text-gray-600 uppercase mb-1">New section <span class="text-red-600">*</span></label>
+        <select id="section_id" name="section_id" required class="{{ ic }} sm:w-96">
+            <option value="">Choose a section&hellip;</option>
+            {% if c.options %}<optgroup label="Same program and year level (seats left)">
+            {% for o in c.options %}{% if o.id != a.section_id %}<option value="{{ o.id }}" {% if o.left <= 0 %}disabled{% endif %}>{{ o.label }}{% if o.left <= 0 %} — full{% endif %}</option>{% endif %}{% endfor %}
+            </optgroup>{% endif %}
+            <optgroup label="Other sections (override with a reason)">
+            {% for s in c.all_sections %}{% if s.id != a.section_id and s.id not in c.options|map(attribute='id')|list %}<option value="{{ s.id }}">{{ s.program_code }} {{ s.section_name }} ({{ s.year_level }})</option>{% endif %}{% endfor %}
+            </optgroup>
+        </select></div>
+    <fieldset><legend class="block text-xs font-semibold text-gray-600 uppercase mb-1">Subjects on this term's registration form</legend>
+        <label class="flex items-start gap-2 text-sm mb-1"><input type="radio" name="move_lines" value="block" checked class="mt-1"><span>Move the subjects that followed the old section (recommended). Subjects placed in other sections stay.</span></label>
+        <label class="flex items-start gap-2 text-sm mb-1"><input type="radio" name="move_lines" value="all" class="mt-1"><span>Move every subject the new section offers (also irregular subjects).</span></label>
+        <label class="flex items-start gap-2 text-sm"><input type="radio" name="move_lines" value="none" class="mt-1"><span>Change only the home section.</span></label>
+    </fieldset>
+    <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="override" value="1" class="mt-1"><span>Override the program / year-level rule (a reason of at least 10 characters is recorded).</span></label>
+    <div><label for="reason" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Reason <span class="text-red-600">*</span></label>
+        <input id="reason" name="reason" required minlength="5" maxlength="500" class="{{ ic }}" placeholder="e.g. Schedule conflict with work; approved by the Dean"></div>
+    <p class="text-xs text-gray-500">Capacity is checked when you save. Grades and schedules of the term are kept; the audit log records old and new section, who and why.</p>
+    <div class="flex justify-end"><button class="px-5 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700" onclick="return confirm('Transfer the student to the selected section?')"><i class="ri-arrow-left-right-line mr-1"></i>Transfer</button></div>
+</form>
+{% endblock %}

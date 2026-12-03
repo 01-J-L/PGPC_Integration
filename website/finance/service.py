@@ -155,7 +155,9 @@ def save_policy(actor, mode, min_down_payment, require_verification):
 
 def residency_of(applicant):
     # Same rule the existing batch fees use (scope 'garciano' / 'non_garciano').
-    return 'resident' if 'padre garcia' in (applicant.permanent_address_city_municipality or '').lower() else 'non_resident'
+    # 2026-12-D (F9): one helper decides Garciano everywhere (PSGC address, else the typed city).
+    from website.garciano import residency
+    return residency(applicant)
 
 
 def matching_fee_rules(form):
@@ -791,6 +793,9 @@ def summary(student_user_id, term_id):
     }
 
 
+SA_POLICY_MESSAGE = 'Student Assistant this term: no enrollment down payment required.'
+
+
 def check_policy(student_user_id, term_id, s=None):
     """Does the student meet the configured enrollment payment policy?
     Returns (satisfied: bool, explanation: str).
@@ -812,6 +817,10 @@ def check_policy(student_user_id, term_id, s=None):
     # requirement, whatever the legacy payment policy says. A recorded down payment counts
     # at once (no separate verification); paying it lets the Registrar enroll the student.
     dp_rule = required_down_payment(student_user_id, term_id)
+    # 2026-12-D (F8): Accounting tagged the student as Student Assistant for this term - the
+    # enrollment down payment is waived, so the payment requirement does not block enrollment.
+    if dp_rule is not None and dp_rule.get('source') == 'student_assistant':
+        return True, SA_POLICY_MESSAGE
     if dp_rule is not None and dp_rule.get('source') == 'rule':
         counted = s.get('enrollment_paid', s['payments']) + s['discounts']
         ok = counted >= dp_rule['amount']
@@ -857,6 +866,11 @@ def enrollment_requirement(student_user_id, term_id, s=None):
     deferral = active_deferral(student_user_id, term_id)
     # 2026-12: the minimum set on the Assessments page wins over the legacy policy.
     dp_rule = required_down_payment(student_user_id, term_id)
+    if dp_rule is not None and dp_rule.get('source') == 'student_assistant':
+        return {'mode': pol['mode'], 'label': 'Enrollment down payment', 'ok': True, 'why': why,
+                'required': money(0), 'paid': paid, 'still_to_pay': None,
+                'message': 'You are a Student Assistant this term: no enrollment down payment is required.',
+                'verified_only': False, 'deferral': None, 'student_assistant': True}
     if dp_rule is not None and dp_rule.get('source') == 'rule':
         recorded = s.get('enrollment_paid', s['payments']) + s['discounts']
         required = dp_rule['amount']
@@ -1080,7 +1094,8 @@ def voucher_quote(applicant_id, term):
         out['message'] = 'Choose an academic term.'
         return out
     out['returned'] = voucher_returned(applicant_id, term)
-    if 'padre garcia' not in (app['permanent_address_city_municipality'] or '').lower():
+    from website.garciano import is_garciano
+    if not is_garciano(dict(app)):
         out['message'] = 'Only Garciano students (permanent address in Padre Garcia) receive the voucher.'
         return out
     ea = EnrollmentAssessment.query.filter_by(student_user_id=app['student_user_id'], academic_term_id=term.id).first()
@@ -1963,6 +1978,11 @@ def down_payment_checklist_state(student_user_id, term_id):
            'receipt_number': None, 'payment_date': None, 'payment_id': None, 'deferral': None}
     req = required_down_payment(student_user_id, term_id)
     out['required'] = money(req['amount']) if req else None
+    if req is not None and req.get('source') == 'student_assistant':
+        # 2026-12-D (F8): waived for a Student Assistant of the term (never shown as 'Paid')
+        out.update(state='waived', met=True, label='Waived (SA)',
+                   detail='Student Assistant this term: no down payment required.')
+        return out
     dp = valid_down_payment(student_user_id, term_id)
     if dp is not None:
         row = _q("SELECT receipt_number, payment_date FROM payments WHERE id = :p", p=dp['payment_id']).mappings().first()
@@ -2559,6 +2579,10 @@ def required_down_payment(student_user_id, term_id):
     per-student / per-program / per-term requirement > the payment policy's minimum.
     Returns {'amount', 'source', 'requirement_id', 'rule_id'} or None when nothing is set."""
     term = db.session.get(AcademicTerm, term_id) if term_id else None
+    # 2026-12-D (F8): a Student Assistant of the term owes no enrollment down payment
+    from website.finance.student_assistants import is_student_assistant
+    if term is not None and is_student_assistant(student_user_id, term.id):
+        return {'amount': money(0), 'source': 'student_assistant', 'requirement_id': None, 'rule_id': None}
     if term is not None:
         rule = matching_down_payment_rule(student_user_id, term)
         if rule is not None:

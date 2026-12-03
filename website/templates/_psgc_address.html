@@ -1,0 +1,26 @@
+{#- 2026-12-D (F9): Region -> Province -> City/Municipality -> Barangay dropdowns from the bundled PSGC lists
+    (static/psgc, no internet call). Posts addr_region / addr_province / addr_city / addr_barangay / addr_street.
+    Expects: pre = psgc.preselect(...) or None; psgc_required (bool); psgc_id (prefix for element ids).
+    The server re-checks every code (website/psgc.py) and writes the old permanent_address_* columns too. -#}
+{% set _p = psgc_id or 'addr' %}
+{% set _pre = pre or {} %}
+<div class="psgc-address grid grid-cols-1 sm:grid-cols-2 gap-3" data-psgc data-psgc-base="{{ url_for('static', filename='psgc') }}"
+     data-region="{{ _pre.region or '' }}" data-province="{{ _pre.province or '' }}" data-city="{{ _pre.city or '' }}" data-barangay="{{ _pre.barangay or '' }}">
+    <div><label for="{{ _p }}-region" class="block text-sm text-gray-700 mb-1">Region{% if psgc_required %} <span class="text-red-500">*</span>{% endif %}</label>
+        <select id="{{ _p }}-region" name="addr_region" data-level="region" {% if psgc_required %}required{% endif %} class="w-full px-4 py-2 border border-gray-300 rounded bg-white"><option value="">Select region</option></select></div>
+    <div><label for="{{ _p }}-province" class="block text-sm text-gray-700 mb-1">Province{% if psgc_required %} <span class="text-red-500">*</span>{% endif %}</label>
+        <select id="{{ _p }}-province" name="addr_province" data-level="province" {% if psgc_required %}required{% endif %} disabled class="w-full px-4 py-2 border border-gray-300 rounded bg-white"><option value="">Select province</option></select></div>
+    <div><label for="{{ _p }}-city" class="block text-sm text-gray-700 mb-1">City / Municipality{% if psgc_required %} <span class="text-red-500">*</span>{% endif %}</label>
+        <select id="{{ _p }}-city" name="addr_city" data-level="city" {% if psgc_required %}required{% endif %} disabled class="w-full px-4 py-2 border border-gray-300 rounded bg-white"><option value="">Select city / municipality</option></select></div>
+    <div><label for="{{ _p }}-barangay" class="block text-sm text-gray-700 mb-1">Barangay{% if psgc_required %} <span class="text-red-500">*</span>{% endif %}</label>
+        <select id="{{ _p }}-barangay" name="addr_barangay" data-level="barangay" {% if psgc_required %}required{% endif %} disabled class="w-full px-4 py-2 border border-gray-300 rounded bg-white"><option value="">Select barangay</option></select></div>
+    <div class="sm:col-span-2"><label for="{{ _p }}-street" class="block text-sm text-gray-700 mb-1">House No. / Street / Purok</label>
+        <input id="{{ _p }}-street" name="addr_street" maxlength="200" value="{{ _pre.street or '' }}" class="w-full px-4 py-2 border border-gray-300 rounded" placeholder="House No. / Street / Purok"></div>
+    {% if _pre.old and not _pre.matched and (_pre.old.city or _pre.old.street_barangay) %}
+    <p class="sm:col-span-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2" data-psgc-old>
+        Address on file (typed before the dropdowns): <strong>{{ _pre.old.street_barangay }}{% if _pre.old.city %}, {{ _pre.old.city }}{% endif %}{% if _pre.old.province %}, {{ _pre.old.province }}{% endif %}</strong>.
+        It could not be matched exactly; pick the correct places above. Nothing changes until the form is saved.</p>
+    {% endif %}
+    <p class="sm:col-span-2 text-[11px] text-gray-400">Places from the Philippine Standard Geographic Code (PSGC).</p>
+</div>
+<script src="{{ url_for('static', filename='js/psgc_address.js') }}"></script>

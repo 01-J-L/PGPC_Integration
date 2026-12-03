@@ -1,0 +1,50 @@
+{% extends 'admin_base.html' %}
+{% block title %}Delete Student{% endblock %}
+{% block breadcrumb %}Delete Student{% endblock %}
+{% block page_title %}Delete Student{% endblock %}
+
+{% block content %}
+{#- 2026-12-D (F10): admin only. Preview -> typed confirmation + reason (+ second confirmation with money). -#}
+{% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-red-500 bg-white' %}
+{% set st = info.student %}
+<div class="max-w-3xl">
+<div class="p-4 rounded-lg border border-red-300 bg-red-50 text-sm text-red-900 mb-6" role="alert">
+    <p class="font-semibold text-base"><i class="ri-error-warning-line mr-1"></i>This permanently deletes {{ st.last_name }}, {{ st.first_name }} {{ st.middle_name or '' }} ({{ st.old_student_id or st.control_number or 'no ID' }}) and every record linked to the student.</p>
+    <p class="mt-1">The student disappears from every list, masterlist, statement and search and can no longer log in. Other students, settings and
+        content are not touched. A complete copy is saved in the deletion archive first. Student numbers, control numbers and O.R. numbers are never reused.</p>
+</div>
+
+<section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-6">
+    <h2 class="text-base font-semibold text-gray-800 mb-3">What will be deleted</h2>
+    <table class="min-w-full text-sm"><thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th scope="col" class="px-3 py-2 text-left">Records</th><th scope="col" class="px-3 py-2 text-right">Rows</th></tr></thead>
+    <tbody class="divide-y divide-gray-100">
+    {% for t, n in info.counts.items() %}<tr><td class="px-3 py-1.5">{{ info.labels.get(t, t.replace('_', ' ')|capitalize) }} <span class="text-xs text-gray-400">{{ t }}</span></td><td class="px-3 py-1.5 text-right">{{ n }}</td></tr>{% endfor %}
+    </tbody></table>
+</section>
+
+{% if info.has_money %}
+<div class="p-4 rounded-lg border-2 border-red-500 bg-red-50 text-sm text-red-900 mb-6" role="alert" data-money-warning>
+    <p class="font-bold"><i class="ri-money-dollar-circle-line mr-1"></i>Money is involved</p>
+    <ul class="list-disc ml-5 mt-1">
+        <li>{{ info.payments.count }} valid payment(s), total {{ info.payments.total|peso }}{% if info.receipt_numbers %}; O.R. number(s): {{ info.receipt_numbers|join(', ') }}{% endif %}</li>
+        {% if info.control_numbers %}<li>Control number(s): {{ info.control_numbers|join(', ') }}</li>{% endif %}
+    </ul>
+    <p class="mt-1">Deleting removes these from the collections and reports. Consider a reversal or keeping the student instead.</p>
+</div>
+{% endif %}
+
+<form method="POST" class="bg-white p-5 rounded-xl shadow-sm border border-red-200 space-y-4">
+    <div><label for="confirm_text" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Type the student's ID{% if info.confirm_tokens %} (<span class="font-mono normal-case">{{ info.confirm_tokens|join(' or ') }}</span>){% endif %} or full name (<span class="normal-case">{{ st.first_name }} {{ st.last_name }}</span>) <span class="text-red-600">*</span></label>
+        <input id="confirm_text" name="confirm_text" required autocomplete="off" class="{{ ic }}"></div>
+    <div><label for="reason" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Reason (recorded) <span class="text-red-600">*</span></label>
+        <input id="reason" name="reason" required minlength="10" maxlength="1000" class="{{ ic }}" placeholder="e.g. Duplicate account created by mistake"></div>
+    {% if info.has_money %}
+    <label class="flex items-start gap-2 text-sm text-red-900"><input type="checkbox" name="confirm_money" value="1" required class="mt-1"><span>I understand that this student's payments, receipts and control numbers will be deleted too.</span></label>
+    {% endif %}
+    <div class="flex justify-end gap-2">
+        <a href="{{ url_for('auth.admin_view_application_page', applicant_id=st.applicant_id) }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md bg-white">Cancel</a>
+        <button class="px-5 py-2 min-h-[44px] bg-red-600 text-white text-sm font-medium rounded-md hover:bg-red-700" onclick="return confirm('Delete this student permanently?')"><i class="ri-delete-bin-line mr-1"></i>Delete student</button>
+    </div>
+</form>
+</div>
+{% endblock %}

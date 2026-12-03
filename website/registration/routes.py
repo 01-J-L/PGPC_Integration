@@ -203,7 +203,14 @@ def form(form_id):
     finance.attach_down_payment(term_summary, f.student_user_id, f.academic_term_id)
     policy_ok, policy_why = finance.check_policy(f.student_user_id, f.academic_term_id, term_summary)
     tuition_preview = finance.unit_tuition_for_form(f)       # 2026-12-C (CR-1)
-    return render_template('registration/form.html', tuition_preview=tuition_preview, f=f, ctx=ctx, ctx_error=ctx_error, available=available,
+    # 2026-12-D: post-check-in change flag (F11), Student Assistant badge (F8)
+    from website.checkin.service import is_checked_in
+    from website.finance.student_assistants import is_student_assistant
+    post_checkin_flag = service.open_post_checkin_flag(f.id)
+    return render_template('registration/form.html', tuition_preview=tuition_preview, f=f,
+                           post_checkin_flag=post_checkin_flag,
+                           checked_in=is_checked_in(f.student_user_id, f.academic_term_id),
+                           is_sa=is_student_assistant(f.student_user_id, f.academic_term_id), ctx=ctx, ctx_error=ctx_error, available=available,
                            sections_by_line=sections_by_line, block_options=block_options, errors=errors,
                            warnings=warnings, log=log, pending_ack=pending_ack, term_label=term_label,
                            term_summary=term_summary, policy_ok=policy_ok, policy_why=policy_why,
@@ -299,6 +306,12 @@ def finalize(form_id):
         flash('Registration form finalized.' + (' Note: ' + ' '.join(warnings) if warnings else ''), 'success')
     except RegformError as e:
         _fail(e)
+    except Exception as e:                 # 2026-12-D: a re-assessment error (FinanceError) never ends in a 500
+        from website.finance.service import FinanceError
+        if not isinstance(e, FinanceError):
+            raise
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
     return _back(form_id)
 
 

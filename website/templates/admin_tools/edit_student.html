@@ -1,0 +1,92 @@
+{% extends 'admin_base.html' %}
+{% block title %}Edit Student{% endblock %}
+{% block breadcrumb %}Edit Student{% endblock %}
+{% block page_title %}Edit Student Information{% endblock %}
+
+{% block content %}
+{#- 2026-12-D (F3): Admin / Registrar edit any field and the Student ID at any time. Audited (old -> new). -#}
+{% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white' %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+    <a href="{{ url_for('auth.admin_view_application_page', applicant_id=a.applicant_id) }}" class="px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50"><i class="ri-arrow-left-line mr-1"></i>Application</a>
+    <a href="{{ url_for('admin_tools.transfer_section', applicant_id=a.applicant_id) }}" class="px-3 py-2 text-sm border border-gray-300 rounded-md bg-white hover:bg-gray-50"><i class="ri-arrow-left-right-line mr-1"></i>Transfer section</a>
+    {% if is_admin %}<a href="{{ url_for('admin_tools.delete_student', applicant_id=a.applicant_id) }}" class="px-3 py-2 text-sm border border-red-300 text-red-700 rounded-md bg-white hover:bg-red-50 ml-auto"><i class="ri-delete-bin-line mr-1"></i>Delete student</a>{% endif %}
+</div>
+
+<form method="POST" class="space-y-6" autocomplete="off">
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
+        <h2 class="text-lg font-semibold text-gray-800 mb-1">{{ a.last_name }}, {{ a.first_name }} {{ a.middle_name or '' }}
+            {% if is_sa %}<span class="sa-badge ml-1 align-middle inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">SA</span>{% endif %}</h2>
+        <p class="text-sm text-gray-500 mb-4">Status: {{ a.application_status }} &middot; {{ a.program_choice or 'No program' }} &middot; {{ a.enrollment_year_level or '' }}</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div><label for="old_student_id" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Student ID</label>
+                <input id="old_student_id" name="old_student_id" value="{{ a.old_student_id or '' }}" maxlength="10" pattern="[Pp][0-9]{9}"
+                       class="{{ ic }} font-mono uppercase" title="{{ se.STUDENT_ID_RULE }}">
+                <p class="text-xs text-gray-500 mt-1">{{ se.STUDENT_ID_RULE }} Saved in the application and the student account together.</p></div>
+            <div class="sm:col-span-2"><label for="reason" class="block text-xs font-semibold text-gray-600 uppercase mb-1">Reason for the change <span class="text-gray-400 normal-case font-normal">(required when the Student ID changes)</span></label>
+                <input id="reason" name="reason" maxlength="500" class="{{ ic }}" placeholder="e.g. Typo in the surname; ID corrected per Registrar's record"></div>
+        </div>
+    </section>
+
+    {% for group in se.GROUPS %}
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200">
+        <h3 class="text-base font-semibold text-gray-800 mb-3">{{ group }}{% if group == 'Address' %} (permanent){% endif %}</h3>
+        {% if group == 'Address' %}
+        <fieldset class="mb-4">
+            <legend class="text-sm text-gray-700 mb-2">How to edit the address</legend>
+            <label class="inline-flex items-center mr-4 text-sm"><input type="radio" name="address_mode" value="psgc" class="mr-2" {% if pre.matched %}checked{% endif %} onchange="pgpcAddrMode(this.value)">Choose from the PSGC lists</label>
+            <label class="inline-flex items-center text-sm"><input type="radio" name="address_mode" value="text" class="mr-2" {% if not pre.matched %}checked{% endif %} onchange="pgpcAddrMode(this.value)">Keep / type the address as text</label>
+        </fieldset>
+        <div id="addr-psgc" {% if not pre.matched %}hidden{% endif %}>{% set psgc_required = false %}{% set psgc_id = 'staff-addr' %}{% include '_psgc_address.html' %}</div>
+        {% endif %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 {% if group == 'Address' %}mt-3{% endif %}" {% if group == 'Address' %}id="addr-text"{% endif %}>
+        {% for col, label, g, req in se.FIELDS if g == group %}
+            {% set v = a[col] %}
+            <div {% if group == 'Address' and col != 'permanent_address_postal_code' %}data-addr-text{% endif %}>
+                <label for="f-{{ col }}" class="block text-xs font-semibold text-gray-600 uppercase mb-1">{{ label }}{% if req %} <span class="text-red-600">*</span>{% endif %}</label>
+                {% if col == 'date_of_birth' %}
+                <input id="f-{{ col }}" type="date" name="{{ col }}" value="{{ v.isoformat() if v and v.isoformat is defined else (v or '') }}" class="{{ ic }}" {% if req %}required{% endif %}>
+                {% else %}
+                <input id="f-{{ col }}" name="{{ col }}" value="{{ v if v is not none else '' }}" class="{{ ic }}" maxlength="{{ se.MAX_LEN.get(col, 500) }}" {% if req %}required{% endif %}>
+                {% endif %}
+            </div>
+        {% endfor %}
+        </div>
+    </section>
+    {% endfor %}
+
+    <div class="flex justify-end gap-2">
+        <a href="{{ url_for('auth.admin_view_application_page', applicant_id=a.applicant_id) }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md bg-white">Cancel</a>
+        <button class="px-5 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-save-line mr-1"></i>Save changes</button>
+    </div>
+</form>
+
+<section class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mt-6">
+    <h3 class="text-base font-semibold text-gray-800 mb-3">Change history</h3>
+    {% if history %}
+    <ul class="divide-y divide-gray-100 text-sm">
+        {% for h in history %}
+        <li class="py-2">
+            <span class="font-medium">{{ {'student_info_edit': 'Information edited', 'student_id_change': 'Student ID changed', 'edit_student_ids': 'IDs edited', 'section_transfer': 'Section transfer'}.get(h.action, h.action) }}</span>
+            <span class="text-gray-500">&middot; {{ h.performed_by }} ({{ h.performed_role }}) &middot; {{ h.performed_at.strftime('%b %d, %Y %I:%M %p') if h.performed_at else '' }}</span>
+            {% if h.action == 'student_id_change' %}<div class="text-xs text-gray-700">{{ h.data.before or '(none)' }} &rarr; <strong>{{ h.data.after }}</strong>{% if h.data.reason %} &middot; {{ h.data.reason }}{% endif %}</div>
+            {% elif h.action == 'section_transfer' %}<div class="text-xs text-gray-700">{{ (h.data.before or {}).label or '(none)' }} &rarr; <strong>{{ (h.data.after or {}).label }}</strong> &middot; {{ h.data.reason }}</div>
+            {% elif h.data.changes %}<ul class="text-xs text-gray-700 ml-4 list-disc">{% for c in h.data.changes %}<li>{{ c.field }}: {{ c.before if c.before is not none else '(empty)' }} &rarr; {{ c.after if c.after is not none else '(empty)' }}</li>{% endfor %}</ul>
+            {% if h.data.reason %}<div class="text-xs text-gray-500">Reason: {{ h.data.reason }}</div>{% endif %}{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}<p class="text-sm text-gray-500">No staff edits recorded yet.</p>{% endif %}
+</section>
+<script>
+function pgpcAddrMode(mode) {
+    var psgc = document.getElementById('addr-psgc');
+    psgc.hidden = mode !== 'psgc';
+    document.querySelectorAll('[data-addr-text]').forEach(function (el) {
+        el.hidden = mode === 'psgc';
+        el.querySelectorAll('input').forEach(function (i) { i.disabled = mode === 'psgc'; });
+    });
+    psgc.querySelectorAll('select').forEach(function (s) { s.required = mode === 'psgc'; });
+}
+pgpcAddrMode(document.querySelector('input[name=address_mode]:checked').value);
+</script>
+{% endblock %}

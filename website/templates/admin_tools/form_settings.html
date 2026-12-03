@@ -1,0 +1,100 @@
+{% extends 'admin_base.html' %}
+{% block title %}Form Settings{% endblock %}
+{% block breadcrumb %}Form Settings{% endblock %}
+{% block page_title %}Student Form Settings{% endblock %}
+
+{% block content %}
+{#- 2026-12-D (F1): on/off switches of the Admission Form, Enrollment Form and file uploads. -#}
+<div class="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Forms">
+    {% for key in scope.forms %}
+    <a role="tab" aria-selected="{{ 'true' if key == tab else 'false' }}" href="{{ url_for('admin_tools.form_settings', tab=key) }}"
+       class="px-4 py-2 rounded-md text-sm font-medium border {{ 'bg-blue-600 text-white border-blue-600' if key == tab else 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50' }}">{{ fs.FORM_LABELS[key] }}</a>
+    {% endfor %}
+</div>
+
+{% if tab == 'admission' %}
+<section class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-4">
+    <h2 class="text-sm font-semibold text-gray-800 mb-2">Admission open (existing switches)</h2>
+    <div class="flex flex-wrap gap-3">
+        {% for key, label, on in [('admission_open_new', 'New student admission', admission_open_new), ('admission_open_old', 'Old student admission', admission_open_old)] %}
+        <form method="POST" action="{{ url_for('auth.admin_toggle_registration') }}" class="flex items-center gap-2">
+            <input type="hidden" name="setting_key" value="{{ key }}">
+            <span class="text-sm text-gray-700">{{ label }}:</span>
+            <span class="text-xs font-semibold px-2 py-0.5 rounded-full {{ 'bg-green-100 text-green-800' if on else 'bg-gray-200 text-gray-700' }}">{{ 'OPEN' if on else 'CLOSED' }}</span>
+            <button class="px-3 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50">{{ 'Close' if on else 'Open' }}</button>
+        </form>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+<form method="POST" class="space-y-4" id="form-settings">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {% if form_editable is not none %}
+    <section class="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
+        <label class="flex items-start gap-3">
+            <input type="checkbox" name="form_editable" value="1" class="mt-1 h-5 w-5" {% if form_editable %}checked{% endif %}>
+            <span><span class="font-semibold text-gray-800">Students may edit an already-submitted {{ fs.FORM_LABELS[tab]|lower }}</span>
+            <span class="block text-xs text-gray-600">When off, a student sees the submitted form read-only with a notice, and the server refuses the change.</span></span>
+        </label>
+    </section>
+    {% endif %}
+
+    {% for sec in sections %}
+    <section class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto {{ 'opacity-60' if sec.locked }}">
+        <div class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-gray-100">
+            <h2 class="text-base font-semibold text-gray-800">{{ sec.label }}</h2>
+            {% if not sec.locked %}
+            <input type="hidden" name="v__section:{{ sec.key }}" value="0">
+            <label class="ml-auto inline-flex items-center gap-2 text-sm"><input type="checkbox" name="v__section:{{ sec.key }}" value="1" {% if sec.visible %}checked{% endif %} data-section-toggle="{{ sec.key }}"> Show this section</label>
+            {% else %}<span class="ml-auto text-xs text-gray-500">Administrator only</span>{% endif %}
+        </div>
+        <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+                <th scope="col" class="px-4 py-2 text-left">Field</th><th scope="col" class="px-3 py-2 text-center">Show</th>
+                <th scope="col" class="px-3 py-2 text-center">Required</th>
+                {% if tab != 'uploads' %}<th scope="col" class="px-3 py-2 text-center">Student may change it when editing</th>{% endif %}</tr></thead>
+            <tbody class="divide-y divide-gray-100">
+            {% for f, e, own_visible in sec.fields %}
+            <tr data-section="{{ sec.key }}">
+                <td class="px-4 py-2"><span class="font-medium text-gray-800">{{ f.label }}</span>
+                    {% if f.core %}<span class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600" title="Needed by the system; cannot be hidden">ALWAYS SHOWN</span>{% endif %}
+                    {% if f.not_null is not none %}<span class="block text-[11px] text-gray-500">Hidden: saved as "{{ f.not_null or '(empty)' }}" on new applications.</span>{% endif %}
+                    {% if f.note %}<span class="block text-[11px] text-gray-500">{{ f.note }}</span>{% endif %}
+                    {% if tab == 'uploads' and f.key in ('shs_diploma_file_input', 'shs_card_file_input', 'birth_certificate_file_input') %}<span class="block text-[11px] text-gray-500">Required applies to new students; existing students may upload it later.</span>{% endif %}</td>
+                {% if sec.locked %}
+                <td class="px-3 py-2 text-center">{{ 'Yes' if e.visible else 'No' }}</td><td class="px-3 py-2 text-center">{{ 'Yes' if e.required else 'No' }}</td>
+                {% else %}
+                <td class="px-3 py-2 text-center"><input type="hidden" name="v__{{ f.key }}" value="{{ '1' if f.core else '0' }}">
+                    <input type="checkbox" aria-label="Show {{ f.label }}" name="v__{{ f.key }}" value="1" {% if own_visible or f.core %}checked{% endif %} {% if f.core %}disabled{% endif %} data-show></td>
+                <td class="px-3 py-2 text-center"><input type="hidden" name="r__{{ f.key }}" value="0">
+                    <input type="checkbox" aria-label="{{ f.label }} required" name="r__{{ f.key }}" value="1" {% if e.required or (not e.visible and f.required) %}checked{% endif %} data-req></td>
+                {% if tab != 'uploads' %}<td class="px-3 py-2 text-center"><input type="hidden" name="e__{{ f.key }}" value="0">
+                    <input type="checkbox" aria-label="{{ f.label }} editable" name="e__{{ f.key }}" value="1" {% if e.editable %}checked{% endif %}></td>{% endif %}
+                {% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% endfor %}
+    <p class="text-xs text-gray-600">Hiding a field never deletes stored data: staff screens, printables and the document viewer keep showing what was submitted.
+        A hidden field is never required, and the server ignores it if a student posts it. Changes apply at once and are recorded in the audit log.</p>
+    <div class="flex justify-end"><button class="px-5 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-save-line mr-1"></i>Save {{ fs.FORM_LABELS[tab] }} settings</button></div>
+</form>
+<script>
+(function () {
+    // A hidden (or section-hidden) field cannot be required: grey out "Required" while "Show" is off.
+    function sync() {
+        document.querySelectorAll('#form-settings tr[data-section]').forEach(function (tr) {
+            var show = tr.querySelector('[data-show]'), req = tr.querySelector('[data-req]');
+            var sec = document.querySelector('[data-section-toggle="' + tr.dataset.section + '"]');
+            var on = (!show || show.checked || show.disabled) && (!sec || sec.checked || (show && show.disabled));
+            if (req) { req.disabled = !on; req.closest('td').classList.toggle('opacity-40', !on); }
+        });
+    }
+    document.getElementById('form-settings').addEventListener('change', sync);
+    sync();
+})();
+</script>
+{% endblock %}

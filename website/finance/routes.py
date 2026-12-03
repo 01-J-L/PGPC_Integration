@@ -14,6 +14,7 @@ from website.timeutil import today_ph
 from website.finance.service import FinanceError
 from website.finance import statement as statement_service
 from website.checkin.service import is_checked_in
+from website.garciano import GARCIANO_CHOICES
 from sqlalchemy import text
 
 finance = Blueprint('finance', __name__)
@@ -252,8 +253,11 @@ def receipt(payment_id):
 
 
 def _statement_filters():
-    keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q')
-    return {k: (request.args.get(k) or '').strip() for k in keys}
+    keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q', 'residency')
+    f = {k: (request.args.get(k) or '').strip() for k in keys}
+    if f['residency'] not in ('', 'garciano', 'non_garciano'):       # 2026-12-D (F12)
+        f['residency'] = ''
+    return f
 
 
 def _filter_options():
@@ -261,7 +265,8 @@ def _filter_options():
     return {'school_years': [r['year_name'] for r in _get_all_school_years()],
             'programs': [r['title'] for r in _get_program_list()],
             'semesters': ['1st Semester', '2nd Semester', 'Summer'],
-            'year_levels': list(YEAR_LABELS.values()), 'statuses': statement_service.PAYMENT_STATUSES}
+            'year_levels': list(YEAR_LABELS.values()), 'statuses': statement_service.PAYMENT_STATUSES,
+            'residencies': GARCIANO_CHOICES}
 
 
 @finance.route('/statements')
@@ -286,8 +291,9 @@ def statements():
     if template.endswith('print.html'):
         _audit_statement('statement_print', f, len(rows))
     base = {'accounting': 'accounting_base.html', 'cashier': 'accounting_base.html'}.get(role, 'admin_base.html')
+    from website.finance.student_assistants import sa_ids_active_term
     return render_template(template, rows=rows, totals=statement_service.grand_totals(rows), f=f, opts=_filter_options(),
-                           base_template=base, active_page='statements')
+                           base_template=base, active_page='statements', sa_ids=sa_ids_active_term())
 
 
 def _audit_statement(action, filters, count):
@@ -532,7 +538,11 @@ def pending_down_payments():
     if term is not None:
         apps = Applicant.query.filter(Applicant.application_status == 'Enrolling', Applicant.student_user_id.isnot(None)) \
             .order_by(Applicant.last_name, Applicant.first_name).all()
+        from website.finance.student_assistants import sa_student_ids
+        sa_ids = sa_student_ids(term.id)              # 2026-12-D (F8): no down payment for an SA
         for a in apps:
+            if a.student_user_id in sa_ids:
+                continue
             if is_checked_in(a.student_user_id, term.id):
                 continue
             if q and q not in ' '.join(str(x or '') for x in (a.last_name, a.first_name, a.old_student_id, a.control_number)).lower():
@@ -628,3 +638,43 @@ def reports():
                            deferred=[e for e in exc if e['e'].exception_type in service.DEFERRAL_TYPES and e['e'].status == 'active'],
                            waived=[e for e in exc if e['e'].exception_type == 'waiver' and e['e'].status == 'active'],
                            reversed=service.reversed_rows(df, dt), base_template=_base(), active_page='financial_reports')
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-D (F8): Student Assistants - no enrollment down payment
+# ---------------------------------------------------------------------------
+
+@finance.route('/student-assistants', methods=['GET', 'POST'])
+def student_assistants():
+    """Accounting tags a student as Student Assistant (SA) for a term by entering the Student ID.
+    Cashier and admin can see the list (read-only for the cashier)."""
+    from website.finance import student_assistants as sa
+    role = session.get('user_role')
+    if role not in VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    term_id = _term_id_arg()
+    if request.method == 'POST':
+        if role not in sa.SA_ROLES:
+            flash('Only Accounting can tag or untag Student Assistants.', 'danger')
+            return redirect(url_for('finance.student_assistants', term_id=term_id))
+        try:
+            if request.form.get('action') == 'untag':
+                row = sa.untag(_actor(), request.form.get('sa_id'), request.form.get('reason'))
+                msg = 'Student Assistant tag removed. Normal down payment rules apply again; payments are unchanged.'
+            else:
+                app = sa.tag(_actor(), request.form.get('student_id'), request.form.get('term_id', type=int) or term_id,
+                             request.form.get('remarks'))
+                msg = '%s %s is now a Student Assistant: no enrollment down payment this term.' % (app.first_name, app.last_name)
+            db.session.commit()
+            flash(msg, 'success')
+        except sa.StudentAssistantError as e:
+            db.session.rollback()
+            flash(' '.join(e.messages), 'danger')
+        return redirect(url_for('finance.student_assistants', term_id=term_id, q=request.args.get('q') or ''))
+    q = (request.args.get('q') or '').strip().lower()
+    rows = sa.rows(term_id)
+    if q:
+        rows = [r for r in rows if q in ' '.join(str(r.get(k) or '') for k in
+                                                 ('last_name', 'first_name', 'old_student_id', 'control_number')).lower()]
+    return render_template('finance/student_assistants.html', rows=rows, terms=_terms(), term_id=term_id, q=q,
+                           can_edit=role in sa.SA_ROLES, base_template=_base(), active_page='student_assistants')

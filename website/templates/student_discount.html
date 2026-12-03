@@ -109,7 +109,7 @@
             </div>
 
             <!-- Filter Form -->
-            <form method="GET" action="{{ url_for('auth.student_discount') }}" class="no-print grid grid-cols-1 md:grid-cols-3 gap-2 mb-4 bg-gray-50 p-3 rounded-lg border border-gray-200">
+            <form method="GET" action="{{ url_for('auth.student_discount') }}" data-auto-search class="no-print grid grid-cols-1 md:grid-cols-3 gap-2 mb-4 bg-gray-50 p-3 rounded-lg border border-gray-200">
                 <select name="course" class="border border-gray-300 rounded text-sm p-2 focus:ring-primary focus:border-primary">
                     <option value="">All Courses</option>
                     <option value="Bachelor of Science in Computer Science" {% if request.args.get('course') == 'Bachelor of Science in Computer Science' %}selected{% endif %}>BSCS</option>
@@ -130,7 +130,7 @@
                 </div>
             </form>
 
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto" data-auto-search-results>
                 <table class="w-full text-sm text-left text-gray-600">
                     <thead class="text-xs text-gray-700 uppercase bg-gray-50">
                         <tr>

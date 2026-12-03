@@ -2184,3 +2184,122 @@ class ReceiptLayoutSetting(db.Model):
     left_pos = db.Column(db.String(20), default='0%')
     font_size = db.Column(db.String(10), default='14px')
     is_visible = db.Column(db.Boolean, default=True)
+
+
+# =========================================================
+# 2026-12-D ADMIN TOOLS (migrations 0024-0028)
+# ---------------------------------------------------------
+# New tables only: no existing table gains a column (P1-03), so every
+# Applicant / RegistrationForm query keeps working on a server where
+# `scripts/migrate.py apply` has not been run yet.
+# =========================================================
+
+class FormFieldSetting(db.Model):
+    """F1: show/hide, required/optional and editable switch of one field, section or upload of a
+    student form. A missing row means the built-in default of website/form_settings.py (= the
+    behaviour before this round), so the table may be empty and nothing changes."""
+    __tablename__ = 'form_field_settings'
+
+    id = db.Column(db.Integer, primary_key=True)
+    form_key = db.Column(db.String(30), nullable=False)          # admission | enrollment | uploads
+    field_key = db.Column(db.String(80), nullable=False)
+    is_visible = db.Column(db.Boolean, nullable=False, default=True, server_default=_sa.text('1'))
+    is_required = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
+    is_editable = db.Column(db.Boolean, nullable=False, default=True, server_default=_sa.text('1'))
+    sort_order = db.Column(db.Integer, nullable=False, default=0, server_default=_sa.text('0'))
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.UniqueConstraint('form_key', 'field_key', name='uq_form_field'), _INNODB)
+
+
+class StudentAssistant(db.Model):
+    """F8: a Student Assistant (SA) of one academic term. The term's enrollment down payment is
+    waived (required amount 0); tuition and other fees are still assessed. Removing the tag sets
+    is_active = 0 (the row is history); payments are never touched."""
+    __tablename__ = 'student_assistants'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_user_id = db.Column(db.Integer, db.ForeignKey('student_users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=_sa.text('1'))
+    remarks = db.Column(db.String(255))
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.UniqueConstraint('student_user_id', 'academic_term_id', name='uq_sa_student_term'), _INNODB)
+
+
+class ApplicantAddress(db.Model):
+    """F9: the permanent address picked from the PSGC lists (region / province / city or
+    municipality / barangay, names and codes). The text columns of `applicants`
+    (permanent_address_*) are still written in their old format; this row only adds the codes."""
+    __tablename__ = 'applicant_addresses'
+
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='RESTRICT'), primary_key=True,
+                             autoincrement=False)
+    region_code = db.Column(db.String(12))
+    region_name = db.Column(db.String(120))
+    province_code = db.Column(db.String(12))
+    province_name = db.Column(db.String(120))
+    city_code = db.Column(db.String(12))
+    city_name = db.Column(db.String(120))
+    barangay_code = db.Column(db.String(12))
+    barangay_name = db.Column(db.String(120))
+    street = db.Column(db.String(255))
+    psgc_edition = db.Column(db.String(40))
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class DeletedStudentArchive(db.Model):
+    """F10: JSON copy of every row of a deleted student, taken in the same transaction as the
+    delete, so it can be investigated or restored by hand. No foreign keys: it outlives the rows."""
+    __tablename__ = 'deleted_student_archive'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_user_id = db.Column(db.Integer, index=True)
+    applicant_ids = db.Column(db.String(255))
+    student_number = db.Column(db.String(255))
+    student_name = db.Column(db.String(255))
+    reason = db.Column(db.String(1000), nullable=False)
+    had_payments = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
+    row_counts = db.Column(db.Text)                       # JSON {table: count}
+    payload = db.Column(db.Text().with_variant(_mysql.LONGTEXT(), 'mysql', 'mariadb'), nullable=False)
+    deleted_by = db.Column(db.String(150), nullable=False)
+    deleted_role = db.Column(db.String(30), nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class RegformPostCheckinChange(db.Model):
+    """F11: a finalized registration form reopened AFTER the student was checked in. While
+    resolved_at is NULL the student is flagged 'REGFORM changed after check-in' for Accounting and
+    the Registrar. Re-finalizing re-assesses the term and fills the resolution columns."""
+    __tablename__ = 'regform_post_checkin_changes'
+
+    id = db.Column(db.Integer, primary_key=True)
+    registration_form_id = db.Column(db.Integer, db.ForeignKey('registration_forms.id', ondelete='RESTRICT'), nullable=False, index=True)
+    student_user_id = db.Column(db.Integer, nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, nullable=False, index=True)
+    reason = db.Column(db.String(1000), nullable=False)
+    units_before = db.Column(db.Numeric(5, 1))
+    assessment_before = db.Column(db.Numeric(12, 2))
+    reopened_by = db.Column(db.String(150), nullable=False)
+    reopened_role = db.Column(db.String(30))
+    reopened_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+    units_after = db.Column(db.Numeric(5, 1))
+    assessment_after = db.Column(db.Numeric(12, 2))
+    resolved_by = db.Column(db.String(150))
+    resolved_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)
+
+
+ADMIN_TOOLS_TABLES = ['form_field_settings', 'student_assistants', 'applicant_addresses', 'deleted_student_archive',
+                      'regform_post_checkin_changes']

@@ -23,7 +23,7 @@
 {% set doc_subtitle = 'As of ' ~ (f.date_to or 'today') %}
 {% include '_print_header.html' %}
 <div class="meta">
-    Filters: {% for k, v in f.items() if v %}{{ k.replace('_', ' ')|title }}: <strong>{{ v }}</strong>{% if not loop.last %} &middot; {% endif %}{% else %}none{% endfor %}
+    Filters: {% for k, v in f.items() if v %}{{ k.replace('_', ' ')|title }}: <strong>{{ {'garciano': 'Garciano', 'non_garciano': 'Non-Garciano'}.get(v, v) if k == 'residency' else v }}</strong>{% if not loop.last %} &middot; {% endif %}{% else %}none{% endfor %}
     &middot; {{ rows|length }} student(s) &middot; Printed by {{ session.user_name }}
 </div>
 <table>
@@ -31,7 +31,7 @@
         <th class="num">Discounts</th><th class="num">Payments</th><th class="num">Verified</th><th class="num">Adjust.</th><th class="num">Remaining</th><th class="num">Credit</th><th>Status</th></tr></thead>
     <tbody>
     {% for st, t in rows %}
-    <tr><td>{{ st.old_student_id or st.control_number or '' }}</td><td>{{ st.last_name }}, {{ st.first_name }}</td>
+    <tr><td>{{ st.old_student_id or st.control_number or '' }}</td><td>{{ st.last_name }}, {{ st.first_name }}{% if st.student_user_id in (sa_ids or ()) %} <b>(SA)</b>{% endif %}</td>
         <td>{{ st.program_choice }} &middot; {{ st.enrollment_year_level or '' }}</td>
         <td class="num">{{ t.previous_balance|peso }}</td><td class="num">{{ t.charges|peso }}</td><td class="num">{{ t.discounts|peso }}</td>
         <td class="num">{{ t.payments|peso }}</td><td class="num">{{ t.verified_payments|peso }}</td><td class="num">{{ t.adjustments|peso }}</td>

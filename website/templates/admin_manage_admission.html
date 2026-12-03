@@ -2,7 +2,10 @@
 {% block title %}Manage Admission Steps{% endblock %}
 {% block page_title %}Manage Admission Steps{% endblock %}
 {% block content %}
-<div class="flex justify-end mb-4">
+<div class="flex justify-end gap-2 mb-4">
+    {% if session.user_role in ['admin', 'registrar'] %}<a href="{{ url_for('admin_tools.form_settings') }}" class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50">
+        <i class="ri-toggle-line mr-2"></i> Form Settings
+    </a>{% endif %}
     <a href="{{ url_for('auth.admin_admission_form') }}" class="inline-flex items-center px-4 py-2 bg-primary text-white text-sm font-medium rounded-md hover:bg-primary/90">
         <i class="ri-add-line mr-2"></i> Add Step
     </a>

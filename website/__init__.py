@@ -182,6 +182,14 @@ def create_app():
     from .student_clearance import register as _register_clearance
     _register_clearance(app)
 
+    # 2026-12-D: admin tools (form settings, irregular masterlist, edit student / ID, section transfer, delete)
+    from .admin_tools.routes import admin_tools
+    app.register_blueprint(admin_tools, url_prefix='/admin/tools')
+    from .form_settings import client_payload as _fs_payload, effective as _fs_effective, form_editable as _fs_editable
+    app.jinja_env.globals['form_settings_payload'] = _fs_payload
+    app.jinja_env.globals['form_settings_effective'] = _fs_effective
+    app.jinja_env.globals['form_editable'] = _fs_editable
+
     # Phase 7: grade visibility (release per term / program, holds)
     from .grades.routes import grade_release
     app.register_blueprint(grade_release, url_prefix='/admin/grade-release')

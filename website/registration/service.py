@@ -798,7 +798,14 @@ def finalize(form_id, actor):
     if not rules:
         warnings.append('No fee rule of Accounting matches this student (program/year/semester/residency) apart from '
                         'the tuition; only the tuition will be charged unless Accounting sets up the other fees.')
+    # 2026-12-D (F11): re-finalized after a reopen that happened after check-in -> re-assess now
+    reassessment = None
+    from website.checkin.service import is_checked_in
+    if is_checked_in(form.student_user_id, form.academic_term_id):
+        db.session.flush()
+        reassessment = _reassess_after_checkin(form, actor, warnings)
     _log(form.id, 'finalize', actor, details={'subjects': _snapshot(form), 'total_units': form.total_units,
+                                              'reassessment': reassessment,
                                               'warnings': warnings, 'home_section_set': home_set,
                                               'fee_rules_preview': len(rules),
                                               'tuition_preview': tuition['amount'],
@@ -807,19 +814,104 @@ def finalize(form_id, actor):
     return form, warnings
 
 
+REOPEN_ROLES = ('admin', 'registrar', 'superadmin')
+
+
 def reopen(form_id, actor, reason):
+    """Reopen a finalized form for changes (Admin / Registrar, reason required).
+
+    2026-12-D (F11): also AFTER check-in. The check-in, payments, receipts and control numbers stay
+    untouched; the student is flagged "REGFORM changed after check-in" (regform_post_checkin_changes)
+    for Accounting and the Registrar until the form is finalized again, which re-assesses the term."""
+    if (actor.role or '').strip().lower() not in REOPEN_ROLES:
+        raise RegformError('Only the Registrar or an administrator can reopen a registration form.')
     form = _lock_form(form_id)
     if form.status != 'finalized':
         raise RegformError('Only a finalized form can be reopened.')
-    from website.checkin.service import is_checked_in
-    if is_checked_in(form.student_user_id, form.academic_term_id):
-        raise RegformError('The student is already checked in for this term. Undo the check-in before changing the registration form.')
     reason = (reason or '').strip()
     if not reason:
         raise RegformError('Give a reason for reopening the form.')
+    from website.checkin.service import is_checked_in
+    after_checkin = is_checked_in(form.student_user_id, form.academic_term_id)
+    flag = None
+    if after_checkin:
+        flag = _open_post_checkin_flag(form, actor, reason)
     form.status = 'draft'
-    _log(form.id, 'reopen', actor, details={'reason': reason, 'subjects': _snapshot(form)})
+    _log(form.id, 'reopen_after_checkin' if after_checkin else 'reopen', actor,
+         details={'reason': reason, 'subjects': _snapshot(form), 'total_units': form.total_units,
+                  'after_checkin': after_checkin, 'flag_id': flag.id if flag is not None else None})
     return form
+
+
+def _post_checkin_ready():
+    from website.schema_guard import table_exists
+    return table_exists('regform_post_checkin_changes')
+
+
+def open_post_checkin_flag(form_id):
+    """The unresolved 'REGFORM changed after check-in' flag of a form, or None."""
+    if not _post_checkin_ready():
+        return None
+    from website.models import RegformPostCheckinChange as F
+    return F.query.filter_by(registration_form_id=form_id, resolved_at=None).order_by(F.id.desc()).first()
+
+
+def flagged_student_ids(term_id):
+    """{student_user_id} with an unresolved post-check-in change in the term (for list badges)."""
+    if not term_id or not _post_checkin_ready():
+        return set()
+    from website.models import RegformPostCheckinChange as F
+    return {r.student_user_id for r in F.query.filter_by(academic_term_id=term_id, resolved_at=None).all()}
+
+
+def _open_post_checkin_flag(form, actor, reason):
+    if not _post_checkin_ready():
+        raise RegformError('The student is already checked in. Reopening after check-in needs database migration '
+                           '0028 (python scripts/migrate.py apply); until then undo the check-in first.')
+    from website.models import EnrollmentAssessment, RegformPostCheckinChange as F
+    existing = open_post_checkin_flag(form.id)
+    if existing is not None:
+        return existing
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=form.student_user_id,
+                                              academic_term_id=form.academic_term_id).first()
+    row = F(registration_form_id=form.id, student_user_id=form.student_user_id, academic_term_id=form.academic_term_id,
+            reason=reason[:1000], units_before=form.total_units,
+            assessment_before=ea.total_assessment if ea is not None else None,
+            reopened_by=actor.name, reopened_role=actor.role, reopened_at=datetime.now())
+    db.session.add(row)
+    db.session.flush()
+    return row
+
+
+def _reassess_after_checkin(form, actor, warnings):
+    """Re-finalized after a post-check-in reopen: re-assess the term with the existing assessment
+    logic (unit tuition at the stored rate for the new units, fee rules, Garciano rate, discounts,
+    SA rule) and record the difference as an adjustment in finance_audit_log. Payments, receipts
+    and control numbers are never touched. Resolves the flag."""
+    from website.finance import service as finance
+    from website.models import EnrollmentAssessment
+    flag = open_post_checkin_flag(form.id)
+    ea_before = EnrollmentAssessment.query.filter_by(student_user_id=form.student_user_id,
+                                                     academic_term_id=form.academic_term_id).first()
+    total_before = finance.money(ea_before.total_assessment) if ea_before is not None else None
+    if flag is not None and flag.assessment_before is not None:
+        total_before = finance.money(flag.assessment_before)
+    ea, rep = finance.generate_for_form(form, actor)
+    total_after = finance.money(ea.total_assessment)
+    ch = rep.get('tuition_change')
+    if ch and ch.get('refused'):
+        warnings.append('Tuition not recomputed: ' + ch['refused'])
+    diff = total_after - (total_before or finance.money(0))
+    finance._audit('regform_reassessment', actor, applicant_id=form.applicant_id, ea_id=ea.id, details={
+        'registration_form_id': form.id, 'reason': flag.reason if flag is not None else None,
+        'units_before': flag.units_before if flag is not None else None, 'units_after': form.total_units,
+        'assessment_before': total_before, 'assessment_after': total_after, 'adjustment': diff,
+        'charges_created': rep.get('created'), 'tuition_change': ch,
+        'note': 'Registration form changed after check-in; payments, receipts and control numbers unchanged.'})
+    if flag is not None:
+        flag.units_after, flag.assessment_after = form.total_units, total_after
+        flag.resolved_by, flag.resolved_at = actor.name, datetime.now()
+    return {'before': total_before, 'after': total_after, 'adjustment': diff}
 
 
 # ---------------------------------------------------------------------------

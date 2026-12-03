@@ -1701,6 +1701,16 @@ def _generate_student_id(cursor):
         
         # 3. Increment the sequence
         new_sequence = last_sequence + 1
+        # 2026-12-D (F3): staff may now type a student ID by hand. Never hand out a number that
+        # is already held by a student (applicants or student_users); skip to the next free one.
+        for _ in range(1000):
+            candidate = f"P{year}{new_sequence:05d}"
+            cursor.execute("SELECT 1 FROM applicants WHERE old_student_id = %s OR control_number = %s "
+                           "UNION ALL SELECT 1 FROM student_users WHERE old_student_id = %s LIMIT 1",
+                           (candidate, candidate, candidate))
+            if not cursor.fetchall():
+                break
+            new_sequence += 1
         
         # 4. Update the sequence number in the database immediately
         cursor.execute("UPDATE system_settings SET setting_value = %s WHERE setting_key = 'last_sequence_number'", (str(new_sequence),))
@@ -1848,8 +1858,10 @@ def _auto_assign_fees(cursor, applicant_id, student_data):
         stud_sem = student_data.get('enrollment_semester')   
         
         # 3. Residency check for local discounts/fees
-        address = (student_data.get('permanent_address_city_municipality') or '').lower()
-        is_garciano = 'padre garcia' in address
+        # 2026-12-D (F9): the single Garciano rule (PSGC address, else the typed city)
+        from website.garciano import is_garciano as _is_garciano
+        is_garciano = _is_garciano({'applicant_id': applicant_id,
+                                    'permanent_address_city_municipality': student_data.get('permanent_address_city_municipality')})
 
         for batch in batches:
             # --- MATCHING LOGIC ---
@@ -2965,8 +2977,10 @@ def return_voucher():
             FROM applicants a
             LEFT JOIN sections s ON a.section_id = s.id
             WHERE a.application_status = 'Enrolled'
-            AND a.permanent_address_city_municipality LIKE '%Padre Garcia%'
         """
+        # 2026-12-D (F9): the single Garciano rule (PSGC address, else the typed city)
+        from website.garciano import garciano_sql
+        query += " AND " + garciano_sql('a')
         params = []
 
         if course:
@@ -3142,7 +3156,8 @@ def cashier_dashboard():
         total_stud_res = cursor.fetchone()
         stats['total_students'] = total_stud_res['count'] if total_stud_res else 0
 
-        cursor.execute("SELECT COUNT(*) as count FROM applicants WHERE application_status = 'Enrolled' AND permanent_address_city_municipality LIKE '%Padre Garcia%'")
+        from website.garciano import garciano_sql
+        cursor.execute("SELECT COUNT(*) as count FROM applicants a WHERE a.application_status = 'Enrolled' AND " + garciano_sql('a'))
         local_res = cursor.fetchone()
         stats['padre_garcia_students'] = local_res['count'] if local_res else 0
 
@@ -3200,12 +3215,15 @@ def student_records():
                a.first_name, a.last_name,
                a.program_choice as course, a.enrollment_year_level as year_level,
                a.enrollment_semester as semester, a.academic_year, a.application_status,
-               s.section_name as section
+               s.section_name as section, {garciano} AS is_garciano
         FROM applicants a
         LEFT JOIN sections s ON a.section_id = s.id
         WHERE a.application_status IN ('Enrolled', 'Dropped', 'Not Enrolled', 'Eligible for Enrollment', 'Enrolling')
         ORDER BY a.last_name ASC
     """
+    # 2026-12-D (F12): Garciano flag from the single rule (website/garciano.py)
+    from website.garciano import garciano_sql
+    sql = sql.replace('{garciano}', garciano_sql('a'))
     
     cursor.execute(sql)
     students = cursor.fetchall()
@@ -3245,8 +3263,9 @@ def student_records():
     cursor.close()
     conn.close()
     
+    from website.finance.student_assistants import sa_ids_active_term
     return render_template('student_records.html', 
-                           students=students, 
+                           students=students, sa_ids=sa_ids_active_term(),
                            all_school_years=all_school_years,
                            programs=programs,
                            sections=sections,
@@ -3279,12 +3298,17 @@ def export_student_records():
                    a.enrollment_year_level as year_level,
                    s.section_name as section,
                    a.application_status,
-                   (SELECT SUM(balance) FROM assessments WHERE student_id = a.applicant_id) as total_balance
+                   (SELECT SUM(balance) FROM assessments WHERE student_id = a.applicant_id) as total_balance,
+                   {garciano} AS is_garciano
             FROM applicants a
             LEFT JOIN sections s ON a.section_id = s.id
             WHERE a.application_status IN ('Enrolled', 'Dropped', 'Not Enrolled', 'Eligible for Enrollment', 'Enrolling')
         """
         
+        # 2026-12-D (F12): the Garciano flag and filter (single rule, website/garciano.py)
+        from website.garciano import garciano_sql
+        sql = sql.replace('{garciano}', garciano_sql('a'))
+        residency_filter = request.args.get('residency') or ''
         cursor.execute(sql)
         all_students = cursor.fetchall()
 
@@ -3331,6 +3355,12 @@ def export_student_records():
             if status_filter and stud['application_status'] != status_filter:
                 continue
 
+            # D. Residency (Garciano / Non-Garciano)
+            if residency_filter == 'garciano' and not stud.get('is_garciano'):
+                continue
+            if residency_filter == 'non_garciano' and stud.get('is_garciano'):
+                continue
+
             # 5. Map Data to Excel Columns
             filtered_data.append({
                 'Student ID': stud['student_id'] or 'N/A',
@@ -3340,6 +3370,7 @@ def export_student_records():
                 'Year Level': stud['year_level'],
                 'Section': stud['section'] or 'Unassigned',
                 'Admission Status': stud['application_status'],
+                'Residency': 'Garciano' if stud.get('is_garciano') else 'Non-Garciano',
                 'Total Balance': balance,
                 'Payment Status': payment_status
             })

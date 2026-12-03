@@ -5,13 +5,14 @@
 
 {% block content %}
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
-<form method="GET" class="flex flex-wrap items-end gap-3 mb-4">
+<form method="GET" class="flex flex-wrap items-end gap-3 mb-4" data-auto-search>
     <div><label for="term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic year &amp; semester</label>
         <select id="term" name="term_id" class="{{ ic }} w-64">{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}</select></div>
     <div><label for="q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Search</label>
-        <input id="q" name="q" value="{{ q }}" class="{{ ic }} w-56" placeholder="Name or student number"></div>
+        <input id="q" name="q" type="search" value="{{ q }}" class="{{ ic }} w-56" placeholder="Name or student number"></div>
     <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
 </form>
+<div data-auto-search-results>
 <p class="text-xs text-gray-600 mb-3">Students who are enrolling{% if term %} for {{ term.year_name }} {{ term.semester }}{% endif %} and have not paid their required enrollment down payment yet. One down payment is taken per student and term.</p>
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
     <table class="min-w-full text-sm" id="pending-dp">
@@ -34,5 +35,6 @@
         {% else %}<tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">No pending down payments.</td></tr>{% endfor %}
         </tbody>
     </table>
+</div>
 </div>
 {% endblock %}

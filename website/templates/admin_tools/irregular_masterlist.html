@@ -1,0 +1,61 @@
+{% extends 'admin_base.html' %}
+{% block title %}Irregular Students Masterlist{% endblock %}
+{% block breadcrumb %}Irregular Students{% endblock %}
+{% block page_title %}Irregular Students Masterlist{% endblock %}
+
+{% block content %}
+{#- 2026-12-D (F2): students whose registration form of the term is classified Irregular. Live data. -#}
+{% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white' %}
+<form method="GET" class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end mb-4" data-auto-search aria-label="Masterlist filters">
+    <div><label for="i-term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Academic term</label>
+        <select id="i-term" name="term_id" class="{{ ic }}">{% for t in opts.terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} {{ t.semester }}{% if t.is_active %} (current){% endif %}</option>{% endfor %}</select></div>
+    <div><label for="i-prog" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Program</label>
+        <select id="i-prog" name="program" class="{{ ic }}"><option value="">All</option>{% for p in opts.programs %}<option value="{{ p.program_id }}" {% if f.program == p.program_id %}selected{% endif %}>{{ p.program_code or p.title }}</option>{% endfor %}</select></div>
+    <div><label for="i-year" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Year level</label>
+        <select id="i-year" name="year_level" class="{{ ic }}"><option value="">All</option>{% for n, l in opts.years.items() %}<option value="{{ n }}" {% if f.year_level == n|string %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="i-sec" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Home section</label>
+        <select id="i-sec" name="section_id" class="{{ ic }}"><option value="">All</option>{% for s in opts.sections %}<option value="{{ s.id }}" {% if f.section_id == s.id|string %}selected{% endif %}>{{ s.program_code }} {{ s.section_name }}</option>{% endfor %}</select></div>
+    <div><label for="i-st" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Reg form</label>
+        <select id="i-st" name="status" class="{{ ic }}">{% for v, l in opts.statuses %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="i-q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Search</label>
+        <input id="i-q" type="search" name="q" value="{{ f.q }}" placeholder="Name or student ID" class="{{ ic }}"></div>
+    <div class="sm:col-span-3 lg:col-span-6 flex flex-wrap gap-2 justify-end">
+        <a href="{{ url_for('admin_tools.irregular_masterlist') }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md">Clear</a>
+        <button class="px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md"><i class="ri-filter-3-line mr-1"></i>Apply</button>
+        <a href="{{ url_for('admin_tools.irregular_masterlist', print=1, term_id=term_id, **f) }}" target="_blank" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md"><i class="ri-printer-line mr-1"></i>Print</a>
+        <a href="{{ url_for('admin_tools.irregular_masterlist', export='xlsx', term_id=term_id, **f) }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-green-300 text-green-800 rounded-md"><i class="ri-file-excel-2-line mr-1"></i>Excel</a>
+    </div>
+</form>
+
+<div data-auto-search-results>
+<p class="text-sm text-gray-600 mb-2"><strong>{{ rows|length }}</strong> irregular student(s) &middot; {{ term_label }} &middot; {{ filters_label }}</p>
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+    <table class="min-w-full text-sm" id="irregular-table">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+            <th scope="col" class="px-3 py-2 text-left">Student ID</th><th scope="col" class="px-3 py-2 text-left">Name</th>
+            <th scope="col" class="px-3 py-2 text-left">Program / Year</th><th scope="col" class="px-3 py-2 text-left">Home section</th>
+            <th scope="col" class="px-3 py-2 text-right">Units</th><th scope="col" class="px-3 py-2 text-left">Subjects (section)</th>
+            <th scope="col" class="px-3 py-2 text-left">Reason</th><th scope="col" class="px-3 py-2"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody class="divide-y divide-gray-100">
+        {% for r in rows %}
+        <tr class="align-top">
+            <td class="px-3 py-2 font-mono text-xs">{{ r.student_number }}</td>
+            <td class="px-3 py-2 font-medium">{{ r.full_name }}</td>
+            <td class="px-3 py-2 text-xs">{{ r.program_code or r.program_title }}<div class="text-gray-500">{{ r.year_label }}</div></td>
+            <td class="px-3 py-2 text-xs">{{ r.home_section or '—' }}</td>
+            <td class="px-3 py-2 text-right">{{ r.units|fmt_units }}</td>
+            <td class="px-3 py-2 text-xs"><ul>{% for s in r.subjects %}<li>{{ s.code }}{% if s.kind == 'back' %} <span class="px-1 rounded bg-orange-100 text-orange-800 text-[10px] font-semibold">BACK</span>{% elif s.kind == 'advanced' %} <span class="px-1 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold">ADVANCED</span>{% endif %} <span class="text-gray-500">({{ s.section }})</span></li>{% endfor %}</ul></td>
+            <td class="px-3 py-2 text-xs text-gray-700 max-w-xs">{{ r.classification_reason or '' }}<div class="text-gray-400">Reg form: {{ r.status }}</div></td>
+            <td class="px-3 py-2 text-xs whitespace-nowrap">
+                {% if not read_only %}<a class="text-blue-700 hover:underline" href="{{ url_for('registration.form', form_id=r.form_id) }}">Reg form</a><br>
+                <a class="text-blue-700 hover:underline" href="{{ url_for('admin_tools.edit_student', applicant_id=r.applicant_id) }}">Edit</a><br>
+                <a class="text-blue-700 hover:underline" href="{{ url_for('admin_tools.transfer_section', applicant_id=r.applicant_id, next=request.full_path) }}">Transfer</a>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="px-4 py-6 text-center text-gray-500">No irregular student matches these filters.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+</div>
+{% endblock %}

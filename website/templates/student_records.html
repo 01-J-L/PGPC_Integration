@@ -36,7 +36,7 @@
 
     <!-- FILTER BAR (Hidden on Print) -->
     <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-6 no-print">
-        <form id="filterForm" class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <form id="filterForm" class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
             
             <!-- Search -->
             <div class="col-span-1 md:col-span-3 lg:col-span-1">
@@ -71,6 +71,13 @@
                 </select>
             </div>
 
+            <!-- 2026-12-D (F12): Garciano / Non-Garciano -->
+            <div>
+                <label for="residencyFilter" class="block text-xs font-bold text-gray-500 uppercase mb-1">Residency</label>
+                <select id="residencyFilter" name="residency" class="w-full bg-white border border-gray-300 text-gray-700 text-sm rounded-lg p-2.5 focus:ring-primary focus:border-primary">
+                    <option value="">All</option><option value="garciano">Garciano</option><option value="non_garciano">Non-Garciano</option>
+                </select>
+            </div>
             <!-- Payment Status -->
             <div>
                 <label class="block text-xs font-bold text-gray-500 uppercase mb-1">Payment Status</label>
@@ -102,7 +109,8 @@
                     data-program="{{ student.course }}"
                     data-year="{{ student.year_level }}"
                     data-enroll-status="{{ student.application_status }}"
-                    data-payment-status="{{ student.payment_status }}">
+                    data-payment-status="{{ student.payment_status }}"
+                    data-residency="{{ 'garciano' if student.is_garciano else 'non_garciano' }}">
                     
                     <td class="px-6 py-4">
                         <div class="flex items-center gap-3">
@@ -110,7 +118,7 @@
                                 {{ student.first_name[0] }}{{ student.last_name[0] }}
                             </div>
                             <div>
-                                <div class="font-medium text-gray-800">{{ student.last_name }}, {{ student.first_name }}</div>
+                                <div class="font-medium text-gray-800">{% if student.student_user_id in (sa_ids or ()) %}<span class="sa-badge inline-block px-1.5 py-0.5 mr-1 rounded text-[10px] font-bold bg-teal-100 text-teal-800 border border-teal-200" title="Student Assistant: no enrollment down payment this term">SA</span>{% endif %}{{ student.last_name }}, {{ student.first_name }}</div>
                                 <div class="text-xs text-gray-400 font-mono">{{ student.student_id or 'No ID' }}</div>
                             </div>
                         </div>
@@ -172,7 +180,8 @@
             search: document.getElementById('searchInput'),
             enrollStatus: document.getElementById('enrollStatusFilter'),
             program: document.getElementById('programFilter'),
-            paymentStatus: document.getElementById('paymentStatusFilter')
+            paymentStatus: document.getElementById('paymentStatusFilter'),
+            residency: document.getElementById('residencyFilter')
         };
 
         function filterTable() {
@@ -180,7 +189,8 @@
                 search: inputs.search.value.toLowerCase(),
                 enrollStatus: inputs.enrollStatus.value,
                 program: inputs.program.value,
-                paymentStatus: inputs.paymentStatus.value
+                paymentStatus: inputs.paymentStatus.value,
+                residency: inputs.residency.value
             };
 
             let visibleCount = 0;
@@ -200,6 +210,9 @@
                 
                 // 4. Payment Status Filter
                 if (isVisible && filters.paymentStatus && data.paymentStatus !== filters.paymentStatus) isVisible = false;
+
+                // 5. Residency (Garciano / Non-Garciano)
+                if (isVisible && filters.residency && data.residency !== filters.residency) isVisible = false;
 
                 row.style.display = isVisible ? '' : 'none';
                 if (isVisible) visibleCount++;
@@ -226,6 +239,7 @@
             if (inputs.search.value) params.append('query', inputs.search.value);
             if (inputs.enrollStatus.value) params.append('status', inputs.enrollStatus.value);
             if (inputs.program.value) params.append('program', inputs.program.value);
+            if (inputs.residency.value) params.append('residency', inputs.residency.value);
             
             window.location.href = `/cashier/export-student-records?${params.toString()}`;
         });

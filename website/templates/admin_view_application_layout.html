@@ -149,6 +149,14 @@
                     {% endif %}
                 </p>
 
+                {# 2026-12-D: staff tools (F3 edit info / ID, F4 section transfer, F10 delete) #}
+                {% if session.user_role in ['admin', 'registrar'] or session.get('is_superadmin') %}
+                <div class="w-full flex flex-wrap justify-center gap-2 mb-3" id="staff-student-tools">
+                    <a href="{{ url_for('admin_tools.edit_student', applicant_id=application.applicant_id) }}" class="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"><i class="ri-user-settings-line mr-1"></i>Edit student</a>
+                    <a href="{{ url_for('admin_tools.transfer_section', applicant_id=application.applicant_id) }}" class="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"><i class="ri-arrow-left-right-line mr-1"></i>Transfer section</a>
+                    {% if session.user_role == 'admin' or session.get('is_superadmin') %}<a href="{{ url_for('admin_tools.delete_student', applicant_id=application.applicant_id) }}" class="text-xs px-2 py-1 rounded border border-red-300 text-red-700 hover:bg-red-50"><i class="ri-delete-bin-line mr-1"></i>Delete</a>{% endif %}
+                </div>
+                {% endif %}
                 {% if student_edit %}
                 <div id="student-edited-notice" class="w-full mb-3 p-2 text-xs text-left rounded border border-amber-300 bg-amber-50 text-amber-900" role="note">
                     <i class="ri-edit-2-line mr-1"></i>Edited by student after evaluation on {{ student_edit.at.strftime('%B %d, %Y %I:%M %p') }}{% if student_edit.fields %}: {{ student_edit.fields|join(', ')|replace('_', ' ') }}{% endif %}.
