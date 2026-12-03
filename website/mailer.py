@@ -7,16 +7,33 @@ configuration is used, so the system keeps working during migration.
 
 import html as _html
 import json
+import os
 import re
 import traceback
 import urllib.error
 import urllib.request
+from datetime import datetime
 from email.utils import parseaddr
 
 from flask import current_app
 from flask_mail import Message
 
 DEFAULT_API_URL = 'https://api.ahasend.com'
+LOG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    'email_debug.log',
+)
+
+
+def log_message(message):
+    """Print a line and append it to email_debug.log for local debugging."""
+    line = f"[{datetime.now().isoformat(timespec='seconds')}] {message}"
+    print(line)
+    try:
+        with open(LOG_PATH, 'a', encoding='utf-8') as handle:
+            handle.write(line + '\n')
+    except OSError:
+        pass
 
 
 def _config(name, default=None):
@@ -77,6 +94,14 @@ def _post_to_ahasend(payload):
     api_key = _config('AHA_SEND_API_KEY')
     base_url = (_config('AHA_SEND_API_URL', DEFAULT_API_URL) or DEFAULT_API_URL).rstrip('/')
     url = f"{base_url}/v2/accounts/{account_id}/messages"
+    log_message(
+        "AhaSend request: from=%s recipients=%s sandbox=%s"
+        % (
+            payload.get('from'),
+            [item.get('email') for item in payload.get('recipients', [])],
+            payload.get('sandbox', False),
+        )
+    )
 
     request = urllib.request.Request(
         url,
@@ -95,17 +120,17 @@ def _post_to_ahasend(payload):
             body = response.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode('utf-8', 'replace')
-        print(f"CRITICAL AHASEND ERROR ({exc.code}): {detail}")
+        log_message(f"CRITICAL AHASEND ERROR ({exc.code}): {detail}")
         return False
     except Exception as exc:
-        print(f"CRITICAL AHASEND CONNECTION ERROR: {exc}")
+        log_message(f"CRITICAL AHASEND CONNECTION ERROR: {exc}")
         traceback.print_exc()
         return False
 
     try:
         data = json.loads(body)
     except ValueError:
-        print(f"CRITICAL AHASEND RESPONSE ERROR: {body}")
+        log_message(f"CRITICAL AHASEND RESPONSE ERROR: {body}")
         return False
 
     failed = [
@@ -114,7 +139,7 @@ def _post_to_ahasend(payload):
     ]
     if failed:
         for item in failed:
-            print(f"CRITICAL AHASEND REJECTED {item.get('recipient', {}).get('email')}: {item.get('error')}")
+            log_message(f"CRITICAL AHASEND REJECTED {item.get('recipient', {}).get('email')}: {item.get('error')}")
         return False
 
     return True
@@ -123,7 +148,7 @@ def _post_to_ahasend(payload):
 def _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_to):
     name, email = _normalize_sender(sender)
     if not email:
-        print("CRITICAL ERROR: No sender e-mail address configured for AhaSend.")
+        log_message("CRITICAL ERROR: No sender e-mail address configured for AhaSend.")
         return False
 
     payload = {
@@ -154,7 +179,7 @@ def _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_t
 def _send_via_smtp(subject, recipients, html_body, text_body, sender):
     mail_handler = current_app.extensions.get('mail')
     if not mail_handler:
-        print("CRITICAL ERROR: Flask-Mail extension not found.")
+        log_message("CRITICAL ERROR: Flask-Mail extension not found.")
         return False
 
     try:
@@ -168,7 +193,7 @@ def _send_via_smtp(subject, recipients, html_body, text_body, sender):
         mail_handler.send(msg)
         return True
     except Exception as exc:
-        print(f"CRITICAL SENDING ERROR: {exc}")
+        log_message(f"CRITICAL SENDING ERROR: {exc}")
         traceback.print_exc()
         return False
 
@@ -185,7 +210,7 @@ def send_email(subject, recipients, html_body=None, text_body=None,
         recipients = [recipients]
     recipients = _normalize_addresses(recipients)
     if not recipients:
-        print("CRITICAL ERROR: No valid e-mail recipients supplied.")
+        log_message("CRITICAL ERROR: No valid e-mail recipients supplied.")
         return False
 
     name, email = _normalize_sender(sender)
@@ -196,12 +221,12 @@ def send_email(subject, recipients, html_body=None, text_body=None,
     if ahasend_enabled():
         sent = _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_to)
         if sent:
-            print(f"SUCCESS: Email '{subject}' sent via AhaSend to {recipients}.")
+            log_message(f"SUCCESS: Email '{subject}' sent via AhaSend to {recipients}.")
         return sent
 
     sent = _send_via_smtp(subject, recipients, html_body, text_body, sender)
     if sent:
-        print(f"SUCCESS: Email '{subject}' sent via SMTP to {recipients}.")
+        log_message(f"SUCCESS: Email '{subject}' sent via SMTP to {recipients}.")
     return sent
 
 
@@ -220,13 +245,13 @@ def send_message(msg):
 
     mail_handler = current_app.extensions.get('mail')
     if not mail_handler:
-        print("CRITICAL ERROR: Flask-Mail extension not found.")
+        log_message("CRITICAL ERROR: Flask-Mail extension not found.")
         return False
     try:
         mail_handler.send(msg)
-        print(f"SUCCESS: Email '{msg.subject}' sent via SMTP to {msg.recipients}.")
+        log_message(f"SUCCESS: Email '{msg.subject}' sent via SMTP to {msg.recipients}.")
         return True
     except Exception as exc:
-        print(f"CRITICAL SENDING ERROR: {exc}")
+        log_message(f"CRITICAL SENDING ERROR: {exc}")
         traceback.print_exc()
         return False

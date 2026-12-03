@@ -4,12 +4,15 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, current_user   
 from dotenv import load_dotenv
 from urllib.parse import quote_plus
+from pathlib import Path
 import os
 from flask import request, session, render_template, flash, redirect, jsonify
 from flask_wtf.csrf import CSRFProtect, CSRFError
 
-# Load environment variables
-load_dotenv()
+# Load environment variables from the project-root .env. override=True makes
+# the file win over stale values inherited from the shell, so a restart always
+# picks up .env edits.
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / '.env', override=True)
 
 # Initialize Extensions
 mail = Mail()
@@ -69,6 +72,16 @@ def create_app():
     app.config['AHA_SEND_API_URL'] = os.getenv('AHA_SEND_API_URL', 'https://api.ahasend.com')
     app.config['AHA_SEND_SANDBOX'] = os.getenv('AHA_SEND_SANDBOX', 'False').lower() in ('true', '1', 't')
     app.config['AHA_SEND_TIMEOUT'] = int(os.getenv('AHA_SEND_TIMEOUT', 15))
+
+    from .mailer import log_message
+    log_message(
+        "startup: AhaSend enabled=%s sender=%s sandbox=%s"
+        % (
+            bool(app.config.get('AHA_SEND_ACCOUNT_ID') and app.config.get('AHA_SEND_API_KEY')),
+            app.config.get('MAIL_DEFAULT_SENDER'),
+            app.config.get('AHA_SEND_SANDBOX'),
+        )
+    )
 
     # --- 4. SERVER CONFIG ---
     app.config['SERVER_NAME'] = os.getenv('FLASK_SERVER_NAME')

@@ -9,12 +9,22 @@
 --   mysqldump ... > ~/pgpc_before_student_delete_$(date +%F_%H%M).sql
 --
 -- 1) Run the file once: the SELECT below lists every student and its id.
--- 2) Put the id you chose in @student_user_id.
+-- 2) Either put the student's email in @student_email, or copy the id you
+--    chose into @student_user_id.
 -- 3) Run the file again: it previews that one student, then deletes it.
 --    To rehearse only, replace COMMIT with ROLLBACK.
 -- =============================================================================
 
-SET @student_user_id = 0;      -- <-- put the chosen student_user_id here
+SET @student_email = '';       -- <-- OPTION A: put the student's email here
+SET @student_user_id = 0;      -- <-- OPTION B: put the chosen student_user_id here
+
+-- When an email is set, resolve it to the one student_users row. An unknown
+-- email leaves the id at 0, so the preview is empty and nothing is deleted.
+SET @student_user_id = IFNULL(
+    (SELECT id FROM student_users
+      WHERE email = @student_email AND @student_email <> '' LIMIT 1),
+    @student_user_id
+);
 
 -- ------------------------ STEP 1: CHOOSE THE STUDENT -------------------------
 -- Read-only list. Find the row to delete and copy student_user_id into
