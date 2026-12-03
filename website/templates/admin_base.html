@@ -866,7 +866,6 @@
 
             const applicationsTable = document.getElementById('applicationsTable');
             const searchInput = document.getElementById('searchInput');
-            const editStudentIdBtn = document.getElementById('editStudentIdBtn');
 
 
             function showToast(message, type = 'info', duration = 3000) {
@@ -1153,30 +1152,31 @@
                 if (data.success) { closeModal('bulkPermitDetailsModal'); setTimeout(() => window.location.reload(), 1500); }
             });
 
-            if (editStudentIdBtn) {
-                editStudentIdBtn.addEventListener('click', () => {
-                    const appId = editStudentIdBtn.dataset.applicantId;
-                    const oldStudentIdInput = document.getElementById('editOldStudentIdInput');
-                    const controlNoInput = document.getElementById('editControlNoInput');
-                    const saveBtn = document.getElementById('saveEditStudentIdBtn');
+            document.addEventListener('click', function (event) {
+                const editBtn = event.target.closest('.edit-student-id-btn');
+                if (!editBtn) return;
+                event.preventDefault();
+                const appId = editBtn.dataset.applicantId;
+                const oldStudentIdInput = document.getElementById('editOldStudentIdInput');
+                const controlNoInput = document.getElementById('editControlNoInput');
+                const saveBtn = document.getElementById('saveEditStudentIdBtn');
 
-                    fetch(`/admin/application/${appId}/details`)
-                        .then(res => res.json())
-                        .then(response => {
-                            if (response.success) {
-                                const data = response.data;
-                                document.getElementById('editStudentIdAppId').textContent = `${String(appId).padStart(4, '0')}`;
-                                oldStudentIdInput.value = data.old_student_id || '';
-                                controlNoInput.value = data.control_number || '';
-                                saveBtn.dataset.id = appId;
-                                openModal('editStudentIdModal');
-                            } else {
-                                showToast('Could not fetch student details.', 'error');
-                            }
-                        })
-                        .catch(() => showToast('Network error fetching details.', 'error'));
-                });
-            }
+                fetch(`/admin/application/${appId}/details`)
+                    .then(res => res.json())
+                    .then(response => {
+                        if (response.success) {
+                            const data = response.data;
+                            document.getElementById('editStudentIdAppId').textContent = `${String(appId).padStart(4, '0')}`;
+                            oldStudentIdInput.value = data.old_student_id || '';
+                            controlNoInput.value = data.control_number || '';
+                            saveBtn.dataset.id = appId;
+                            openModal('editStudentIdModal');
+                        } else {
+                            showToast(response.message || 'Could not fetch student details.', 'error');
+                        }
+                    })
+                    .catch(() => showToast('Network error fetching details.', 'error'));
+            });
 
             const editOldStudentIdInput = document.getElementById('editOldStudentIdInput');
             if (editOldStudentIdInput) {
@@ -1212,6 +1212,23 @@
                     showToast('An error occurred while saving.', 'error');
                 }
             });
+
+            {% if session.user_role in ['admin', 'registrar'] or session.get('is_superadmin') %}
+            // Admin and registrar can edit a student's ID from any application list.
+            document.querySelectorAll('#applicationsTable tbody tr[data-applicant-id] .sort-id').forEach(function (cell) {
+                if (cell.querySelector('.edit-student-id-btn')) return;
+                const row = cell.closest('tr');
+                const appId = row ? row.dataset.applicantId : null;
+                if (!appId) return;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'edit-student-id-btn text-gray-400 hover:text-primary text-xs ml-1 align-middle';
+                btn.title = 'Edit Student IDs';
+                btn.dataset.applicantId = appId;
+                btn.innerHTML = '<i class="ri-pencil-line"></i>';
+                cell.appendChild(btn);
+            });
+            {% endif %}
 
 
             const pageContextContainer = document.getElementById('applicationsContent');

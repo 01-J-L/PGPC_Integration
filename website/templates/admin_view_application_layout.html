@@ -142,6 +142,11 @@
                 <p class="text-sm text-gray-500 mb-4">ID:
                     {% set display_id = application.old_student_id or application.control_number or ('App #' ~ application.applicant_id) %}
                     <span class="font-medium text-gray-800">{{ display_id }}</span>
+                    {% if session.user_role in ['admin', 'registrar'] or session.get('is_superadmin') %}
+                    <button type="button" data-applicant-id="{{ application.applicant_id }}"
+                        class="edit-student-id-btn text-gray-400 hover:text-primary text-xs ml-1 align-middle"
+                        title="Edit Student IDs"><i class="ri-pencil-line"></i></button>
+                    {% endif %}
                 </p>
 
                 {% if student_edit %}

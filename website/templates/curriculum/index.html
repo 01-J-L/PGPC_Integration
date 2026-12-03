@@ -43,7 +43,7 @@
 {% endif %}
 
 {% for program, versions in rows %}
-<section class="bg-white rounded-xl shadow-sm border border-gray-200 mb-6" aria-labelledby="prog-{{ program.id }}">
+<section class="curriculum-program-section bg-white rounded-xl shadow-sm border border-gray-200 mb-6" aria-labelledby="prog-{{ program.id }}">
     <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
         <h2 id="prog-{{ program.id }}" class="text-lg font-semibold text-gray-800">{{ program.program_code or program.id|upper }}
             <span class="text-sm font-normal text-gray-500">&ndash; {{ program.title }}</span></h2>
@@ -65,7 +65,8 @@
             </thead>
             <tbody class="divide-y divide-gray-100">
                 {% for v, s in versions %}
-                <tr class="hover:bg-gray-50">
+                <tr class="curriculum-version-row hover:bg-gray-50"
+                    data-search-string="{{ [program.program_code or program.id, program.title, v.name, v.description or '', v.effective_academic_year, v.status, s.subjects, s.units, s.students] | join(' ') | lower | e }}">
                     <td class="px-6 py-3 font-medium text-gray-900">{{ v.name }}{% if s.locked %} <i class="ri-lock-line text-gray-400" title="Locked: in use"></i>{% endif %}
                         {% if v.description %}<div class="text-xs text-gray-500 font-normal">{{ v.description }}</div>{% endif %}</td>
                     <td class="px-4 py-3 text-gray-700">{{ v.effective_academic_year }}</td>
@@ -84,6 +85,8 @@
     {% endif %}
 </section>
 {% endfor %}
+
+<div id="curriculum-search-empty" class="hidden bg-white p-10 rounded-xl border border-gray-200 text-center text-gray-500 mb-6">No curricula match your search.</div>
 
 <dialog id="new-version-dialog" class="rounded-xl p-0 w-full max-w-lg backdrop:bg-black/40">
     <form method="POST" action="{{ url_for('curriculum.create_version') }}" class="p-6 space-y-4">
@@ -121,4 +124,35 @@
         </div>
     </form>
 </dialog>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const searchInput = document.getElementById('searchInput');
+    if (!searchInput) return;
+    searchInput.placeholder = 'Search curriculum...';
+
+    const sections = Array.from(document.querySelectorAll('.curriculum-program-section'));
+    const empty = document.getElementById('curriculum-search-empty');
+
+    function applySearch() {
+        const q = searchInput.value.trim().toLowerCase();
+        let visibleRows = 0;
+        sections.forEach(function (section) {
+            const rows = Array.from(section.querySelectorAll('.curriculum-version-row'));
+            let visible = 0;
+            rows.forEach(function (row) {
+                const match = !q || (row.dataset.searchString || row.textContent.toLowerCase()).includes(q);
+                row.classList.toggle('hidden', !match);
+                if (match) visible++;
+            });
+            section.classList.toggle('hidden', rows.length ? visible === 0 : q !== '');
+            visibleRows += visible;
+        });
+        if (empty) empty.classList.toggle('hidden', !q || visibleRows > 0);
+    }
+
+    searchInput.addEventListener('input', applySearch);
+    applySearch();
+});
+</script>
 {% endblock %}

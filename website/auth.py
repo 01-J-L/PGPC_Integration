@@ -5318,11 +5318,11 @@ def admin_save_permit_details(applicant_id):
 
 @auth.route('/admin/application/<int:applicant_id>/update-ids', methods=['POST'])
 def admin_update_application_ids(applicant_id):
-    if session.get('user_role') not in ['admin', 'registrar']:
+    if session.get('user_role') not in ['admin', 'registrar'] and not session.get('is_superadmin'):
         return jsonify({"success": False, "message": "Unauthorized"}), 401
     
     old_student_id = (request.form.get('old_student_id') or '').strip().upper() or None
-    control_number = request.form.get('control_number', '').strip() or None
+    control_number = (request.form.get('control_number') or '').strip() or None
 
     if old_student_id and not _valid_student_id(old_student_id):
         return jsonify({"success": False, "message": STUDENT_ID_RULE}), 400
@@ -5336,39 +5336,61 @@ def admin_update_application_ids(applicant_id):
         
         cursor = conn.cursor(dictionary=True)
         
-        # Security check: If a new old_student_id is provided, check if it's already in use by another student account
+        cursor.execute(
+            "SELECT applicant_id, student_user_id, old_student_id, control_number FROM applicants WHERE applicant_id = %s",
+            (applicant_id,)
+        )
+        app_data = cursor.fetchone()
+        if not app_data:
+            return jsonify({"success": False, "message": "Application not found."}), 404
+
+        student_user_id = app_data.get('student_user_id')
+
+        # Security check: If a new old_student_id is provided, check if it's already in use by
+        # another student account (other applications of the same student are allowed).
         if old_student_id:
+            if student_user_id:
+                cursor.execute(
+                    "SELECT id FROM student_users WHERE old_student_id = %s AND id <> %s LIMIT 1",
+                    (old_student_id, student_user_id)
+                )
+                if cursor.fetchone():
+                    return jsonify({"success": False, "message": f"The ID '{old_student_id}' is already in use by another student."}), 409
             cursor.execute(
-                "SELECT u.id FROM student_users u JOIN applicants a ON u.id = a.student_user_id WHERE u.old_student_id = %s AND a.applicant_id != %s", 
-                (old_student_id, applicant_id)
+                "SELECT applicant_id FROM applicants WHERE old_student_id = %s AND applicant_id <> %s "
+                "AND (student_user_id IS NULL OR student_user_id <> %s) LIMIT 1",
+                (old_student_id, applicant_id, student_user_id or 0)
             )
             if cursor.fetchone():
                 return jsonify({"success": False, "message": f"The ID '{old_student_id}' is already in use by another student."}), 409
 
-        # First, find the student_user_id
-        cursor.execute("SELECT student_user_id FROM applicants WHERE applicant_id = %s", (applicant_id,))
-        app_data = cursor.fetchone()
-
-        if not app_data or not app_data.get('student_user_id'):
-             return jsonify({"success": False, "message": "Could not find associated student account."}), 404
-
-        student_user_id = app_data['student_user_id']
-        
-        # Update applicants table
+        # Update applicants table (works even before a student account is linked)
         cursor.execute("""
             UPDATE applicants 
             SET old_student_id = %s, control_number = %s, last_updated_at = NOW() 
             WHERE applicant_id = %s
         """, (old_student_id, control_number, applicant_id))
         
-        # Update student_users table
-        cursor.execute("""
-            UPDATE student_users
-            SET old_student_id = %s, updated_at = NOW()
-            WHERE id = %s
-        """, (old_student_id, student_user_id))
+        # Update the linked student account, when there is one
+        if student_user_id:
+            cursor.execute("""
+                UPDATE student_users
+                SET old_student_id = %s, updated_at = NOW()
+                WHERE id = %s
+            """, (old_student_id, student_user_id))
         
         conn.commit()
+
+        _audit_enrollment_change('edit_student_ids', applicant_id, {
+            'before': {
+                'old_student_id': app_data.get('old_student_id'),
+                'control_number': app_data.get('control_number'),
+            },
+            'after': {
+                'old_student_id': old_student_id,
+                'control_number': control_number,
+            },
+        })
         
         return jsonify({"success": True, "message": "Student IDs updated successfully."})
 
@@ -11649,7 +11671,8 @@ def admin_bulk_permit_update():
 
 @auth.route('/admin/application/<int:applicant_id>/details', methods=['GET'])
 def admin_get_application_details(applicant_id):
-    if session.get('user_role') not in ['admin', 'president']: return jsonify({"success": False, "message": "Unauthorized"}), 401
+    if session.get('user_role') not in ['admin', 'registrar', 'president'] and not session.get('is_superadmin'):
+        return jsonify({"success": False, "message": "Unauthorized"}), 401
     conn = None; cursor = None
     try:
         conn = get_db_connection()

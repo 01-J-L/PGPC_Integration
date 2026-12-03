@@ -76,9 +76,9 @@
 {% set ns = namespace(year=None) %}
 {% for year, sem, subs, total in terms %}
 {% if year != ns.year %}{% set ns.year = year %}
-<h2 class="text-lg font-semibold text-gray-800 mt-8 mb-3">{{ years.get(year, 'Year ' ~ year) }}</h2>
+<h2 class="subject-year-heading text-lg font-semibold text-gray-800 mt-8 mb-3" data-year="{{ year }}">{{ years.get(year, 'Year ' ~ year) }}</h2>
 {% endif %}
-<section class="bg-white rounded-xl shadow-sm border border-gray-200 mb-4" aria-label="{{ years.get(year) }} {{ semesters.get(sem) }}">
+<section class="curriculum-term-section bg-white rounded-xl shadow-sm border border-gray-200 mb-4" data-year="{{ year }}" aria-label="{{ years.get(year) }} {{ semesters.get(sem) }}">
     <div class="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
         <h3 class="font-medium text-gray-800">{{ semesters.get(sem) }}</h3>
         <span class="text-sm text-gray-500">{{ subs|length }} subject(s) &middot; <strong>{{ total|units }}</strong> units</span>
@@ -97,7 +97,8 @@
         <tbody class="divide-y divide-gray-100">
         {% for s in subs %}
             {% if edit_id == s.id and editable %}
-            <tr id="subject-{{ s.id }}" class="bg-indigo-50/40">
+            <tr id="subject-{{ s.id }}" class="curriculum-subject-row bg-indigo-50/40"
+                data-search-string="{{ [s.subject_code, s.description, s.notes or '', s.units] | join(' ') | lower | e }}">
                 <td colspan="5" class="px-5 py-3">
                     <form method="POST" action="{{ url_for('curriculum.update_subject', subject_id=s.id) }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                         <div class="md:col-span-2"><label class="block text-xs text-gray-500 mb-1" for="e-code-{{ s.id }}">Code</label><input id="e-code-{{ s.id }}" name="subject_code" value="{{ s.subject_code }}" required maxlength="30" class="{{ input_class() }}"></div>
@@ -114,7 +115,8 @@
                 </td>
             </tr>
             {% else %}
-            <tr id="subject-{{ s.id }}" class="align-top">
+            <tr id="subject-{{ s.id }}" class="curriculum-subject-row align-top"
+                data-search-string="{{ [s.subject_code, s.description, s.notes or '', s.units] | join(' ') | lower | e }}">
                 <td class="px-5 py-3 font-medium text-gray-900 whitespace-nowrap">{{ s.subject_code }}
                     {% if s.subject_id %}<i class="ri-links-line text-green-600" title="Linked to existing grading subject"></i>{% endif %}</td>
                 <td class="px-3 py-3 text-gray-700">{{ s.description }}</td>
@@ -175,6 +177,8 @@
 {% else %}
 <div class="bg-white p-10 rounded-xl border border-gray-200 text-center text-gray-500 mb-6">No subjects yet. Add them below or <a href="{{ url_for('curriculum.import_upload') }}" class="text-primary underline">import a plan of study</a>.</div>
 {% endfor %}
+
+<div id="subject-search-empty" class="hidden bg-white p-10 rounded-xl border border-gray-200 text-center text-gray-500 mb-6">No subjects match your search.</div>
 
 {% if editable %}
 <section id="add-subject" class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mt-6">
@@ -273,6 +277,43 @@ document.querySelectorAll('.prereq-form').forEach(function (form) {
     }
     kind.addEventListener('change', sync);
     sync();
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    const searchInput = document.getElementById('searchInput');
+    if (!searchInput) return;
+    searchInput.placeholder = 'Search subjects...';
+
+    const rows = Array.from(document.querySelectorAll('.curriculum-subject-row'));
+    const sections = Array.from(document.querySelectorAll('.curriculum-term-section'));
+    const headings = Array.from(document.querySelectorAll('.subject-year-heading'));
+    const empty = document.getElementById('subject-search-empty');
+
+    function applySearch() {
+        const q = searchInput.value.trim().toLowerCase();
+        let visible = 0;
+        rows.forEach(function (row) {
+            const match = !q || (row.dataset.searchString || row.textContent.toLowerCase()).includes(q);
+            row.classList.toggle('hidden', !match);
+            if (match) visible++;
+        });
+        sections.forEach(function (section) {
+            const hasMatch = section.querySelector('.curriculum-subject-row:not(.hidden)');
+            section.classList.toggle('hidden', !!q && !hasMatch);
+        });
+        headings.forEach(function (heading) {
+            let el = heading.nextElementSibling, any = false;
+            while (el && !el.classList.contains('subject-year-heading')) {
+                if (el.classList.contains('curriculum-term-section') && !el.classList.contains('hidden')) any = true;
+                el = el.nextElementSibling;
+            }
+            heading.classList.toggle('hidden', !!q && !any);
+        });
+        if (empty) empty.classList.toggle('hidden', !q || visible > 0);
+    }
+
+    searchInput.addEventListener('input', applySearch);
+    applySearch();
 });
 </script>
 {% endblock %}

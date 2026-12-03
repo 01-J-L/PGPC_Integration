@@ -36,13 +36,14 @@
     <div class="relative bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
         <table class="min-w-full text-sm">
             <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
-                <th scope="col" class="px-4 py-3"><input type="checkbox" aria-label="Select all" onclick="document.querySelectorAll('.pick').forEach(c => { if (!c.disabled) c.checked = this.checked; })"></th>
+                <th scope="col" class="px-4 py-3"><input type="checkbox" aria-label="Select all" onclick="selectAllStudents(this)"></th>
                 <th scope="col" class="px-4 py-3 text-left">Student</th><th scope="col" class="px-4 py-3 text-left">Student no.</th>
                 <th scope="col" class="px-4 py-3 text-left">Year level</th><th scope="col" class="px-4 py-3 text-left">Status</th>
                 <th scope="col" class="px-4 py-3 text-left">A.Y.</th><th scope="col" class="px-4 py-3 text-left">Current curriculum</th></tr></thead>
             <tbody class="divide-y divide-gray-100">
             {% for c in candidates %}
-                <tr class="{{ 'bg-green-50' if c.current_version_id == v.id else '' }}">
+                <tr class="student-candidate-row {{ 'bg-green-50' if c.current_version_id == v.id else '' }}"
+                    data-search-string="{{ [c.last_name, c.first_name, c.middle_name or '', c.old_student_id or '', c.control_number or '', c.enrollment_year_level or '', c.application_status or '', c.academic_year or '', c.current_version_name or ''] | join(' ') | lower | e }}">
                     <td class="px-4 py-2 text-center"><input type="checkbox" class="pick" name="student_user_id" value="{{ c.student_user_id }}" aria-label="Select {{ c.last_name }}, {{ c.first_name }}" {% if c.current_version_id == v.id %}disabled{% endif %}></td>
                     <td class="px-4 py-2 font-medium text-gray-900">{{ c.last_name }}, {{ c.first_name }}{% if c.middle_name %} {{ c.middle_name[0] }}.{% endif %}</td>
                     <td class="px-4 py-2 text-gray-600">{{ c.old_student_id or c.control_number or '—' }}</td>
@@ -54,6 +55,7 @@
             {% else %}
                 <tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">No students match the filter.</td></tr>
             {% endfor %}
+                <tr id="student-search-empty" class="hidden"><td colspan="7" class="px-4 py-8 text-center text-gray-500">No students match your search.</td></tr>
             </tbody>
         </table>
     </div>
@@ -63,4 +65,38 @@
         <button class="{{ btn_primary() }}" {% if v.status != 'active' %}disabled{% endif %}><i class="ri-user-add-line mr-2"></i>Assign selected</button>
     </div>
 </form>
+
+<script>
+function selectAllStudents(box) {
+    document.querySelectorAll('.pick').forEach(function (c) {
+        if (c.disabled) return;
+        const row = c.closest('tr');
+        if (row && row.classList.contains('hidden')) return;
+        c.checked = box.checked;
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    const searchInput = document.getElementById('searchInput');
+    if (!searchInput) return;
+    searchInput.placeholder = 'Search students...';
+
+    const rows = Array.from(document.querySelectorAll('.student-candidate-row'));
+    const empty = document.getElementById('student-search-empty');
+
+    function applySearch() {
+        const q = searchInput.value.trim().toLowerCase();
+        let visible = 0;
+        rows.forEach(function (row) {
+            const match = !q || (row.dataset.searchString || row.textContent.toLowerCase()).includes(q);
+            row.classList.toggle('hidden', !match);
+            if (match) visible++;
+        });
+        if (empty) empty.classList.toggle('hidden', !q || visible > 0);
+    }
+
+    searchInput.addEventListener('input', applySearch);
+    applySearch();
+});
+</script>
 {% endblock %}
