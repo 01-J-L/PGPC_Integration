@@ -39,9 +39,30 @@ def _rows(sql, **params):
     return db.session.execute(text(sql), params)
 
 
+def _request_cache():
+    """A dict scoped to the current request, or None outside one (2026-12 perf)."""
+    try:
+        from flask import g, has_request_context
+    except Exception:
+        return None
+    if not has_request_context():
+        return None
+    store = getattr(g, '_sa_request_cache', None)
+    if store is None:
+        store = {}
+        g._sa_request_cache = store
+    return store
+
+
 def is_student_assistant(student_user_id, term_id):
     if not student_user_id or not term_id:
         return False
+    cache = _request_cache()
+    if cache is not None:
+        key = ('sa', int(term_id))
+        if key not in cache:
+            cache[key] = sa_student_ids(term_id)
+        return int(student_user_id) in cache[key]
     res = _rows("SELECT 1 FROM student_assistants WHERE student_user_id = :s AND academic_term_id = :t AND is_active = 1",
                 s=int(student_user_id), t=int(term_id))
     return bool(res is not None and res.fetchone())
@@ -56,8 +77,14 @@ def sa_student_ids(term_id):
 
 
 def active_term_id():
+    cache = _request_cache()
+    if cache is not None and 'active_term' in cache:
+        return cache['active_term']
     row = db.session.execute(text("SELECT id FROM academic_terms WHERE is_active = 1 ORDER BY id DESC LIMIT 1")).fetchone()
-    return row[0] if row else None
+    term_id = row[0] if row else None
+    if cache is not None:
+        cache['active_term'] = term_id
+    return term_id
 
 
 def sa_ids_active_term():
@@ -137,7 +164,10 @@ def untag(actor, sa_id, reason):
 
 def student_flags(student_user_id, term_id=None):
     """Badges for one student in a term (default: the active term), for the templates:
-    {'sa': bool, 'post_checkin': bool}. Cheap; safe before the migrations."""
+    {'sa': bool, 'post_checkin': bool}. Cheap; safe before the migrations.
+
+    2026-12 perf: the SA set and the flagged set are cached per request, so a list of many
+    students costs two queries instead of two per row."""
     out = {'sa': False, 'post_checkin': False}
     if not student_user_id:
         return out
@@ -145,9 +175,22 @@ def student_flags(student_user_id, term_id=None):
         term_id = term_id or active_term_id()
         if not term_id:
             return out
+        cache = _request_cache()
+        key = ('flags', int(term_id), int(student_user_id))
+        if cache is not None and key in cache:
+            return cache[key]
         out['sa'] = is_student_assistant(student_user_id, term_id)
-        from website.registration.service import flagged_student_ids
-        out['post_checkin'] = int(student_user_id) in flagged_student_ids(term_id)
+        if cache is not None:
+            fkey = ('flagged', int(term_id))
+            if fkey not in cache:
+                from website.registration.service import flagged_student_ids
+                cache[fkey] = flagged_student_ids(term_id)
+            out['post_checkin'] = int(student_user_id) in cache[fkey]
+        else:
+            from website.registration.service import flagged_student_ids
+            out['post_checkin'] = int(student_user_id) in flagged_student_ids(term_id)
+        if cache is not None:
+            cache[key] = out
     except Exception as e:          # a badge never breaks the page it decorates
         print('[WARN] student badges unavailable: %s' % e)
     return out

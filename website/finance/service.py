@@ -103,6 +103,24 @@ def _q(sql, **params):
     return db.session.execute(stmt, {k: (list(v) if isinstance(v, (set, tuple)) else v) for k, v in params.items()})
 
 
+def _request_cache(key):
+    """A dict scoped to the current request, or None outside one.
+
+    2026-12 perf: list pages look up the same fee rules / tuition rates for many students;
+    caching them for the request removes those repeated queries without changing the result."""
+    try:
+        from flask import g, has_request_context
+    except Exception:            # service used outside Flask (scripts, tests)
+        return None
+    if not has_request_context():
+        return None
+    store = getattr(g, '_finance_request_cache', None)
+    if store is None:
+        store = {}
+        g._finance_request_cache = store
+    return store.setdefault(key, {})
+
+
 # ---------------------------------------------------------------------------
 # settings: enrollment payment policy
 # ---------------------------------------------------------------------------
@@ -172,6 +190,10 @@ def fee_rules_for(semester, program_title, year_label, resident, academic_year=N
     (target_year) must match when it is set."""
     title = (program_title or '').strip()
     yl = year_label
+    cache = _request_cache('fee_rules')
+    ckey = (semester, title, yl, bool(resident), academic_year)
+    if cache is not None and ckey in cache:
+        return cache[ckey]
     rules = []
     for r in _q("SELECT id, description, amount, target_year, semester, course, year_level, scope FROM batch_assessments_log "
                 "WHERE COALESCE(is_active, 1) = 1 ORDER BY id").mappings():
@@ -186,6 +208,8 @@ def fee_rules_for(semester, program_title, year_label, resident, academic_year=N
         if r['scope'] == 'non_garciano' and resident:
             continue
         rules.append(dict(r))
+    if cache is not None:
+        cache[ckey] = rules
     return rules
 
 
@@ -793,6 +817,240 @@ def summary(student_user_id, term_id):
     }
 
 
+def _summary_context(term_id, student_user_ids):
+    """Every fact summary() reads, loaded for MANY students with a fixed number of queries.
+
+    2026-12 perf: the Accounting list pages called summary() once per student (~14 queries
+    each). This prefetch mirrors exactly the rows summary() reads so _summary_from_context()
+    can compute the same dicts in memory.
+    """
+    ids = [int(s) for s in set(student_user_ids or []) if s]
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    ctx = {'term': term, 'terms': {}, 'aids': {}, 'eas': {}, 'ea_items': {},
+           'charges': {}, 'payments': {}, 'exceptions': {}, 'linked': set()}
+    if not ids or term is None:
+        return ctx
+    ctx['terms'] = {t.id: t for t in AcademicTerm.query.all()}
+    for aid, suid in _q("SELECT applicant_id, student_user_id FROM applicants WHERE student_user_id IN :ids", ids=ids):
+        ctx['aids'].setdefault(suid, []).append(aid)
+    for e in EnrollmentAssessment.query.filter(EnrollmentAssessment.student_user_id.in_(ids)) \
+            .order_by(EnrollmentAssessment.id).all():
+        ctx['eas'].setdefault(e.student_user_id, []).append(e)
+    ea_ids = [e.id for rows in ctx['eas'].values() for e in rows]
+    if ea_ids:
+        for r in _q("SELECT id, enrollment_assessment_id, assessment_id FROM enrollment_assessment_items "
+                    "WHERE enrollment_assessment_id IN :ids ORDER BY id", ids=ea_ids):
+            ctx['ea_items'].setdefault(r[1], []).append({'id': r[0], 'assessment_id': r[2]})
+    all_aids = [aid for rows in ctx['aids'].values() for aid in rows]
+    if all_aids:
+        for cid, aid, amount, desc, created in _q(
+                "SELECT id, student_id, total_amount, description, created_at FROM assessments WHERE student_id IN :ids",
+                ids=all_aids):
+            ctx['charges'][cid] = {'student_id': aid, 'amount': money(amount), 'description': desc,
+                                   'created_at': created}
+    ctx['linked'] = {it['assessment_id'] for rows in ctx['ea_items'].values() for it in rows}
+    aid_to_suid = {aid: suid for suid, rows in ctx['aids'].items() for aid in rows}
+    if all_aids:
+        for p in payment_rows(all_aids):
+            suid = aid_to_suid.get(p['student_id'])
+            if suid is not None:
+                ctx['payments'].setdefault(suid, []).append(p)
+    from website.models import FinancialException as F
+    for e in F.query.filter(F.student_user_id.in_(ids), F.academic_term_id == term_id,
+                           F.status == 'active').order_by(F.id).all():
+        ctx['exceptions'].setdefault(e.student_user_id, []).append({
+            'id': e.id, 'type': e.exception_type, 'label': EXCEPTION_TYPES.get(e.exception_type, e.exception_type),
+            'amount': money(e.amount), 'by': e.authorized_by, 'role': e.authorized_role, 'at': e.approved_at,
+            'period_end': e.period_end, 'reason': e.reason})
+    return ctx
+
+
+def _summary_from_context(student_user_id, term_id, ctx):
+    """summary() of one student, computed from _summary_context() data (same result)."""
+    term = ctx['term'] if ctx.get('term') is not None and ctx['term'].id == term_id else ctx['terms'].get(term_id)
+    aids = ctx['aids'].get(student_user_id, [])
+    student_eas = ctx['eas'].get(student_user_id, [])
+    ea = next((e for e in student_eas if e.academic_term_id == term_id), None)
+    current = {it['assessment_id'] for it in ctx['ea_items'].get(ea.id, [])} if ea else set()
+    later, newest = set(), True
+    if term is not None:
+        tkey = _term_key(term)
+        for other in student_eas:
+            if other.academic_term_id == term_id:
+                continue
+            other_term = ctx['terms'].get(other.academic_term_id)
+            if other_term is not None and _term_key(other_term) > tkey:
+                later |= {it['assessment_id'] for it in ctx['ea_items'].get(other.id, [])}
+                newest = False
+    charges = {cid: c['amount'] for cid, c in ctx['charges'].items() if c['student_id'] in set(aids)}
+    descriptions = {cid: c['description'] for cid, c in ctx['charges'].items() if c['student_id'] in set(aids)}
+    provisional = set()
+    if ea is None and newest and term is not None and aids:
+        cutoff = getattr(term, 'created_at', None)
+        for other in student_eas:
+            if other.generated_at and (cutoff is None or other.generated_at > cutoff):
+                cutoff = other.generated_at
+        for cid, charge in ctx['charges'].items():
+            if charge['student_id'] not in set(aids) or cid in ctx['linked']:
+                continue
+            if cutoff is None or (charge['created_at'] is not None and charge['created_at'] >= cutoff):
+                provisional.add(cid)
+    this_term = current | provisional
+    previous_ids = {k for k in charges if k not in this_term and k not in later}
+    total = sum((charges[k] for k in current), Decimal('0.00'))
+    item_order = [it['assessment_id'] for it in sorted(ctx['ea_items'].get(ea.id, []), key=lambda it: it['id'] or 0)] if ea else []
+    breakdown = assessment_breakdown([(descriptions[k], charges[k]) for k in item_order if k in charges])
+    provisional_total = sum((charges[k] for k in provisional), Decimal('0.00'))
+
+    zero = Decimal('0.00')
+    paid_on, credit_on = {}, {}
+    discounts = waivers = payments = verified_paid = vouchers = zero
+    loose_credit = zero
+    unverified = verified = 0
+    latest = None
+    held = other_term_held = zero
+    for p in ctx['payments'].get(student_user_id, []):
+        amt = money(p['amount_paid'])
+        aid = p['assessment_id']
+        if aid in later:
+            continue
+        down_payment_here = aid is None and p['dp_term_id'] is not None
+        if down_payment_here and p['dp_term_id'] != term_id:
+            other = ctx['terms'].get(p['dp_term_id'])
+            if term is not None and other is not None and _term_key(other) < _term_key(term) and not p['is_reversed']:
+                other_term_held += amt if not p['is_reversal'] else zero
+            continue
+        if down_payment_here:
+            held += amt
+        is_credit = p['category_method'] in CREDIT_METHODS
+        if aid is not None and aid in charges:
+            bucket = credit_on if is_credit else paid_on
+            bucket[aid] = bucket.get(aid, zero) + amt
+        elif aid is None and not down_payment_here:
+            loose_credit += amt
+            continue
+        if aid in this_term or down_payment_here:
+            if is_credit:
+                if p['category_method'] == 'Waiver':
+                    waivers += amt
+                else:
+                    discounts += amt
+                    if p['category_method'] == 'Voucher':
+                        vouchers += amt
+            else:
+                if not (down_payment_here and ea is None):
+                    payments += amt
+                if amt > 0 and not p['is_reversed']:
+                    if p['verification'] == 'verified':
+                        verified += 1
+                        verified_paid += amt
+                    else:
+                        unverified += 1
+                    if latest is None or (p['payment_date'], p['id']) > (latest['payment_date'], latest['id']):
+                        latest = p
+
+    # Pure equivalent of charge_groups(): the term assessment's charges are one group,
+    # Tuition Fee first then the other fees in item order; unlinked charges stand alone.
+    info = {}
+    for e in student_eas:
+        for it in ctx['ea_items'].get(e.id, []):
+            if it['assessment_id'] in charges:
+                info[it['assessment_id']] = (e.id, it['id'])
+
+    def groups_for(ids):
+        ids = sorted({int(k) for k in ids})
+        if not ids:
+            return []
+        by_ea, grouped = {}, set()
+        for aid in ids:
+            rec = info.get(aid)
+            if rec:
+                by_ea.setdefault(rec[0], []).append((not is_tuition(descriptions.get(aid) or ''), rec[1], aid))
+                grouped.add(aid)
+        groups = [[aid for _, _, aid in sorted(v)] for _, v in sorted(by_ea.items())]
+        return groups + [[k] for k in ids if k not in grouped]
+
+    def owed(ids):
+        due = excess = allocated = zero
+        per = {}
+        for group in groups_for(ids):
+            order = [(k, charges[k]) for k in group]
+            c_alloc, c_left = allocate_group(order, {k: credit_on.get(k, zero) for k in group})
+            rest = [(k, charges[k] - c_alloc[k]) for k in group]
+            p_alloc, p_left = allocate_group(rest, {k: paid_on.get(k, zero) for k in group})
+            for left in (c_left, p_left):
+                if left > 0:
+                    excess += left
+                else:
+                    due += -left
+            for k, r in rest:
+                per[k] = r - p_alloc[k]
+                due += per[k]
+                allocated += p_alloc[k]
+        return due, excess, allocated, per
+
+    term_due, term_excess, allocated, _ = owed(this_term)
+    previous, previous_credit, _, previous_per = owed(previous_ids)
+    previous_credit += loose_credit if loose_credit > 0 else zero
+    labels = {}
+    for aid in previous_ids:
+        rec = info.get(aid)
+        if rec:
+            e = next((x for x in student_eas if x.id == rec[0]), None)
+            t = ctx['terms'].get(e.academic_term_id) if e else None
+            if t is not None:
+                labels[aid] = '%s %s' % (t.year_name or '', t.semester or '')
+    by_term = {}
+    for k in previous_ids:
+        d = previous_per.get(k, zero)
+        if d > 0:
+            key = labels.get(k) or 'Earlier charges (no term recorded)'
+            by_term[key] = by_term.get(key, zero) + d
+    held_pending = held if ea is None else zero
+    held_unapplied = held if ea is not None else zero
+    remaining = money(term_due + previous)
+    unapplied_credit = money(term_excess + previous_credit + other_term_held + max(held_unapplied, zero))
+    if ea is None:
+        pay_status = ASSESSMENT_NOT_GENERATED
+    elif remaining <= 0 and total > 0:
+        pay_status = 'Fully Paid'
+    elif payments + discounts + waivers > 0:
+        pay_status = 'Partially Paid'
+    elif total == 0:
+        pay_status = 'No Fees Assessed'
+    else:
+        pay_status = 'Unpaid'
+    ver_status = 'For Verification' if unverified else ('Payment Verified' if verified else None)
+    return {
+        'assessment': ea, 'total_assessment': total, 'previous_balance': previous, 'discounts': discounts,
+        'tuition': breakdown['tuition'], 'other_charges': breakdown['other_charges'],
+        'tuition_items': breakdown['tuition_items'], 'other_items': breakdown['other_items'],
+        'waivers': waivers, 'payments': payments, 'allocated_payments': allocated,
+        'vouchers': vouchers, 'other_discounts': discounts - vouchers,
+        'remaining': remaining, 'payment_status': pay_status,
+        'verification_status': ver_status, 'unverified_count': unverified, 'verified_count': verified,
+        'verified_payments': verified_paid, 'latest_payment': latest, 'term': term,
+        'held_down_payments': held_pending, 'provisional_charges': provisional_total,
+        'assessment_generated': ea is not None,
+        'unapplied_credit': unapplied_credit, 'previous_credit': previous_credit,
+        'other_term_held_down_payments': other_term_held,
+        'previous_by_term': sorted(by_term.items()),
+        'enrollment_paid': payments + held_pending,
+        'exceptions': ctx['exceptions'].get(student_user_id, []),
+    }
+
+
+def summary_bulk(student_user_ids, term_id):
+    """{student_user_id: summary()} for many students with a fixed number of queries."""
+    ids = [int(s) for s in set(student_user_ids or []) if s]
+    if not ids:
+        return {}
+    if not term_id:
+        return {s: summary(s, term_id) for s in ids}
+    ctx = _summary_context(term_id, ids)
+    return {s: _summary_from_context(s, term_id, ctx) for s in ids}
+
+
 def policy_snapshot_bulk(student_user_ids, term_id):
     """The payment facts check_policy() needs, for MANY students with a fixed number of queries.
 
@@ -1230,6 +1488,103 @@ def voucher_quote(applicant_id, term):
         out['message'] = 'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester)
         return out
     out['ok'] = True
+    return out
+
+
+def voucher_quotes_bulk(applicant_ids, term):
+    """voucher_quote() for MANY students with a fixed number of queries (2026-12 perf).
+
+    The voucher page used to run voucher_quote() per Garciano student (~16 queries each:
+    applicant + address + voucher return + assessment + items + amounts + credits + group)."""
+    ids = [int(a) for a in (applicant_ids or []) if a]
+    out = {}
+    if not ids:
+        return out
+
+    def blank():
+        return {'ok': False, 'message': None, 'amount': Decimal('0.00'), 'tuition': Decimal('0.00'),
+                'credits': Decimal('0.00'), 'charge_id': None, 'description': None, 'units': None, 'rate': None,
+                'returned': None}
+
+    if term is None:
+        for a in ids:
+            q = blank()
+            q['message'] = 'Choose an academic term.'
+            out[a] = q
+        return out
+    apps = {r['applicant_id']: dict(r) for r in _q(
+        "SELECT applicant_id, student_user_id, permanent_address_city_municipality FROM applicants "
+        "WHERE applicant_id IN :ids", ids=ids).mappings()}
+    from website.garciano import address_table_ready, is_garciano
+    addresses = {}
+    if address_table_ready():
+        for r in _q("SELECT applicant_id, city_code, city_name, province_name FROM applicant_addresses "
+                    "WHERE applicant_id IN :ids", ids=ids).mappings():
+            addresses[r['applicant_id']] = dict(r)
+    returned = {}
+    for r in _q("SELECT student_id, id, amount, returned_by, returned_at FROM voucher_returns "
+                "WHERE school_year = :y AND semester = :m AND student_id IN :ids ORDER BY id",
+                y=term.year_name, m=term.semester, ids=ids).mappings():
+        returned.setdefault(r['student_id'], dict(r))
+    suids = {a['student_user_id'] for a in apps.values() if a.get('student_user_id')}
+    eas = {}
+    if suids:
+        for e in EnrollmentAssessment.query.filter(EnrollmentAssessment.academic_term_id == term.id,
+                                                   EnrollmentAssessment.student_user_id.in_(suids)) \
+                .order_by(EnrollmentAssessment.id).all():
+            eas.setdefault(e.student_user_id, e)
+    items = {}
+    if eas:
+        for it in EnrollmentAssessmentItem.query.filter(
+                EnrollmentAssessmentItem.enrollment_assessment_id.in_([e.id for e in eas.values()])) \
+                .order_by(EnrollmentAssessmentItem.id).all():
+            items.setdefault(it.enrollment_assessment_id, []).append(it)
+    tuition_ids = [it.assessment_id for rows in items.values() for it in rows if is_tuition(it.description)]
+    amounts = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE id IN :ids",
+                                             ids=tuition_ids)} if tuition_ids else {}
+    credits = {r[0]: money(r[1]) for r in _q(
+        "SELECT p.assessment_id, COALESCE(SUM(p.amount_paid), 0) FROM payments p "
+        "LEFT JOIN payment_reversals rv ON rv.reversal_payment_id = p.id "
+        "LEFT JOIN payments o ON o.id = rv.payment_id "
+        "WHERE p.assessment_id IN :ids AND COALESCE(o.payment_method, p.payment_method) IN ('Discount', 'Voucher', 'Waiver') "
+        "GROUP BY p.assessment_id", ids=tuition_ids)} if tuition_ids else {}
+
+    for a in ids:
+        q = blank()
+        out[a] = q
+        app = apps.get(a)
+        if not app or not app['student_user_id']:
+            q['message'] = 'Student not found.'
+            continue
+        q['returned'] = returned.get(a)
+        if not is_garciano(app, address=addresses.get(a) or {}):
+            q['message'] = 'Only Garciano students (permanent address in Padre Garcia) receive the voucher.'
+            continue
+        ea = eas.get(app['student_user_id'])
+        if ea is None:
+            q['message'] = 'Not assessed for %s %s yet (the assessment is generated at enrollment).' % (term.year_name, term.semester)
+            continue
+        tu_items = sorted((it for it in items.get(ea.id, []) if is_tuition(it.description)),
+                          key=lambda it: it.id or 0)
+        if not tu_items:
+            q['message'] = 'No Tuition Fee on the %s %s assessment yet (Tuition per Unit).' % (term.year_name, term.semester)
+            continue
+        tids = [it.assessment_id for it in tu_items]
+        q['tuition'] = sum((amounts.get(i, Decimal('0.00')) for i in tids), Decimal('0.00'))
+        q['credits'] = sum((credits.get(i, Decimal('0.00')) for i in tids), Decimal('0.00'))
+        q['amount'] = voucher_amount(q['tuition'], q['credits'])
+        unit = next((it for it in tu_items if it.rate_per_unit is not None), None)
+        if unit is not None:
+            q['units'], q['rate'] = unit.units, money(unit.rate_per_unit)
+        q['charge_id'] = tids[0]
+        q['description'] = '; '.join(it.description for it in tu_items)
+        if q['returned']:
+            q['message'] = 'Voucher already returned for %s %s.' % (term.year_name, term.semester)
+            continue
+        if q['amount'] <= 0:
+            q['message'] = 'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester)
+            continue
+        q['ok'] = True
     return out
 
 
@@ -1735,12 +2090,19 @@ def pick_tuition_rate(rates):
 
 def tuition_rate_for(academic_year, semester, program_id, residency):
     """The active rate (dict) that applies, or None."""
+    cache = _request_cache('tuition_rates')
+    ckey = (academic_year, semester, program_id, residency)
+    if cache is not None and ckey in cache:
+        return cache[ckey]
     rows = [dict(r) for r in _q(
         "SELECT id, academic_year, semester, program_id, residency, rate_per_unit FROM tuition_unit_rates "
         "WHERE is_active = 1 AND residency = :r AND (academic_year IS NULL OR academic_year = :y) "
         "AND (semester IS NULL OR semester = :s) AND (program_id IS NULL OR program_id = :p)",
         r=residency, y=academic_year, s=semester, p=program_id).mappings()]
-    return pick_tuition_rate(rows)
+    rate = pick_tuition_rate(rows)
+    if cache is not None:
+        cache[ckey] = rate
+    return rate
 
 
 def tuition_missing_message(year_name, semester, residency):
@@ -2834,6 +3196,295 @@ def down_payment_status(student_user_id, applicant_id, term):
 
 
 # ---------------------------------------------------------------------------
+# 2026-12 perf: down-payment / policy facts for MANY students at once
+# ---------------------------------------------------------------------------
+
+def _dp_prefetch(term, student_user_ids, with_notes=False):
+    """Every fact required_down_payment / valid_down_payment / check_policy read, for many
+    students, with a fixed number of queries. Mirrors the per-student helpers exactly."""
+    from website.models import (DownPaymentRule as Rule, DownPaymentRequirement as Req, Program,
+                                FinancialException as F)
+    from website.finance.student_assistants import sa_student_ids
+    ids = [int(s) for s in set(student_user_ids or []) if s]
+    out = {'term': term, 'sa_ids': set(), 'rules': [], 'reqs': {}, 'policy': get_policy(),
+           'forms': {}, 'programs': {}, 'latest': {}, 'valid_dp': {}, 'verified': set(),
+           'deferrals': {}, 'checkins': set(), 'clearance': {},
+           'applicants': {}, 'addresses': {}, 'tuition_ea': set(),
+           'student_versions': {}, 'default_versions': {}, 'curriculum_units': {}}
+    if term is None or not ids:
+        return out
+    out['sa_ids'] = sa_student_ids(term.id)
+    out['rules'] = Rule.query.filter_by(is_active=True).order_by(Rule.id).all()
+    out['reqs'] = {r.scope_key: r for r in Req.query.filter_by(academic_term_id=term.id, is_active=True).all()}
+    out['programs'] = {p.program_id: p for p in Program.query.all()}
+    for form in RegistrationForm.query.filter(RegistrationForm.student_user_id.in_(ids),
+                                              RegistrationForm.academic_term_id == term.id) \
+            .order_by(RegistrationForm.id).all():
+        out['forms'].setdefault(form.student_user_id, form)
+    for r in _q("""SELECT a.applicant_id, a.student_user_id, a.program_choice, a.enrollment_year_level,
+                          a.permanent_address_city_municipality, p.program_id, p.title
+                   FROM applicants a LEFT JOIN programs p ON TRIM(p.title) = TRIM(a.program_choice)
+                   WHERE a.student_user_id IN :ids AND a.applicant_id = (
+                       SELECT MAX(a2.applicant_id) FROM applicants a2 WHERE a2.student_user_id = a.student_user_id)""",
+                ids=ids).mappings():
+        out['latest'][r['student_user_id']] = dict(r)
+    if with_notes:
+        # The "note" line under a down payment needs the tuition ceiling: does this student
+        # have a Tuition Fee set up yet? Load the facts it reads once (2026-12 perf).
+        from website.garciano import address_table_ready
+        app_ids = {f.applicant_id for f in out['forms'].values() if f.applicant_id}
+        app_ids |= {r['applicant_id'] for r in out['latest'].values() if r.get('applicant_id')}
+        if app_ids:
+            for r in _q("SELECT applicant_id, permanent_address_city_municipality FROM applicants "
+                        "WHERE applicant_id IN :ids", ids=list(app_ids)).mappings():
+                out['applicants'][r['applicant_id']] = dict(r)
+            if address_table_ready():
+                for r in _q("SELECT applicant_id, city_code, city_name, province_name FROM applicant_addresses "
+                            "WHERE applicant_id IN :ids", ids=list(app_ids)).mappings():
+                    out['addresses'][r['applicant_id']] = dict(r)
+        for r in _q("""SELECT e.student_user_id, i.description
+                       FROM enrollment_assessments e
+                       JOIN enrollment_assessment_items i ON i.enrollment_assessment_id = e.id
+                       WHERE e.academic_term_id = :t AND e.student_user_id IN :ids""",
+                    t=term.id, ids=ids):
+            if is_tuition(r[1]):
+                out['tuition_ea'].add(r[0])
+        # Students with no Reg Form yet: the note needs the estimated regular-load tuition
+        # (student curriculum, else the program's default version, x the matching rate per
+        # unit). Load those facts once here instead of letting tuition_ceiling query per row.
+        no_form = [s for s in ids if s not in out['forms']]
+        if no_form:
+            for r in _q("SELECT student_user_id, curriculum_version_id FROM student_curricula "
+                        "WHERE student_user_id IN :ids AND ended_at IS NULL ORDER BY id", ids=no_form):
+                out['student_versions'][r[0]] = r[1]
+            need_default = [s for s in no_form if s not in out['student_versions']]
+            pids = {out['latest'].get(s, {}).get('program_id') for s in need_default} - {None}
+            if pids:
+                for r in _q("SELECT id, program_id FROM curriculum_versions "
+                            "WHERE program_id IN :ids AND is_default_for_new = 1 ORDER BY id", ids=list(pids)):
+                    out['default_versions'].setdefault(r[1], r[0])
+            vids = set(out['student_versions'].values()) | set(out['default_versions'].values())
+            if vids:
+                for r in _q("SELECT curriculum_version_id, year_level, semester, SUM(units) FROM curriculum_subjects "
+                            "WHERE curriculum_version_id IN :ids "
+                            "GROUP BY curriculum_version_id, year_level, semester", ids=list(vids)):
+                    out['curriculum_units'][(r[0], int(r[1]), int(r[2]))] = Decimal(str(r[3] or 0))
+    for r in _q("""SELECT d.student_user_id, d.payment_id, d.amount, d.status, a.description AS applied_to
+                   FROM down_payments d
+                   LEFT JOIN payment_reversals rv ON rv.payment_id = d.payment_id
+                   LEFT JOIN assessments a ON a.id = d.applied_assessment_id
+                   WHERE d.academic_term_id = :t AND d.student_user_id IN :ids
+                     AND d.status <> 'reversed' AND rv.id IS NULL
+                   ORDER BY d.id""", t=term.id, ids=ids).mappings():
+        out['valid_dp'].setdefault(r['student_user_id'], dict(r))
+    pids = [r['payment_id'] for r in out['valid_dp'].values() if r.get('payment_id')]
+    if pids:
+        out['verified'] = {r[0] for r in _q("SELECT payment_id FROM payment_verifications WHERE payment_id IN :ids",
+                                            ids=pids)}
+    for e in F.query.filter(F.student_user_id.in_(ids), F.academic_term_id == term.id, F.status == 'active',
+                            F.exception_type.in_(DEFERRAL_TYPES)).order_by(F.id).all():
+        out['deferrals'].setdefault(e.student_user_id, {
+            'id': e.id, 'type': e.exception_type, 'label': EXCEPTION_TYPES.get(e.exception_type, e.exception_type),
+            'amount': money(e.amount), 'by': e.authorized_by, 'role': e.authorized_role, 'at': e.approved_at,
+            'period_end': e.period_end, 'reason': e.reason})
+    out['checkins'] = {r[0] for r in _q("SELECT DISTINCT student_user_id FROM enrollment_checkins "
+                                        "WHERE academic_term_id = :t AND active = 1 AND student_user_id IN :ids",
+                                        t=term.id, ids=ids)}
+    for r in _q("SELECT student_user_id, is_approved_by_accounting FROM student_enrollment_records "
+                "WHERE academic_term_id = :t AND student_user_id IN :ids", t=term.id, ids=ids):
+        out['clearance'][r[0]] = bool(r[1])
+    return out
+
+
+def _dp_target_from(suid, term, ctx):
+    form = ctx['forms'].get(suid)
+    if form is not None:
+        prog = ctx['programs'].get(form.program_id)
+        return (term.year_name, term.semester, prog.title if prog else None, YEAR_LABELS.get(form.year_level))
+    row = ctx['latest'].get(suid)
+    if not row:
+        return (term.year_name, term.semester, None, None)
+    return (term.year_name, term.semester, row['title'] or row['program_choice'], row['enrollment_year_level'])
+
+
+def _program_id_from(suid, term, ctx):
+    form = ctx['forms'].get(suid)
+    if form is not None:
+        return form.program_id
+    row = ctx['latest'].get(suid)
+    return row['program_id'] if row else None
+
+
+def _required_dp_from(suid, term, ctx):
+    if suid in ctx['sa_ids']:
+        return {'amount': money(0), 'source': 'student_assistant', 'requirement_id': None, 'rule_id': None}
+    rule = match_down_payment_rule(_dp_target_from(suid, term, ctx), ctx['rules'])
+    if rule is not None:
+        return {'amount': money(rule.amount), 'source': 'rule', 'requirement_id': None, 'rule_id': rule.id}
+    prog = _program_id_from(suid, term, ctx)
+    for key, label in (('student:%s' % suid, 'student'), ('program:%s' % prog, 'program'), ('term', 'term')):
+        r = ctx['reqs'].get(key)
+        if r is not None:
+            return {'amount': money(r.amount), 'source': label, 'requirement_id': r.id, 'rule_id': None}
+    pol = ctx['policy']
+    if pol['min_down_payment'] is not None:
+        return {'amount': pol['min_down_payment'], 'source': 'policy', 'requirement_id': None, 'rule_id': None}
+    return None
+
+
+def _dp_applicant_residency(applicant_id, ctx):
+    """residency_of(applicant) from the prefetched applicant/address rows."""
+    from website.garciano import is_garciano
+    return 'resident' if is_garciano(ctx['applicants'].get(applicant_id) or {},
+                                     address=ctx['addresses'].get(applicant_id) or {}) else 'non_resident'
+
+
+def _dp_residency(suid, form, ctx):
+    """residency_of(form.applicant) from the prefetched applicant/address rows."""
+    return _dp_applicant_residency(form.applicant_id, ctx)
+
+
+def _estimated_unit_tuition_from(suid, term, ctx, row):
+    """estimated_unit_tuition() for a student with no Reg Form, from prefetched facts."""
+    from website.sections.year_rules import year_number
+    from website.sections.progression import sem_code
+    pid = row.get('program_id')
+    if not pid:
+        return None
+    res = _dp_applicant_residency(row['applicant_id'], ctx)
+    rate = tuition_rate_for(term.year_name, term.semester, pid, res)
+    year, sem = year_number(row['enrollment_year_level']), sem_code(term.semester)
+    if rate is None or not year or not sem:
+        return None
+    vid = ctx['student_versions'].get(suid) or ctx['default_versions'].get(pid)
+    if vid is None:
+        return None
+    units = ctx['curriculum_units'].get((vid, int(year), int(sem)))
+    if not units:
+        return None
+    return unit_tuition_amount(units, rate['rate_per_unit'])
+
+
+def _dp_note_from(suid, applicant_id, term, ctx, status):
+    """down_payment_note() from the prefetched facts (2026-12 perf).
+
+    The note only says whether a Tuition Fee is set up: the term assessment's tuition item,
+    else the registration form's units x rate, else Accounting's matching tuition fee rules.
+    Anything else falls back to the exact per-student helper."""
+    if status == 'applied':
+        return 'Deducted from Tuition Fee.'
+    if term is None:
+        return DOWN_PAYMENT_DEDUCTIBLE
+    if suid in ctx.get('tuition_ea', set()):
+        return DOWN_PAYMENT_DEDUCTIBLE
+    form = ctx['forms'].get(suid)
+    if form is not None:
+        res = _dp_residency(suid, form, ctx)
+        units = Decimal(str(form.total_units or 0))
+        rate = tuition_rate_for(term.year_name, term.semester, form.program_id, res)
+        if rate is not None and units > 0:
+            return DOWN_PAYMENT_DEDUCTIBLE
+        prog = ctx['programs'].get(form.program_id)
+        rules = fee_rules_for(term.semester, prog.title if prog else None, YEAR_LABELS.get(form.year_level),
+                              res == 'resident', academic_year=term.year_name)
+        tuition = sum((money(r['amount']) for r in rules if is_tuition(r['description'])), Decimal('0.00'))
+        return DOWN_PAYMENT_DEDUCTIBLE if tuition > 0 else TUITION_NOT_SET
+    row = ctx['latest'].get(suid)
+    if row is not None and row.get('applicant_id') == applicant_id:
+        if _estimated_unit_tuition_from(suid, term, ctx, row) is not None:
+            return DOWN_PAYMENT_DEDUCTIBLE
+        from website.sections.year_rules import year_number
+        res = _dp_applicant_residency(applicant_id, ctx)
+        rules = fee_rules_for(term.semester, row['program_choice'],
+                              YEAR_LABELS.get(year_number(row['enrollment_year_level'])),
+                              res == 'resident', academic_year=term.year_name)
+        tuition = sum((money(r['amount']) for r in rules if is_tuition(r['description'])), Decimal('0.00'))
+        return DOWN_PAYMENT_DEDUCTIBLE if tuition > 0 else TUITION_NOT_SET
+    ceiling, _ = tuition_ceiling(suid, applicant_id, term)
+    return DOWN_PAYMENT_DEDUCTIBLE if ceiling is not None else TUITION_NOT_SET
+
+
+def _down_payment_status_from(suid, applicant_id, term, ctx, req=None, with_note=True, note=None):
+    req = req if req is not None else _required_dp_from(suid, term, ctx)
+    dp = ctx['valid_dp'].get(suid)
+    paid = money(dp['amount']) if dp else money(0)
+    return {
+        'description': down_payment_description(term.year_name, term.semester),
+        'required': req['amount'] if req else None, 'required_source': req['source'] if req else None,
+        'paid': paid, 'payment': dp,
+        'status': DOWN_PAYMENT_STATUS.get(dp['status']) if dp else ('Not yet paid' if req else 'No down payment required'),
+        'note': note if note is not None else (down_payment_note(suid, applicant_id, term, dp['status'] if dp else None) if with_note else None),
+        'still_to_pay': max(req['amount'] - paid, money(0)) if req else None,
+        'verified': bool(dp and dp['payment_id'] in ctx['verified']),
+    }
+
+
+def _check_policy_from(s, suid, term_id, term, ctx, req=None, deferral=None):
+    pol = ctx['policy']
+    deferral = deferral if deferral is not None else ctx['deferrals'].get(suid)
+    dp_rule = req if req is not None else _required_dp_from(suid, term, ctx)
+
+    def deferred(why):
+        if deferral is None:
+            return False, why
+        return True, '%s: %s #%s authorized by %s (not a payment).' % (why.rstrip('.'), deferral['label'], deferral['id'], deferral['by'])
+    if dp_rule is not None and dp_rule.get('source') == 'student_assistant':
+        return True, SA_POLICY_MESSAGE
+    if dp_rule is not None and dp_rule.get('source') == 'rule':
+        counted = s.get('enrollment_paid', s['payments']) + s['discounts']
+        ok = counted >= dp_rule['amount']
+        why = f'{peso(counted)} paid of the {peso(dp_rule["amount"])} down payment.'
+        return (True, why) if ok else deferred(why)
+    if pol['mode'] == 'clearance':
+        ok = ctx['clearance'].get(suid, False)
+        return ok, ('Accounting has cleared the student.' if ok else 'Waiting for accounting clearance.')
+    counted = s['verified_payments'] if pol['require_verification'] else s.get('enrollment_paid', s['payments'])
+    note = ' (verified payments only)' if pol['require_verification'] else ''
+    if s['assessment'] is None and pol['mode'] == 'full':
+        return deferred(ASSESSMENT_NOT_GENERATED + ': the official assessment is generated at enrollment, so the '
+                        '"Full payment" policy cannot be met before it. Accounting should switch the enrollment '
+                        'payment policy to "Minimum down payment".')
+    if pol['mode'] == 'full':
+        left = max(s['total_assessment'] + s['previous_balance'] - s['discounts'] - counted, money(0))
+        return (True, f'Fully paid{note}.') if left <= 0 else deferred(f'{peso(left)} still to pay{note}.')
+    if pol['mode'] == 'partial':
+        return (True, f'Payment received{note}.') if counted > 0 else deferred(f'No payment yet{note}.')
+    req2 = req if req is not None else _required_dp_from(suid, term, ctx)
+    if req2 is None:
+        return deferred('The required down payment is not configured for this term.')
+    ok = counted + s['discounts'] >= req2['amount']
+    why = f'{peso(counted + s["discounts"])} paid of the {peso(req2["amount"])} down payment{note}.'
+    return (True, why) if ok else deferred(why)
+
+
+def pending_down_payment_rows(term, q=''):
+    """Students enrolling in the term whose required down payment is not (fully) received.
+
+    2026-12 perf: the route called required_down_payment / valid_down_payment / down_payment_note
+    per student (~27 queries per row). The facts are prefetched once here."""
+    from website.models import Applicant
+    apps = Applicant.query.filter(Applicant.application_status == 'Enrolling',
+                                  Applicant.student_user_id.isnot(None)) \
+        .order_by(Applicant.last_name, Applicant.first_name).all()
+    ctx = _dp_prefetch(term, {a.student_user_id for a in apps}, with_notes=True)
+    rows = []
+    for a in apps:
+        suid = a.student_user_id
+        if suid in ctx['sa_ids'] or suid in ctx['checkins']:
+            continue
+        if q and q not in ' '.join(str(x or '') for x in (a.last_name, a.first_name, a.old_student_id, a.control_number)).lower():
+            continue
+        req = _required_dp_from(suid, term, ctx)
+        raw = ctx['valid_dp'].get(suid)
+        note = _dp_note_from(suid, a.applicant_id, term, ctx, raw['status'] if raw else None)
+        dp = _down_payment_status_from(suid, a.applicant_id, term, ctx, req, with_note=False, note=note)
+        if dp['payment'] is not None and (dp['still_to_pay'] in (None, 0)):
+            continue
+        rows.append({'a': a, 'dp': dp, 'deferral': ctx['deferrals'].get(suid)})
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # 2026-12 (master prompt phase 11): financial exceptions
 # ---------------------------------------------------------------------------
 
@@ -3098,14 +3749,22 @@ def save_reconciliation(actor, collection_date, cashier_username, counted_cash, 
 
 
 def term_balance_rows(term_id):
-    """summary() of every student with an official assessment or an enrollment form in the term."""
+    """summary() of every student with an official assessment or an enrollment form in the term.
+
+    2026-12 perf: summary() was run once per student (~14 queries each). The facts are now
+    prefetched once and the summaries computed in memory (summary_bulk)."""
     from website.models import Applicant
     sids = {r[0]: r[1] for r in _q("SELECT student_user_id, applicant_id FROM enrollment_assessments WHERE academic_term_id = :t", t=term_id)}
     for r in _q("SELECT student_user_id, applicant_id FROM registration_forms WHERE academic_term_id = :t", t=term_id):
         sids.setdefault(r[0], r[1])
-    out = []
-    for sid, aid in sids.items():
-        out.append({'applicant': db.session.get(Applicant, aid), 's': summary(sid, term_id)})
+    if not sids:
+        return []
+    summaries = summary_bulk(list(sids), term_id)
+    apps = {a.applicant_id: a for a in Applicant.query.filter(
+        Applicant.applicant_id.in_(list(sids.values()))).all()}
+    out = [{'applicant': apps.get(aid), 's': summaries.get(sid) or summary(sid, term_id)}
+           for sid, aid in sids.items()]
+    out = [r for r in out if r['applicant'] is not None]
     out.sort(key=lambda r: ((r['applicant'].last_name or '').lower(), (r['applicant'].first_name or '').lower()))
     return out
 

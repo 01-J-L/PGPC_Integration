@@ -57,38 +57,55 @@ def index():
         # enrolling (registration form for the term, no assessment yet) are listed too, so
         # Accounting can see their down payment and give clearance before enrollment.
         from website.models import RegistrationForm
-        entries = [(ea.student_user_id, ea.applicant_id, ea, ea.registration_form)
+        forms = RegistrationForm.query.filter_by(academic_term_id=term_id).all()
+        forms_by_suid = {f.student_user_id: f for f in forms}
+        entries = [(ea.student_user_id, ea.applicant_id, ea, forms_by_suid.get(ea.student_user_id))
                    for ea in EnrollmentAssessment.query.filter_by(academic_term_id=term_id).all()]
         assessed = {e[0] for e in entries}
         entries += [(f.student_user_id, f.applicant_id, None, f)
-                    for f in RegistrationForm.query.filter_by(academic_term_id=term_id).all()
-                    if f.student_user_id not in assessed]
+                    for f in forms if f.student_user_id not in assessed]
+        # 2026-12 perf: one prefetch for the whole page instead of ~54 queries per student.
+        term_obj = db.session.get(AcademicTerm, term_id)
+        suids = [e[0] for e in entries]
+        summaries = service.summary_bulk(suids, term_id)
+        dp_ctx = service._dp_prefetch(term_obj, suids)
+        applicants = {a.applicant_id: a for a in Applicant.query.filter(
+            Applicant.applicant_id.in_([e[1] for e in entries])).all()} if entries else {}
         for suid, aid, ea, form in entries:
-            s = service.summary(suid, term_id)
-            ok, why = service.check_policy(suid, term_id, s)
+            s = summaries.get(suid) or service.summary(suid, term_id)
+            req = service._required_dp_from(suid, term_obj, dp_ctx) if term_obj else None
+            dp = service._down_payment_status_from(suid, aid, term_obj, dp_ctx, req, with_note=False) if term_obj else None
+            ok, why = service._check_policy_from(s, suid, term_id, term_obj, dp_ctx, req=req)
             label = s['verification_status'] if status in ('For Verification', 'Payment Verified') else s['payment_status']
             if status and label != status:
                 continue
-            term_obj = db.session.get(AcademicTerm, term_id)
-            rows.append({'ea': ea, 'form': form, 'applicant_id': aid, 'applicant': db.session.get(Applicant, aid), 's': s,
-                         'dp': service.down_payment_status(suid, aid, term_obj) if term_obj else None,
-                         'policy_ok': ok, 'policy_why': why,
-                         'cleared': _cleared(suid, term_id), 'checked_in': is_checked_in(suid, term_id)})
+            rows.append({'ea': ea, 'form': form, 'applicant_id': aid, 'applicant': applicants.get(aid), 's': s,
+                         'dp': dp, 'policy_ok': ok, 'policy_why': why,
+                         'cleared': dp_ctx['clearance'].get(suid, False),
+                         'checked_in': suid in dp_ctx['checkins']})
         rows.sort(key=lambda r: ((r['applicant'].last_name or '').lower(), (r['applicant'].first_name or '').lower()))
     # down payments of the term that are not yet on a charge (the student may have no assessment yet)
     down = []
     if term_id:
         from website.models import DownPayment
-        for dp in DownPayment.query.filter_by(academic_term_id=term_id, status='held').order_by(DownPayment.id).all():
-            p = db.session.execute(text(
+        held = DownPayment.query.filter_by(academic_term_id=term_id, status='held').order_by(DownPayment.id).all()
+        if held:
+            # 2026-12 perf: one query for the payments and one for the applicants, instead of
+            # a payment + term + applicant query per held down payment.
+            pays = {r['id']: dict(r) for r in service._q(
                 "SELECT p.id, p.amount_paid, p.payment_date, p.receipt_number, p.cashier_username, pv.verified_by, "
                 "(pr.id IS NOT NULL) AS reversed FROM payments p LEFT JOIN payment_verifications pv ON pv.payment_id = p.id "
-                "LEFT JOIN payment_reversals pr ON pr.payment_id = p.id WHERE p.id = :p"), {'p': dp.payment_id}).mappings().first()
-            if p and not p['reversed']:
-                t = db.session.get(AcademicTerm, dp.academic_term_id)
-                down.append({'dp': dp, 'p': p, 'applicant': db.session.get(Applicant, dp.applicant_id),
-                             'description': service.down_payment_description(t.year_name, t.semester),
-                             'note': service.down_payment_note(dp.student_user_id, dp.applicant_id, t, dp.status)})
+                "LEFT JOIN payment_reversals pr ON pr.payment_id = p.id WHERE p.id IN :ids",
+                ids=[dp.payment_id for dp in held]).mappings()}
+            term_obj = db.session.get(AcademicTerm, term_id)
+            apps = {a.applicant_id: a for a in Applicant.query.filter(
+                Applicant.applicant_id.in_({dp.applicant_id for dp in held})).all()}
+            for dp in held:
+                p = pays.get(dp.payment_id)
+                if p and not p['reversed']:
+                    down.append({'dp': dp, 'p': p, 'applicant': apps.get(dp.applicant_id),
+                                 'description': service.down_payment_description(term_obj.year_name, term_obj.semester),
+                                 'note': service.down_payment_note(dp.student_user_id, dp.applicant_id, term_obj, dp.status)})
     base = 'admin_base.html' if role == 'admin' else 'accounting_base.html'
     return render_template('finance/index.html', rows=rows, terms=terms, term_id=term_id, status=status,
                            policy=service.get_policy(), modes=service.SELECTABLE_POLICY_MODES, base_template=base,
@@ -536,21 +553,9 @@ def pending_down_payments():
     q = (request.args.get('q') or '').strip().lower()
     rows = []
     if term is not None:
-        apps = Applicant.query.filter(Applicant.application_status == 'Enrolling', Applicant.student_user_id.isnot(None)) \
-            .order_by(Applicant.last_name, Applicant.first_name).all()
-        from website.finance.student_assistants import sa_student_ids
-        sa_ids = sa_student_ids(term.id)              # 2026-12-D (F8): no down payment for an SA
-        for a in apps:
-            if a.student_user_id in sa_ids:
-                continue
-            if is_checked_in(a.student_user_id, term.id):
-                continue
-            if q and q not in ' '.join(str(x or '') for x in (a.last_name, a.first_name, a.old_student_id, a.control_number)).lower():
-                continue
-            dp = service.down_payment_status(a.student_user_id, a.applicant_id, term)
-            if dp['payment'] is not None and (dp['still_to_pay'] in (None, 0)):
-                continue
-            rows.append({'a': a, 'dp': dp, 'deferral': service.active_deferral(a.student_user_id, term.id)})
+        # 2026-12 perf: pending_down_payment_rows() prefetches the down-payment facts once
+        # instead of running ~27 queries per student.
+        rows = service.pending_down_payment_rows(term, q)
     return render_template('finance/pending_down_payments.html', rows=rows, terms=_terms(), term_id=term_id, term=term, q=q,
                            base_template=_base(), active_page='pending_down_payments')
 

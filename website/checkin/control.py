@@ -168,7 +168,13 @@ def issued(term_id=None, search=None, limit=500):
             db.or_(ControlNumber.number.like(like), Applicant.last_name.like(like), Applicant.first_name.like(like),
                    Applicant.old_student_id.like(like)))
     rows = q.order_by(ControlNumber.sequence_id.desc(), ControlNumber.seq.desc()).limit(limit).all()
-    return [{'cn': r, 'applicant': db.session.get(Applicant, r.applicant_id),
-             'active': EnrollmentCheckin.query.filter_by(student_user_id=r.student_user_id,
-                                                         academic_term_id=r.academic_term_id, active=True).first() is not None}
+    # 2026-12 perf: one query for the applicants and one for the active check-ins, instead of
+    # two queries per issued number.
+    aids = {r.applicant_id for r in rows}
+    apps = {a.applicant_id: a for a in Applicant.query.filter(Applicant.applicant_id.in_(aids)).all()} if aids else {}
+    suids = {r.student_user_id for r in rows}
+    active = {(c.student_user_id, c.academic_term_id) for c in EnrollmentCheckin.query.filter(
+        EnrollmentCheckin.student_user_id.in_(suids), EnrollmentCheckin.active == True).all()} if suids else set()  # noqa: E712
+    return [{'cn': r, 'applicant': apps.get(r.applicant_id),
+             'active': (r.student_user_id, r.academic_term_id) in active}
             for r in rows]

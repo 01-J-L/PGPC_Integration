@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 
+from sqlalchemy import text
+
 from website import db
 from website.models import AcademicTerm
 from website.curriculum.service import Actor
@@ -273,8 +275,15 @@ def control_numbers():
     active = service.active_term()
     missing = 0
     if active:
-        missing = sum(1 for ci in service.EnrollmentCheckin.query.filter_by(academic_term_id=active.id, active=True).all()
-                      if control.for_student_term(ci.student_user_id, active.id) is None)
+        # 2026-12 perf: one query for the check-ins and one for the numbers already issued,
+        # instead of control.for_student_term() per checked-in student.
+        checked = {r[0] for r in db.session.execute(
+            text("SELECT student_user_id FROM enrollment_checkins WHERE academic_term_id = :t AND active = 1"),
+            {'t': active.id})}
+        issued = {r[0] for r in db.session.execute(
+            text("SELECT student_user_id FROM control_numbers WHERE academic_term_id = :t"),
+            {'t': active.id})} if checked else set()
+        missing = len(checked - issued)
     return render_template('checkin/control_numbers.html', sequences=control.sequences(),
                            rows=control.issued(term_id, search), terms=terms, term_id=term_id, q=search,
                            active=active, missing=missing, school_years=sorted({t.year_name for t in terms}, reverse=True),

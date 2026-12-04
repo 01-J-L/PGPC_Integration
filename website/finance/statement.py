@@ -141,7 +141,7 @@ def payment_status(t):
 def _charges(applicant_ids):
     if not applicant_ids:
         return []
-    stmt = text("SELECT id, description, total_amount, created_at FROM assessments WHERE student_id IN :aids "
+    stmt = text("SELECT id, student_id, description, total_amount, created_at FROM assessments WHERE student_id IN :aids "
                 "ORDER BY created_at, id").bindparams(bindparam('aids', expanding=True))
     return [dict(r) for r in db.session.execute(stmt, {'aids': list(applicant_ids)}).mappings()]
 
@@ -198,12 +198,36 @@ def applicant_ids_for(student):
 
 
 def statements(filters):
-    """[(student, totals)] for the list page, after the payment-status filter."""
+    """[(student, totals)] for the list page, after the payment-status filter.
+
+    2026-12 perf: the page used to run ~5 queries per student (applicant ids, charges,
+    payments). The charges and payments of every listed student are loaded once here."""
     df, dt = parse_date(filters.get('date_from')), parse_date(filters.get('date_to'))
     want = filters.get('payment_status') or ''
+    students = search_students(filters)
+    if not students:
+        return []
+    suids = [st['student_user_id'] for st in students if st.get('student_user_id')]
+    ids_by_suid = {}
+    if suids:
+        stmt = text("SELECT student_user_id, applicant_id FROM applicants WHERE student_user_id IN :s") \
+            .bindparams(bindparam('s', expanding=True))
+        for r in db.session.execute(stmt, {'s': suids}).mappings():
+            ids_by_suid.setdefault(r['student_user_id'], []).append(r['applicant_id'])
+    all_ids = set()
+    for st in students:
+        st['_applicant_ids'] = ids_by_suid.get(st.get('student_user_id')) or [st['applicant_id']]
+        all_ids.update(st['_applicant_ids'])
+    charges_by, payments_by = {}, {}
+    for c in _charges(sorted(all_ids)):
+        charges_by.setdefault(c['student_id'], []).append(c)
+    for p in payment_rows(sorted(all_ids)):
+        payments_by.setdefault(p['student_id'], []).append(p)
     rows = []
-    for st in search_students(filters):
-        t = student_statement(applicant_ids_for(st), df, dt)
+    for st in students:
+        ids = st['_applicant_ids']
+        t = summarize(build_entries([c for aid in ids for c in charges_by.get(aid, [])],
+                                    [p for aid in ids for p in payments_by.get(aid, [])]), df, dt)
         if want and t['status'] != want:
             continue
         if (df or dt) and not t['lines'] and t['previous_balance'] == 0:

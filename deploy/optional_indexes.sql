@@ -42,6 +42,22 @@ CREATE INDEX ix_assessments_student_totals ON assessments (student_id, balance, 
 -- little; fixing it would mean changing the query (not done: behaviour must stay identical).
 
 -- -----------------------------------------------------------------------------
+-- 2026-12 finance/check-in list batching. The pages now filter a whole term in ONE query
+-- (WHERE academic_term_id = ...). The term column is already indexed on these tables (the
+-- foreign keys); these two composites also cover the status/active filter and the
+-- student_user_id the page reads, so the lookup is answered from the index alone.
+-- Add only if EXPLAIN shows the single-column term index still reading many rows.
+-- -----------------------------------------------------------------------------
+
+-- 4) Pending Down Payments / Control Numbers: the ACTIVE check-ins of a term.
+CREATE INDEX ix_enrollment_checkins_term_active ON enrollment_checkins (academic_term_id, active, student_user_id);
+-- Rollback: DROP INDEX ix_enrollment_checkins_term_active ON enrollment_checkins;
+
+-- 5) Pending Down Payments / finance index: the HELD down payments of a term.
+CREATE INDEX ix_down_payments_term_status ON down_payments (academic_term_id, status, student_user_id);
+-- Rollback: DROP INDEX ix_down_payments_term_status ON down_payments;
+
+-- -----------------------------------------------------------------------------
 -- How to check on the CLONE before and after (look at the "key" and "rows" columns):
 --   EXPLAIN SELECT a.applicant_id FROM applicants a WHERE a.academic_year = '2026-2027'
 --           ORDER BY a.submitted_at DESC;

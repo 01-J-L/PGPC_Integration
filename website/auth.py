@@ -3112,7 +3112,7 @@ def return_voucher():
         from website.finance import service as _fin
         from website.models import AcademicTerm as _Term
         term_obj = _Term.query.filter_by(year_name=school_year, semester=semester).first() if school_year and semester else None
-        quotes = {s['id']: _fin.voucher_quote(s['id'], term_obj) for s in final_list} if term_obj else {}
+        quotes = _fin.voucher_quotes_bulk([s['id'] for s in final_list], term_obj) if term_obj else {}
 
         # Fetch all school years for dropdown
         all_sy = _get_all_school_years()
