@@ -776,6 +776,7 @@ def _approval_context(term, apps):
         'items': {}, 'control_numbers': {}, 'sa_ids': set(), 'rules': [],
         'dp_reqs': {}, 'down_payments': {}, 'deferrals': {}, 'clearance': {}, 'snapshots': {},
         'programs': {}, 'program_by_title': {}, 'latest_applicants': {},
+        'sections': {}, 'overrides': {},
     }
     programs = Program.query.all()
     ctx['programs'] = {p.program_id: p for p in programs}
@@ -787,11 +788,20 @@ def _approval_context(term, apps):
             RegistrationForm.student_user_id.in_(suids),
             RegistrationForm.academic_term_id == term.id).order_by(RegistrationForm.id):
         ctx['forms'].setdefault(form.student_user_id, form)
+    # the queue's pre-flight check reads the form's home section: load them with the forms
+    sids = {f.section_id for f in ctx['forms'].values() if f.section_id}
+    if sids:
+        ctx['sections'] = {s.id: s for s in Section.query.filter(Section.id.in_(sids))}
     for ci in EnrollmentCheckin.query.filter(
             EnrollmentCheckin.student_user_id.in_(suids),
             EnrollmentCheckin.academic_term_id == term.id,
             EnrollmentCheckin.active.is_(True)).order_by(EnrollmentCheckin.id):
         ctx['checkins'].setdefault(ci.student_user_id, ci)
+    if ctx['checkins']:
+        for o in EnrollmentOverride.query.filter(
+                EnrollmentOverride.checkin_id.in_([ci.id for ci in ctx['checkins'].values()])) \
+                .order_by(EnrollmentOverride.id):
+            ctx['overrides'].setdefault(o.checkin_id, o)
     ctx['checked_before'] = {r[0] for r in db.session.query(EnrollmentCheckin.student_user_id).filter(
         EnrollmentCheckin.student_user_id.in_(suids),
         EnrollmentCheckin.active.is_(True),
@@ -1124,39 +1134,96 @@ def filter_option_rows():
                                                               Applicant.student_user_id.isnot(None)).all()]
 
 
-def queue(term, only=None, role=None, search=None, filters=None, include_eligible=False):
+def _queue_row(applicant, ctx, role):
+    """One queue row built from the prefetched context (same dicts checklist() returns)."""
+    suid = applicant.student_user_id
+    kind = _approval_kind(applicant, ctx)
+    needs_dp = any(r.kind == 'down_payment' for r in ctx['requirements']
+                   if r.applies_to == 'all' or r.applies_to == kind)
+    needs_policy = any(r.kind == 'payment' for r in ctx['requirements']
+                       if r.applies_to == 'all' or r.applies_to == kind)
+    dp_rule = _approval_dp_rule(applicant, ctx) if (needs_dp or needs_policy) else None
+    dp_state = _approval_dp_state(applicant, ctx, dp_rule) if needs_dp else None
+    policy_ok, policy_why = _approval_policy(applicant, ctx, dp_rule) if needs_policy else (False, '')
+    items = _approval_items(applicant, ctx, role, kind, dp_state, policy_ok, policy_why)
+    ci, form = ctx['checkins'].get(suid), ctx['forms'].get(suid)
+    blockers = [i['req'].label for i in items if i['required'] and not i['met']]
+    preflight = [] if ci is not None else checkin_blockers(applicant, ctx['term'], form)
+    blockers.extend(preflight)
+    return {
+        'applicant': applicant,
+        'cl': {'items': items, 'ready': not blockers, 'blockers': blockers, 'preflight': preflight,
+               'checkin': ci, 'history': [], 'override': ctx['overrides'].get(ci.id) if ci else None,
+               'form': form, 'summary': None, 'policy': ctx['policy'], 'policy_ok': policy_ok,
+               'policy_why': policy_why, 'control_number': ctx['control_numbers'].get(suid), 'kind': kind},
+        'checkin': ci,
+        'done': sum(1 for i in items if i['met']),
+        'total': len(items),
+    }
+
+
+def fill_queue_summaries(rows, term_id):
+    """Load the balance of the rows about to be displayed (the queue page shows one page).
+
+    2026-12 perf: the balance is not used to filter or sort the queue, so only the visible
+    rows run finance.summary() instead of every student of the term."""
+    from website.finance import service as finance
+    for r in rows:
+        if r['cl'].get('summary') is None:
+            r['cl']['summary'] = finance.summary(r['applicant'].student_user_id, term_id)
+    return rows
+
+
+def queue(term, only=None, role=None, search=None, filters=None, include_eligible=False, light=False):
     """Students enrolling in (or checked in for) the term, with checklist progress.
     2026-11 audit (3.3): `filters` adds program / year level / academic year / semester /
-    enrollment status / checklist status / student type / search, combined with AND."""
+    enrollment status / checklist status / student type / search, combined with AND.
+
+    2026-12 perf: the page used to run the full checklist() - and finance.summary() - once per
+    student before paginating (~38 queries per row, 14,256 queries for 372 rows). The facts are
+    now prefetched once and the rows built in memory; `light=True` (the page) also leaves the
+    balance out until the displayed rows are known (fill_queue_summaries)."""
     from website.checkin import filters as F
+    if term is None:
+        return []
     f = dict(filters or {})
     if only and not f.get('checklist_status'):
         f['checklist_status'] = only
     if search and not f.get('q'):
         f['q'] = search
     pre = {k: f.get(k) for k in ('program', 'year_level', 'academic_year', 'semester', 'section', 'enrollment_status', 'q')}
-    rows = []
     statuses = CHECKIN_STATUSES + ((PRECLEAR_STATUS,) if include_eligible else ())
     apps = Applicant.query.filter(Applicant.application_status.in_(statuses),
                                   Applicant.student_user_id.isnot(None)) \
         .order_by(Applicant.last_name, Applicant.first_name, Applicant.applicant_id.desc()).all()
+    ctx = _approval_context(term, apps)
+    rows = []
     for a in apps:
-        # cheap filters first: no checklist is computed for students filtered out
+        # cheap filters first: no checklist is built for students filtered out
         if any(pre.values()) and not F.row_matches({'applicant': a}, {k: v for k, v in pre.items() if k != 'q'}):
             continue
-        ci = active_checkin(a.student_user_id, term.id)
-        if a.application_status == 'Enrolled' and ci is None and _form(a.student_user_id, term.id) is None:
+        ci, form = ctx['checkins'].get(a.student_user_id), ctx['forms'].get(a.student_user_id)
+        if a.application_status == 'Enrolled' and ci is None and form is None:
             continue          # enrolled in an earlier term and not (yet) enrolling for this one
-        if f.get('student_type') and student_kind(a, term.id) != f['student_type']:
+        kind = _approval_kind(a, ctx)
+        if f.get('student_type') and kind != f['student_type']:
             continue
-        cl = checklist(a, term.id, role)
-        if f.get('q') and not matches_search(a, f['q'], cl['control_number']):
+        if f.get('q') and not matches_search(a, f['q'], ctx['control_numbers'].get(a.student_user_id)):
             continue
-        state = 'checked_in' if ci else ('ready' if cl['ready'] else 'pending')
+        row = _queue_row(a, ctx, role)
+        state = 'checked_in' if ci else ('ready' if row['cl']['ready'] else 'pending')
         if f.get('checklist_status') and state != f['checklist_status']:
             continue
-        rows.append({'applicant': a, 'cl': cl, 'state': state, 'checkin': ci,
-                     'done': sum(1 for i in cl['items'] if i['met']), 'total': len(cl['items'])})
+        row['state'] = state
+        rows.append(row)
+    if light:
+        return rows
+    from website.finance import service as finance
+    for r in rows:
+        r['cl']['summary'] = finance.summary(r['applicant'].student_user_id, term.id)
+        r['cl']['history'] = EnrollmentCheckin.query.filter_by(
+            student_user_id=r['applicant'].student_user_id, academic_term_id=term.id) \
+            .order_by(EnrollmentCheckin.id.desc()).all()
     return rows
 
 

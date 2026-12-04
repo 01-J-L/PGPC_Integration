@@ -50,8 +50,10 @@ def queue():
         return redirect(url_for('auth.admin_login'))
     term = service.active_term()
     f = cfilters.read_filters(request.args)
-    rows = service.queue(term, filters=f) if term else []
+    rows = service.queue(term, filters=f, light=True) if term else []
     page = cfilters.paginate(rows, request.args.get('page'), request.args.get('per_page') or 10)
+    if term:
+        service.fill_queue_summaries(page['rows'], term.id)
     return render_template('checkin/queue.html', rows=page['rows'], page=page, term=term, f=f,
                            state=f['checklist_status'], q=f['q'], opts=cfilters.options(service.filter_option_rows()),
                            active_page='checkin_queue')
