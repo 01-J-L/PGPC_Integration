@@ -164,3 +164,124 @@ def test_empty_state_when_no_line_is_assigned(client, dbx):
     login_as(client, 'osa', name='Osa One')
     html = client.get(APPROVALS).get_data(as_text=True)
     assert 'No checklist line is assigned to' in html
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 perf: the batched approvals read must return exactly what the old
+# per-student queue()/checklist() loop returned (same rows, same line states).
+# ---------------------------------------------------------------------------
+
+def _reference_approvals(term, f, role='accounting', include_eligible=True):
+    """The original approvals_for() loop, kept as the oracle for the batched version."""
+    from website.checkin import service as S
+    from website.checkin import filters as F
+    out = []
+    for r in S.queue(term, role=role, filters={'program': f.get('program')}, include_eligible=include_eligible):
+        if r['state'] == 'checked_in':
+            continue
+        if not F.row_matches({'applicant': r['applicant'], 'cl': r['cl']},
+                             {k: v for k, v in f.items() if k != 'checklist_status'}):
+            continue
+        mine = F.filter_items([i for i in r['cl']['items'] if i['mine']], f.get('approval_status') or '')
+        if mine:
+            out.append({'applicant': r['applicant'], 'items': mine})
+    return out
+
+
+def _snapshot(rows):
+    return [(r['applicant'].applicant_id,
+             [(i['req'].code, i['met'], i['approved'], i['can_act'], i['detail'], i['by']) for i in r['items']])
+            for r in rows]
+
+
+def _compare(app, world, f):
+    from website.checkin import service as S
+
+    def fn():
+        term = S.active_term()
+        got = S.approvals_for('accounting', term, filters=f, include_eligible=True)
+        ref = _reference_approvals(term, f)
+        return _snapshot(got), _snapshot(ref)
+    return run(app, fn)
+
+
+@pytest.mark.parametrize('status', ['pending', 'approved', ''])
+def test_batched_approvals_match_the_per_student_checklist(app, dbx, world, status):
+    set_policy(dbx, 'clearance')
+    s1 = student_in(dbx, world, section='1A')
+    student_in(dbx, world, section='1B')
+    s3 = student_in(dbx, world, section='1A')
+    dbx.x("UPDATE applicants SET application_status='Eligible for Enrollment' WHERE applicant_id=%s",
+          (s3['applicant_id'],))
+    from website.checkin import service as S
+    from website.curriculum.service import Actor
+    run(app, lambda: S.approve_item(Actor('Acct One', 'accounting'), s1['applicant_id'], world['t1'], 'payment'))
+    f = {'program': world['title'], 'approval_status': status}
+    got, ref = _compare(app, world, f)
+    assert got == ref
+    assert got                       # the fixture students are actually on the page
+
+
+def _query_count(app, fn):
+    from sqlalchemy import event
+    from website import db
+    with app.app_context():
+        n = {'q': 0}
+
+        def before(conn, cursor, statement, params, context, executemany):
+            n['q'] += 1
+
+        event.listen(db.engine, 'before_cursor_execute', before)
+        try:
+            fn()
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', before)
+            db.session.remove()
+        return n['q']
+
+
+def test_approvals_query_count_does_not_grow_with_the_number_of_students(app, dbx, world):
+    """The page was 33,280 queries for 247 rows (~51 per student). It must stay flat."""
+    set_policy(dbx, 'clearance')
+    for _ in range(2):
+        student_in(dbx, world, section='1A')
+    from website.checkin import service as S
+    f = {'program': world['title'], 'approval_status': 'pending'}
+    base = _query_count(app, lambda: S.approvals_for('accounting', S.active_term(), filters=f, include_eligible=True))
+    for _ in range(8):
+        student_in(dbx, world, section='1B')
+    more = _query_count(app, lambda: S.approvals_for('accounting', S.active_term(), filters=f, include_eligible=True))
+    assert base < 120
+    assert more - base <= 5, 'per-student queries are back (%d -> %d)' % (base, more)
+
+
+@pytest.mark.parametrize('mode', ['minimum', 'partial'])
+def test_batched_approvals_match_under_a_payment_policy_without_a_rule(app, dbx, world, mode):
+    set_policy(dbx, mode)
+    student_in(dbx, world, section='1A')
+    student_in(dbx, world, section='1B')
+    got, ref = _compare(app, world, {'program': world['title'], 'approval_status': 'pending'})
+    assert got == ref
+    assert got
+
+
+def test_batched_approvals_match_with_a_down_payment_rule(app, dbx, world):
+    """Exercises the 'rule' branch: the payment line is computed from the payments, not clearance."""
+    set_policy(dbx, 'minimum')
+    dbx.x("INSERT INTO down_payment_rules (target_year, semester, course, year_level, amount, is_active) "
+          "VALUES ('All','All',%s,'All',1000,1)", (world['title'],))
+    try:
+        for _ in range(2):
+            student_in(dbx, world, section='1A')
+        from website.checkin import service as S
+        f = {'program': world['title'], 'approval_status': 'pending'}
+        base = _query_count(app, lambda: S.approvals_for('accounting', S.active_term(), filters=f, include_eligible=True))
+        for _ in range(8):
+            student_in(dbx, world, section='1B')
+        more = _query_count(app, lambda: S.approvals_for('accounting', S.active_term(), filters=f, include_eligible=True))
+        assert more - base <= 8, 'per-student queries are back (%d -> %d)' % (base, more)
+        got, ref = _compare(app, world, f)
+        assert got == ref
+        assert got
+    finally:
+        dbx.x("DELETE FROM down_payment_rules WHERE course=%s", (world['title'],))

@@ -793,6 +793,113 @@ def summary(student_user_id, term_id):
     }
 
 
+def policy_snapshot_bulk(student_user_ids, term_id):
+    """The payment facts check_policy() needs, for MANY students with a fixed number of queries.
+
+    Returns {student_user_id: {'enrollment_paid', 'payments', 'discounts', 'verified_payments',
+             'unverified_count', 'has_assessment', 'total_assessment'}}.
+
+    It mirrors summary() for exactly these fields (same payment loop, same provisional-charge
+    cutoff and later-term rule), so list pages do not run the full summary once per student.
+    'full' payment mode also needs the previous balance, which this does not compute: callers
+    fall back to summary() for that (legacy) mode.
+    """
+    ids = [int(s) for s in set(student_user_ids or []) if s]
+    zero = Decimal('0.00')
+    out = {s: {'enrollment_paid': zero, 'payments': zero, 'discounts': zero, 'verified_payments': zero,
+               'unverified_count': 0, 'has_assessment': False, 'total_assessment': zero} for s in ids}
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    if not ids or term is None:
+        return out
+    terms = {t.id: t for t in AcademicTerm.query.all()}
+    term_key = _term_key(term)
+    aids = {}
+    for aid, suid in _q("SELECT applicant_id, student_user_id FROM applicants WHERE student_user_id IN :ids", ids=ids):
+        aids.setdefault(suid, []).append(aid)
+    eas = {}
+    for e in EnrollmentAssessment.query.filter(EnrollmentAssessment.student_user_id.in_(ids)).all():
+        eas.setdefault(e.student_user_id, []).append(e)
+    ea_ids = [e.id for rows in eas.values() for e in rows]
+    items = {}
+    if ea_ids:
+        for eid, aid in _q("SELECT enrollment_assessment_id, assessment_id FROM enrollment_assessment_items "
+                           "WHERE enrollment_assessment_id IN :ids", ids=ea_ids):
+            items.setdefault(eid, []).append(aid)
+    all_aids = [aid for rows in aids.values() for aid in rows]
+    charges = {}
+    if all_aids:
+        for aid, amount, created_at in _q(
+                "SELECT id, total_amount, created_at FROM assessments WHERE student_id IN :ids", ids=all_aids):
+            charges[aid] = {'amount': money(amount), 'created_at': created_at}
+    linked = {aid for group in items.values() for aid in group}
+    aid_to_suid = {aid: suid for suid, rows in aids.items() for aid in rows}
+    by_student = {}
+    for p in payment_rows(all_aids) if all_aids else []:
+        suid = aid_to_suid.get(p['student_id'])
+        if suid is not None:
+            by_student.setdefault(suid, []).append(p)
+    for suid in ids:
+        rec = out[suid]
+        student_eas = eas.get(suid, [])
+        ea = next((e for e in student_eas if e.academic_term_id == term_id), None)
+        rec['has_assessment'] = ea is not None
+        later, newest = set(), True
+        for other in student_eas:
+            if other.academic_term_id == term_id:
+                continue
+            other_term = terms.get(other.academic_term_id)
+            if other_term is not None and _term_key(other_term) > term_key:
+                later |= set(items.get(other.id, []))
+                newest = False
+        current = set(items.get(ea.id, [])) if ea is not None else set()
+        provisional = set()
+        if ea is None and newest:
+            cutoff = term.created_at
+            for other in student_eas:
+                if other.generated_at and (cutoff is None or other.generated_at > cutoff):
+                    cutoff = other.generated_at
+            for aid in aids.get(suid, []):
+                charge = charges.get(aid)
+                if charge is None or aid in linked:
+                    continue
+                if cutoff is None or (charge['created_at'] is not None and charge['created_at'] >= cutoff):
+                    provisional.add(aid)
+        this_term = current | provisional
+        rec['total_assessment'] = money(sum((charges[a]['amount'] for a in current if a in charges), zero))
+        payments = discounts = verified_paid = held = zero
+        unverified = 0
+        for p in by_student.get(suid, []):
+            amt, aid = money(p['amount_paid']), p['assessment_id']
+            if aid in later:
+                continue
+            down_payment_here = aid is None and p['dp_term_id'] is not None
+            if down_payment_here and p['dp_term_id'] != term_id:
+                continue
+            if down_payment_here:
+                held += amt
+            is_credit = p['category_method'] in CREDIT_METHODS
+            if aid is None and not down_payment_here:
+                continue
+            if aid in this_term or down_payment_here:
+                if is_credit:
+                    if p['category_method'] != 'Waiver':
+                        discounts += amt
+                else:
+                    if not (down_payment_here and ea is None):
+                        payments += amt
+                    if amt > 0 and not p['is_reversed']:
+                        if p['verification'] == 'verified':
+                            verified_paid += amt
+                        else:
+                            unverified += 1
+        rec['payments'] = money(payments)
+        rec['discounts'] = money(discounts)
+        rec['enrollment_paid'] = money(payments + (held if ea is None else zero))
+        rec['verified_payments'] = money(verified_paid)
+        rec['unverified_count'] = unverified
+    return out
+
+
 SA_POLICY_MESSAGE = 'Student Assistant this term: no enrollment down payment required.'
 
 
@@ -2557,19 +2664,27 @@ def _dp_rule_matches(rule, year, semester, course, year_level):
             ok(rule.course, course) and ok(rule.year_level, year_level))
 
 
-def matching_down_payment_rule(student_user_id, term):
-    """The most specific ACTIVE down payment rule for this enrollment, or None.
-    More target fields set wins; ties go to the newest rule."""
-    from website.models import DownPaymentRule as R
-    year, semester, course, year_level = _student_dp_target(student_user_id, term)
+def match_down_payment_rule(target, rules):
+    """The most specific rule of `rules` for an (year, semester, course, year_level) target, or None.
+    More target fields set wins; ties go to the newest rule. Pure, so list pages can match
+    hundreds of students against one prefetched rule list instead of querying per student."""
+    year, semester, course, year_level = target
     best, best_score = None, -1
-    for r in R.query.filter_by(is_active=True).order_by(R.id).all():
+    for r in rules:
         if not _dp_rule_matches(r, year, semester, course, year_level):
             continue
         score = _dp_target_specificity(r)
         if score >= best_score:
             best, best_score = r, score
     return best
+
+
+def matching_down_payment_rule(student_user_id, term):
+    """The most specific ACTIVE down payment rule for this enrollment, or None.
+    More target fields set wins; ties go to the newest rule."""
+    from website.models import DownPaymentRule as R
+    target = _student_dp_target(student_user_id, term)
+    return match_down_payment_rule(target, R.query.filter_by(is_active=True).order_by(R.id).all())
 
 
 def required_down_payment(student_user_id, term_id):

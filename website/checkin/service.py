@@ -9,6 +9,7 @@ import json
 from datetime import datetime
 
 from sqlalchemy import text
+from sqlalchemy.orm import joinedload
 
 from website import db
 from website.models import (AcademicTerm, Applicant, RegistrationForm, Section, StudentUser,
@@ -754,28 +755,323 @@ def matches_search(applicant, search, control_number=None):
     return any(q in (h or '').lower() for h in hay)
 
 
+# ---------------------------------------------------------------------------
+# Checklist Approvals: one bulk read of everything the page needs
+# ---------------------------------------------------------------------------
+# The approvals page used to call queue() -> checklist() once per student, and every
+# checklist() ran finance.summary() (~40 queries) even though the page only needs "is the
+# office's line pending?". On the live data that was 33,280 queries / 28 s for 247 rows.
+# These helpers load the same facts with one query per table and build the lines in memory.
+# The review page keeps using checklist(), so its behaviour is untouched.
+
+def _approval_context(term, apps):
+    """Prefetch the per-student data of the approvals page (one query per table)."""
+    from website.finance import service as finance
+    from website.finance.student_assistants import sa_student_ids
+    from website.models import (ControlNumber, DownPaymentRequirement, DownPaymentRule, FinancialException,
+                                Program, StudentUser)
+    ctx = {
+        'term': term, 'policy': finance.get_policy(), 'requirements': requirements(),
+        'forms': {}, 'checkins': {}, 'checked_before': set(), 'student_types': {},
+        'items': {}, 'control_numbers': {}, 'sa_ids': set(), 'rules': [],
+        'dp_reqs': {}, 'down_payments': {}, 'deferrals': {}, 'clearance': {}, 'snapshots': {},
+        'programs': {}, 'program_by_title': {}, 'latest_applicants': {},
+    }
+    programs = Program.query.all()
+    ctx['programs'] = {p.program_id: p for p in programs}
+    ctx['program_by_title'] = {(p.title or '').strip().lower(): p for p in programs}
+    suids = list({a.student_user_id for a in apps if a.student_user_id})
+    if not suids:
+        return ctx
+    for form in RegistrationForm.query.filter(
+            RegistrationForm.student_user_id.in_(suids),
+            RegistrationForm.academic_term_id == term.id).order_by(RegistrationForm.id):
+        ctx['forms'].setdefault(form.student_user_id, form)
+    for ci in EnrollmentCheckin.query.filter(
+            EnrollmentCheckin.student_user_id.in_(suids),
+            EnrollmentCheckin.academic_term_id == term.id,
+            EnrollmentCheckin.active.is_(True)).order_by(EnrollmentCheckin.id):
+        ctx['checkins'].setdefault(ci.student_user_id, ci)
+    ctx['checked_before'] = {r[0] for r in db.session.query(EnrollmentCheckin.student_user_id).filter(
+        EnrollmentCheckin.student_user_id.in_(suids),
+        EnrollmentCheckin.active.is_(True),
+        EnrollmentCheckin.academic_term_id != term.id).distinct()}
+    ctx['student_types'] = {u.id: (u.student_type or '').lower()
+                            for u in StudentUser.query.filter(StudentUser.id.in_(suids))}
+    # student_program_id()/the down-payment rule target read the LATEST application, whatever
+    # its status: one light row per student (ordered ascending, last one wins)
+    for row in finance._q("SELECT student_user_id, program_choice, enrollment_year_level FROM applicants "
+                          "WHERE student_user_id IN :suids ORDER BY applicant_id",
+                          suids=suids).mappings():
+        ctx['latest_applicants'][row['student_user_id']] = dict(row)
+    for item in EnrollmentChecklistItem.query.filter(
+            EnrollmentChecklistItem.student_user_id.in_(suids),
+            EnrollmentChecklistItem.academic_term_id == term.id):
+        ctx['items'][(item.student_user_id, item.requirement_id)] = item
+    for cn in ControlNumber.query.filter(
+            ControlNumber.student_user_id.in_(suids),
+            ControlNumber.academic_term_id == term.id):
+        ctx['control_numbers'][cn.student_user_id] = cn.number
+    ctx['sa_ids'] = sa_student_ids(term.id)
+    # ascending id, like matching_down_payment_rule(), so ties keep the same rule
+    ctx['rules'] = DownPaymentRule.query.filter_by(is_active=True).order_by(DownPaymentRule.id).all()
+    ctx['dp_reqs'] = {r.scope_key: r for r in DownPaymentRequirement.query.filter_by(
+        academic_term_id=term.id, is_active=True).all()}
+    # same rows/filters as finance.valid_down_payment(), first (lowest id) per student
+    for row in finance._q("""
+            SELECT d.student_user_id, d.payment_id, d.amount, d.status,
+                   p.receipt_number, p.payment_date
+            FROM down_payments d
+            LEFT JOIN payment_reversals r ON r.payment_id = d.payment_id
+            LEFT JOIN payments p ON p.id = d.payment_id
+            WHERE d.student_user_id IN :suids AND d.academic_term_id = :t
+              AND d.status <> 'reversed' AND r.id IS NULL
+            ORDER BY d.id""", suids=suids, t=term.id).mappings():
+        ctx['down_payments'].setdefault(row['student_user_id'], dict(row))
+    for e in FinancialException.query.filter(
+            FinancialException.student_user_id.in_(suids),
+            FinancialException.academic_term_id == term.id,
+            FinancialException.status == 'active').order_by(FinancialException.id):
+        if e.exception_type in finance.DEFERRAL_TYPES:
+            ctx['deferrals'].setdefault(e.student_user_id, {
+                'id': e.id, 'type': e.exception_type,
+                'label': finance.EXCEPTION_TYPES.get(e.exception_type, e.exception_type),
+                'amount': finance.money(e.amount), 'by': e.authorized_by, 'role': e.authorized_role,
+                'at': e.approved_at, 'period_end': e.period_end, 'reason': e.reason})
+    if ctx['policy']['mode'] == 'clearance':
+        ctx['clearance'] = {r[0]: bool(r[1]) for r in finance._q(
+            "SELECT student_user_id, is_approved_by_accounting FROM student_enrollment_records "
+            "WHERE academic_term_id = :t AND student_user_id IN :suids", t=term.id, suids=suids)}
+    # money totals are only needed when the policy (or a down-payment rule) is payment-based;
+    # 'full' also needs the previous balance, so that legacy mode still uses summary() per row
+    if ctx['rules'] or ctx['policy']['mode'] in ('minimum', 'partial'):
+        ctx['snapshots'] = finance.policy_snapshot_bulk(suids, term.id)
+    return ctx
+
+
+def _approval_kind(applicant, ctx):
+    """student_kind() without a query per student."""
+    t = (applicant.enrollment_student_type or '').strip().lower()
+    suid = applicant.student_user_id
+    if t == 'new' and suid in ctx['checked_before']:
+        return 'existing'
+    if t in ('new', 'existing'):
+        return t
+    return 'existing' if ctx['student_types'].get(suid) == 'old' else 'new'
+
+
+def _approval_dp_rule(applicant, ctx):
+    """required_down_payment() for one student using the prefetched rules/requirements."""
+    from website.finance import service as finance
+    suid = applicant.student_user_id
+    if suid in ctx['sa_ids']:
+        return {'amount': finance.money(0), 'source': 'student_assistant', 'requirement_id': None, 'rule_id': None}
+    term, form = ctx['term'], ctx['forms'].get(suid)
+    if form is not None:
+        prog = ctx['programs'].get(form.program_id)
+        target = (term.year_name, term.semester, prog.title if prog else None,
+                  finance.YEAR_LABELS.get(form.year_level))
+    else:
+        app = ctx['latest_applicants'].get(suid) or {}
+        choice, year_level = app.get('program_choice'), app.get('enrollment_year_level')
+        prog = ctx['program_by_title'].get((choice or '').strip().lower())
+        target = (term.year_name, term.semester, (prog.title if prog and prog.title else choice), year_level)
+    rule = finance.match_down_payment_rule(target, ctx['rules'])
+    if rule is not None:
+        return {'amount': finance.money(rule.amount), 'source': 'rule', 'requirement_id': None, 'rule_id': rule.id}
+    prog_id = form.program_id if form is not None else (prog.program_id if prog else None)
+    for key, label in (('student:%s' % suid, 'student'), ('program:%s' % prog_id, 'program'), ('term', 'term')):
+        r = ctx['dp_reqs'].get(key)
+        if r is not None:
+            return {'amount': finance.money(r.amount), 'source': label, 'requirement_id': r.id, 'rule_id': None}
+    if ctx['policy']['min_down_payment'] is not None:
+        return {'amount': ctx['policy']['min_down_payment'], 'source': 'policy', 'requirement_id': None, 'rule_id': None}
+    return None
+
+
+def _approval_dp_state(applicant, ctx, req):
+    """down_payment_checklist_state() for one student using the prefetched payments/deferrals."""
+    from website.finance import service as finance
+    out = {'state': 'waiting', 'met': False, 'label': 'Waiting', 'detail': '', 'amount': None, 'required': None,
+           'receipt_number': None, 'payment_date': None, 'payment_id': None, 'deferral': None}
+    out['required'] = finance.money(req['amount']) if req else None
+    if req is not None and req.get('source') == 'student_assistant':
+        out.update(state='waived', met=True, label='Waived (SA)',
+                   detail='Student Assistant this term: no down payment required.')
+        return out
+    dp = ctx['down_payments'].get(applicant.student_user_id)
+    if dp is not None:
+        out.update(amount=finance.money(dp['amount']), payment_id=dp['payment_id'],
+                   receipt_number=dp['receipt_number'], payment_date=dp['payment_date'])
+    paid_enough = dp is not None and (out['required'] is None or out['amount'] >= out['required'])
+    deferral = ctx['deferrals'].get(applicant.student_user_id)
+    when = ''
+    if dp is not None:
+        from website.timeutil import fmt_date
+        when = ' — O.R. %s, %s' % (out['receipt_number'] or 'none', fmt_date(out['payment_date']))
+    if paid_enough:
+        out.update(state='paid', met=True, label='Paid', detail='Paid %s%s' % (finance.peso(out['amount']), when))
+    elif deferral is not None:
+        out.update(state='deferred', met=True, label='Deferred', deferral=deferral,
+                   detail='Deferred (%s #%s) by %s: %s' % (deferral['label'].lower(), deferral['id'],
+                                                           deferral['by'], deferral.get('reason') or ''))
+    elif dp is not None:
+        out.update(state='partial', label='Below minimum',
+                   detail='%s paid of the %s minimum%s' % (finance.peso(out['amount']),
+                                                           finance.peso(out['required']), when))
+    else:
+        out['detail'] = ('Waiting for the down payment (minimum %s).' % finance.peso(out['required'])
+                         if out['required'] else 'Waiting for the down payment.')
+    return out
+
+
+def _approval_policy(applicant, ctx, req):
+    """check_policy() for one student using the batched policy snapshot.
+
+    The legacy 'full' mode also needs the previous balance, so only that mode (or a missing
+    snapshot) falls back to summary()/check_policy() for the row."""
+    from website.finance import service as finance
+    suid, term_id = applicant.student_user_id, ctx['term'].id
+    if req is not None and req.get('source') == 'student_assistant':
+        return True, finance.SA_POLICY_MESSAGE
+    pol = ctx['policy']
+    if pol['mode'] == 'full':
+        return finance.check_policy(suid, term_id, finance.summary(suid, term_id))
+
+    def deferred(why):
+        d = ctx['deferrals'].get(suid)
+        if d is None:
+            return False, why
+        return True, '%s: %s #%s authorized by %s (not a payment).' % (
+            why.rstrip('.'), d['label'], d['id'], d['by'])
+
+    if req is not None and req.get('source') == 'rule':
+        snap = (ctx.get('snapshots') or {}).get(suid)
+        if snap is None:
+            return finance.check_policy(suid, term_id, finance.summary(suid, term_id))
+        counted = snap['enrollment_paid'] + snap['discounts']
+        why = '%s paid of the %s down payment.' % (finance.peso(counted), finance.peso(req['amount']))
+        return (True, why) if counted >= req['amount'] else deferred(why)
+    if pol['mode'] == 'clearance':
+        ok = ctx['clearance'].get(suid, False)
+        return ok, ('Accounting has cleared the student.' if ok else 'Waiting for accounting clearance.')
+    snap = (ctx.get('snapshots') or {}).get(suid)
+    if snap is None:
+        return finance.check_policy(suid, term_id, finance.summary(suid, term_id))
+    counted = snap['verified_payments'] if pol['require_verification'] else snap['enrollment_paid']
+    note = ' (verified payments only)' if pol['require_verification'] else ''
+    if pol['mode'] == 'partial':
+        return (True, 'Payment received%s.' % note) if counted > 0 else deferred('No payment yet%s.' % note)
+    if req is None:
+        return deferred('The required down payment is not configured for this term.')
+    ok = counted + snap['discounts'] >= req['amount']
+    why = '%s paid of the %s down payment%s.' % (finance.peso(counted + snap['discounts']),
+                                                 finance.peso(req['amount']), note)
+    return (True, why) if ok else deferred(why)
+
+
+def _approval_items(applicant, ctx, role, kind, dp_state, policy_ok, policy_why):
+    """The checklist lines of one student (the same dicts checklist() builds)."""
+    suid = applicant.student_user_id
+    form = ctx['forms'].get(suid)
+    pol = ctx['policy']
+    items = []
+    for req in ctx['requirements']:
+        if req.applies_to != 'all' and req.applies_to != kind:
+            continue
+        row = ctx['items'].get((suid, req.id))
+        approved = bool(row and row.status == 'approved')
+        if req.kind == 'regform':
+            met = bool(form and form.status == 'finalized')
+            detail = ('Finalized by %s, %s' % (form.finalized_by, form.finalized_at.strftime('%b %d, %Y %I:%M %p'))
+                      if met and form.finalized_at else
+                      ('Registration form is %s.' % form.status if form else 'No registration form for this term yet.'))
+        elif req.kind == 'payment':
+            met, detail = bool(policy_ok), policy_why
+        elif req.kind == 'down_payment':
+            met, detail = dp_state['met'], dp_state['detail']
+        else:
+            met = approved
+            detail = (row.notes or '') if approved else (
+                'Revoked by %s: %s' % (row.revoked_by, row.revoke_reason)
+                if row and row.status == 'revoked' else 'Waiting for approval.')
+        approvable = req.kind == 'manual' or (req.kind == 'payment' and pol['mode'] == 'clearance')
+        mine = role is not None and role in req.roles and req.kind != 'regform'
+        items.append({
+            'dp': dp_state if req.kind == 'down_payment' else None,
+            'req': req, 'met': met, 'required': req.is_required, 'detail': detail, 'row': row,
+            'approved': approved, 'approvable': approvable, 'mine': mine,
+            'can_act': approvable and mine,
+            'by': row.approved_by if approved else None, 'at': row.approved_at if approved else None,
+        })
+    return items
+
+
 def approvals_for(role, term, search=None, show='pending', filters=None, include_eligible=False):
     """Checklist lines this office may approve, per student enrolling in the term (not yet checked in).
 
     2026-11 audit (2.4 / 3.5): `filters` (website.checkin.filters) narrows the students by
     program, year level, academic year, semester, student type and search text, and the
-    lines by approval status ('' all / pending / approved). They combine with AND."""
+    lines by approval status ('' all / pending / approved). They combine with AND.
+
+    2026-12 perf: the page only needs the office's own lines, so the per-student facts are
+    prefetched once and finance.summary() is called only when the payment policy really
+    depends on money totals. Same rows and same line dicts as before."""
     from website.checkin import filters as F
+    if term is None:
+        return []
+    role = norm_role(role) or None
     f = dict(filters or {})
     if search and not f.get('q'):
         f['q'] = search
     if 'approval_status' not in f or f['approval_status'] is None:
         f['approval_status'] = 'pending' if show == 'pending' else ''
+    statuses = CHECKIN_STATUSES + ((PRECLEAR_STATUS,) if include_eligible else ())
+    pre = {k: f.get(k) for k in ('program', 'year_level', 'academic_year', 'semester', 'section',
+                                 'enrollment_status', 'q')}
+    apps = Applicant.query.filter(Applicant.application_status.in_(statuses),
+                                  Applicant.student_user_id.isnot(None)) \
+        .order_by(Applicant.last_name, Applicant.first_name, Applicant.applicant_id.desc()) \
+        .options(joinedload(Applicant.section).joinedload(Section.program)).all()
+    ctx = _approval_context(term, apps)
+    candidates = apps
+    if any(pre.values()):
+        cheap = {k: v for k, v in pre.items() if k != 'q'}
+        candidates = [a for a in apps if not cheap or F.row_matches({'applicant': a}, cheap)]
     out = []
-    for r in queue(term, role=role, include_eligible=include_eligible):
-        if r['state'] == 'checked_in':
+    for a in candidates:
+        suid = a.student_user_id
+        if ctx['checkins'].get(suid) is not None:
+            continue                       # already checked in: not waiting for an approval
+        if a.application_status == 'Enrolled' and ctx['forms'].get(suid) is None:
+            continue                       # enrolled in an earlier term, not enrolling for this one
+        kind = _approval_kind(a, ctx)
+        if f.get('student_type') and kind != f['student_type']:
             continue
-        if not F.row_matches({'applicant': r['applicant'], 'cl': r['cl']}, {k: v for k, v in f.items() if k != 'checklist_status'}):
+        control_number = ctx['control_numbers'].get(suid)
+        if f.get('q') and not matches_search(a, f['q'], control_number):
             continue
+        if not F.row_matches({'applicant': a, 'cl': {'kind': kind, 'control_number': control_number}},
+                             {k: v for k, v in f.items() if k != 'checklist_status'}):
+            continue
+        # only students with a line of this office can appear on the page
+        mine_reqs = [r for r in ctx['requirements'] if role in r.roles and r.kind != 'regform'
+                     and (r.applies_to == 'all' or r.applies_to == kind)]
+        if not mine_reqs:
+            continue
+        needs_dp = any(r.kind == 'down_payment' for r in ctx['requirements']
+                       if r.applies_to == 'all' or r.applies_to == kind)
+        needs_policy = any(r.kind == 'payment' for r in mine_reqs)
+        dp_rule = _approval_dp_rule(a, ctx) if (needs_dp or needs_policy) else None
+        dp_state = _approval_dp_state(a, ctx, dp_rule) if needs_dp else None
+        policy_ok, policy_why = _approval_policy(a, ctx, dp_rule) if needs_policy else (False, '')
+        items = _approval_items(a, ctx, role, kind, dp_state, policy_ok, policy_why)
         # 2026-12 (G): every line assigned to the office; lines it cannot tick are shown read-only
-        mine = F.filter_items([i for i in r['cl']['items'] if i['mine']], f.get('approval_status') or '')
+        mine = F.filter_items([i for i in items if i['mine']], f.get('approval_status') or '')
         if mine:
-            out.append({'applicant': r['applicant'], 'items': mine, 'cl': r['cl']})
+            out.append({'applicant': a, 'items': mine,
+                        'cl': {'items': items, 'kind': kind, 'policy': ctx['policy'],
+                               'control_number': control_number}})
     return out
 
 

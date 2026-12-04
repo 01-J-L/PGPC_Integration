@@ -186,6 +186,43 @@ def test_down_payment_rules(app, client, dbx, world, fees):
     assert 'value="down"' not in client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True)
 
 
+def test_policy_snapshot_bulk_matches_summary(app, client, dbx, world, fees):
+    """2026-12 perf: the batched policy snapshot must return the same money facts as summary()."""
+    held = student_in(dbx, world, section='1A')
+    pay_down(client, held, '1500.00')                      # held: no official assessment yet
+    plain = student_in(dbx, world, section='1B')
+    finalize(client, dbx, plain, world)                    # finalized form, still no assessment
+    paid = student_in(dbx, world, section='1A')
+    pay_down(client, paid, '1200.00')
+    finalize(client, dbx, paid, world)
+    enroll_and_assess(dbx, paid, world['t1'])              # assessment exists, DP applied
+    unpaid = student_in(dbx, world, section='1B')
+    finalize(client, dbx, unpaid, world)
+    enroll_and_assess(dbx, unpaid, world['t1'])
+    reversed_ = student_in(dbx, world, section='1A')
+    pay_down(client, reversed_, '900.00')
+    pid = dp_row(dbx, reversed_)['payment_id']
+    run(app, lambda: svc().reverse_payment(A(*CASH), pid, 'wrong student'))
+    finalize(client, dbx, reversed_, world)
+    enroll_and_assess(dbx, reversed_, world['t1'])
+    students = (held, plain, paid, unpaid, reversed_)
+    ids = [s['student_user_id'] for s in students]
+
+    def check():
+        snaps = svc().policy_snapshot_bulk(ids, world['t1'])
+        for s in students:
+            sm = svc().summary(s['student_user_id'], world['t1'])
+            snap = snaps[s['student_user_id']]
+            assert snap['enrollment_paid'] == sm['enrollment_paid']
+            assert snap['payments'] == sm['payments']
+            assert snap['discounts'] == sm['discounts']
+            assert snap['verified_payments'] == sm['verified_payments']
+            assert snap['unverified_count'] == sm['unverified_count']
+            assert snap['has_assessment'] == (sm['assessment'] is not None)
+            assert snap['total_assessment'] == sm['total_assessment']
+    run(app, check)
+
+
 def test_receipt_names_the_down_payment(app, client, dbx, world, fees):
     s = student_in(dbx, world, section='1A')
     pay_down(client, s, '500')
