@@ -1,60 +1,15 @@
-"""Performance phase 1: the admin applicant lists no longer read uploaded files.
+"""Performance phase 1: the admin applicant lists no longer read uploaded files, and the
+dashboard sends only the 5 fields its charts use (both approved by the owner).
 
-DB-free checks that the new list query gives every caller exactly the values the old
-"SELECT a.* + decode loop" gave: None for no file, '' for an empty file and
-'Decode Error' for an uploaded image/PDF. The MySQL comparison is in
-tests/test_perf_phase1_list_columns.py.
+DB-free checks. The MySQL comparison is in tests/test_perf_phase1_list_columns.py.
 """
 
-import os
-import zlib
+import json
+import re
 
 import pytest
 
 from website import auth
-
-
-def _old_value(raw):
-    """What _get_all_applications_and_stats produced for a file column before phase 1."""
-    if isinstance(raw, bytes):
-        try:
-            return raw.decode('utf-8')
-        except UnicodeDecodeError:
-            return 'Decode Error'
-    return raw
-
-
-# Realistic starts of the file types the upload form accepts, plus random content.
-_REAL_FILES = {
-    'jpeg': b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01' + os.urandom(4000),
-    'png': b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + os.urandom(4000),
-    'webp': b'RIFF\x24\x10\x00\x00WEBPVP8 ' + os.urandom(4000),
-    'pdf': b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Length 50 /Filter /FlateDecode >>\nstream\n'
-           + zlib.compress(os.urandom(2000)) + b'\nendstream\n',
-}
-
-
-@pytest.mark.parametrize('kind', sorted(_REAL_FILES))
-def test_uploaded_file_gives_same_value_as_before(kind):
-    raw = _REAL_FILES[kind]
-    row = {'photo': len(raw)}
-    auth._restore_file_placeholders(row, ('photo',))
-    assert row['photo'] == _old_value(raw) == 'Decode Error'
-
-
-def test_no_file_and_empty_file_give_same_value_as_before():
-    row = {'photo': None, 'pwd_id_file': 0}
-    auth._restore_file_placeholders(row, ('photo', 'pwd_id_file'))
-    assert row['photo'] is None and _old_value(None) is None
-    assert row['pwd_id_file'] == '' == _old_value(b'')
-
-
-def test_truthiness_matches_for_templates():
-    # {% if app.photo %} behaves the same: a file is truthy, none/empty is falsy.
-    for raw in list(_REAL_FILES.values()) + [b'', None]:
-        size = None if raw is None else len(raw)
-        row = auth._restore_file_placeholders({'f': size}, ('f',))
-        assert bool(row['f']) == bool(_old_value(raw))
 
 
 class _FakeCursor:
@@ -77,22 +32,27 @@ def _fresh_cache():
     auth._applicant_list_cols_cache.update(at=0.0, value=None)
 
 
-def test_select_keeps_every_column_in_order_and_sizes_only_the_files():
+def test_select_keeps_every_other_column_in_order_and_leaves_files_out():
     cols = [('applicant_id', 'int'), ('student_user_id', 'int'), ('photo', 'mediumblob'),
             ('last_name', 'varchar'), ('pwd_id_file', 'mediumblob'),
-            ('some_new_column', 'varchar'), ('notes_blob', 'blob')]   # unknown blob: untouched
+            ('some_new_column', 'varchar'), ('notes_blob', 'blob')]   # unknown blob: kept
     cur = _FakeCursor([{'col_name': n, 'col_type': t} for n, t in cols])
-    sql, size_cols = auth._applicant_list_select(cur)
-    assert sql == ('a.`applicant_id`, a.`student_user_id`, OCTET_LENGTH(a.`photo`) AS `photo`, '
-                   'a.`last_name`, OCTET_LENGTH(a.`pwd_id_file`) AS `pwd_id_file`, '
+    sql, file_cols = auth._applicant_list_select(cur)
+    assert sql == ('a.`applicant_id`, a.`student_user_id`, a.`last_name`, '
                    'a.`some_new_column`, a.`notes_blob`')
-    assert size_cols == ('photo', 'pwd_id_file')
+    assert file_cols == ('photo', 'pwd_id_file')
+    assert 'photo' not in sql and 'pwd_id_file' not in sql
+
+
+def test_all_14_file_columns_are_known():
+    assert len(auth._LIST_FILE_COLUMNS) == 14
 
 
 def test_byte_strings_from_information_schema_are_handled():
-    cur = _FakeCursor([{'col_name': b'photo', 'col_type': b'MEDIUMBLOB'}])
-    sql, size_cols = auth._applicant_list_select(cur)
-    assert sql == 'OCTET_LENGTH(a.`photo`) AS `photo`' and size_cols == ('photo',)
+    cur = _FakeCursor([{'col_name': b'applicant_id', 'col_type': b'INT'},
+                       {'col_name': b'photo', 'col_type': b'MEDIUMBLOB'}])
+    sql, file_cols = auth._applicant_list_select(cur)
+    assert sql == 'a.`applicant_id`' and file_cols == ('photo',)
 
 
 def test_column_list_is_cached_per_process():
@@ -103,10 +63,64 @@ def test_column_list_is_cached_per_process():
 
 
 def test_lookup_failure_falls_back_to_original_query_and_is_retried():
-    sql, size_cols = auth._applicant_list_select(_FakeCursor(fail=True))
-    assert sql is None and size_cols == ()            # caller then uses "a.*" as before
+    sql, file_cols = auth._applicant_list_select(_FakeCursor(fail=True))
+    assert sql is None and file_cols == ()            # caller then uses "a.*" as before
     assert auth._applicant_list_cols_cache['value'] is None
 
 
 def test_empty_lookup_falls_back_to_original_query():
     assert auth._applicant_list_select(_FakeCursor([])) == (None, ())
+
+
+# --- list templates never read a file column ---------------------------------------------
+
+LIST_TEMPLATES = ['admin_dashboard2', 'admin_all_applications', 'admin_pending', 'admin_approved',
+                  'admin_scheduled', 'admin_not_taken', 'admin_rejected', 'admin_passed',
+                  'admin_eligible', 'admin_enrolling', 'admin_enrolled', 'admin_dropped',
+                  'admin_failed', 'admin_not_enrolled', 'admin_base']
+
+
+@pytest.mark.parametrize('name', LIST_TEMPLATES)
+def test_list_templates_do_not_use_file_columns(name):
+    src = open('website/templates/%s.html' % name, encoding='utf-8').read()
+    for col in auth._LIST_FILE_COLUMNS:
+        assert not re.search(r'\b%s\b' % col, src), (name, col)
+
+
+# --- dashboard chart data ---------------------------------------------------------------
+
+def test_dashboard_rows_keep_only_chart_fields_with_same_values():
+    import datetime
+    full = [{'applicant_id': 7, 'last_name': 'Cruz', 'permanent_address_city_municipality': 'X',
+             'average_family_income': 'below 10000', 'photo': 'Decode Error',
+             'application_status': 'Passed', 'submitted_at': datetime.datetime(2026, 5, 1, 9, 0),
+             'date_of_application': datetime.date(2026, 5, 1), 'decision_date': None,
+             'last_updated_at': datetime.datetime(2026, 6, 1, 10, 0)}]
+    slim = auth._dashboard_chart_rows(full)
+    assert slim == [{k: full[0][k] for k in auth._DASHBOARD_CHART_FIELDS}]
+    assert 'last_name' not in slim[0] and 'photo' not in slim[0]
+
+
+def test_dashboard_rows_skip_missing_fields_and_keep_empty_list():
+    assert auth._dashboard_chart_rows([{'application_status': 'Pending'}]) == [{'application_status': 'Pending'}]
+    assert auth._dashboard_chart_rows([]) == []
+
+
+def test_dashboard_script_reads_only_the_chart_fields():
+    src = open('website/templates/admin_dashboard2.html', encoding='utf-8').read()
+    used = set(re.findall(r'\bapp\.([a-z_]+)', src))
+    used |= set(re.findall(r'applicationsDataForCharts\[0\]\.([a-z_]+)', src))
+    assert used <= set(auth._DASHBOARD_CHART_FIELDS), used - set(auth._DASHBOARD_CHART_FIELDS)
+
+
+def test_dashboard_chart_json_is_unchanged_for_the_chart_fields(app):
+    import datetime
+    row = {'applicant_id': 1, 'last_name': 'Cruz', 'application_status': 'Approved',
+           'submitted_at': datetime.datetime(2026, 5, 1, 9, 0), 'date_of_application': None,
+           'decision_date': datetime.date(2026, 5, 3), 'last_updated_at': None}
+    with app.app_context():
+        # the exact expression used in admin_dashboard2.html (rendered without page context)
+        tpl = app.jinja_env.from_string('{{ applications | tojson | safe if applications else "[]" }}')
+        old = json.loads(tpl.render(applications=[row]))
+        new = json.loads(tpl.render(applications=auth._dashboard_chart_rows([row])))
+    assert new == [{k: old[0][k] for k in auth._DASHBOARD_CHART_FIELDS}]

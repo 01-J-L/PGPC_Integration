@@ -15,7 +15,7 @@ Nothing in this folder is applied automatically. Every step has an undo.
 | `LIVE_DATA_CACHE_SECONDS` | `10` | how long the auto-refresh fingerprint is shared (0 = off) |
 | `MAINTENANCE_CACHE_SECONDS` | `10` | how often the maintenance switch is re-read (0 = every request, as before) |
 | `HOME_CACHE_SECONDS` | `60` | how long the public home page data is kept (0 = off) |
-| `MISSED_EXAM_CHECK_SECONDS` | `0` | **0 = unchanged behaviour.** e.g. `300` = run the "Did Not Attend" update at most every 5 min per worker |
+| `MISSED_EXAM_CHECK_SECONDS` | `300` | the "Did Not Attend" update runs at most every 5 min per worker (approved). `0` = every admin list load, as before |
 | `DB_POOL_RECYCLE` | `280` | seconds before SQLAlchemy replaces an idle DB connection |
 
 Any staff save clears the caches in every worker at once (file `instance/content_version.stamp`).

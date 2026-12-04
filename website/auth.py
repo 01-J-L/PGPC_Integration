@@ -1773,10 +1773,10 @@ def _check_and_update_missed_exams():
     if their exam date has passed and their status is still null.
     Returns the number of updated records.
     """
-    # perf phase 2: optional throttle. MISSED_EXAM_CHECK_SECONDS=0 (the default) runs the
-    # update on every admin list load exactly as before. A value such as 300 runs it at most
-    # once per 5 minutes per worker; the UPDATE itself is unchanged.
-    interval = _perf_cache.env_seconds('MISSED_EXAM_CHECK_SECONDS', 0)
+    # perf phase 2 (approved by the owner): runs at most once per MISSED_EXAM_CHECK_SECONDS
+    # (default 300 = 5 minutes) per worker instead of on every admin list load. The UPDATE
+    # itself is unchanged. MISSED_EXAM_CHECK_SECONDS=0 restores "every load".
+    interval = _perf_cache.env_seconds('MISSED_EXAM_CHECK_SECONDS', 300)
     if interval > 0:
         now_mono = time.monotonic()
         if _missed_exam_last_run[0] and now_mono - _missed_exam_last_run[0] < interval:
@@ -2073,11 +2073,12 @@ def _calculate_next_term(current_year_str, current_sem_str):
 # --- Performance (perf-optimization, phase 1) -------------------------------------------
 # The admin lists used "SELECT a.*", which also read the 14 uploaded document columns
 # (MEDIUMBLOB, up to 16 MB each) of EVERY applicant on every admin page, only for the
-# loop below to turn each file into the text "Decode Error". The list now asks MySQL for
-# the file SIZE instead (OCTET_LENGTH: no file data is sent to Python) and rebuilds exactly the value
-# the old code produced: None (no file), '' (empty file) or 'Decode Error' (a file).
+# loop below to turn each file into the text "Decode Error". No list template shows those
+# columns (checked: the 14 list templates and admin_base.html), and the dashboard now
+# sends only its 5 chart fields, so the file columns are left out of the list query.
 # Every other column is still selected, in the same order as a.* (read from
 # information_schema, so columns added later by migrations are included too).
+# Pages that show or download a file use their own single-row queries (unchanged).
 _LIST_FILE_COLUMNS = frozenset((
     'photo', 'shs_diploma_file', 'shs_card_file', 'birth_certificate_file',
     'enrollment_good_moral_file', 'enrollment_psa_birth_file', 'enrollment_photos_2x2_file',
@@ -2095,7 +2096,7 @@ def _as_text(value):
 
 
 def _applicant_list_select(cursor):
-    """Return (select_sql, size_columns) for the applicants list, or (None, ()) so the
+    """Return (select_sql, left_out_file_columns) for the applicants list, or (None, ()) so the
     caller falls back to the original 'a.*' query. Cached per worker process."""
     now = time.time()
     cached = _applicant_list_cols_cache['value']
@@ -2110,17 +2111,16 @@ def _applicant_list_select(cursor):
         """)
         cols = cursor.fetchall()
         if cols:
-            parts, size_cols = [], []
+            parts, file_cols = [], []
             for c in cols:
                 name = _as_text(c['col_name'])
                 dtype = str(_as_text(c['col_type']) or '').lower()
                 quoted = '`' + name.replace('`', '``') + '`'
                 if name in _LIST_FILE_COLUMNS and dtype in _BLOB_TYPES:
-                    parts.append('OCTET_LENGTH(a.%s) AS %s' % (quoted, quoted))
-                    size_cols.append(name)
+                    file_cols.append(name)          # left out of the list (not read at all)
                 else:
                     parts.append('a.' + quoted)
-            result = (', '.join(parts), tuple(size_cols))
+            result = (', '.join(parts), tuple(file_cols))
     except Exception as e:
         print(f"[WARN] applicants column list unavailable, using a.*: {e}")
         return (None, ())          # not cached: try again on the next request
@@ -2129,17 +2129,15 @@ def _applicant_list_select(cursor):
     return result
 
 
-def _restore_file_placeholders(row, size_cols):
-    """Give each file column the value the old 'a.* + decode loop' produced, from its size."""
-    for col in size_cols:
-        size = row.get(col)
-        if size is None:
-            row[col] = None
-        elif int(size) == 0:
-            row[col] = ''                 # b''.decode('utf-8') == ''
-        else:
-            row[col] = 'Decode Error'     # what an uploaded image/PDF decoded to
-    return row
+# The dashboard charts (admin_dashboard2.html) read only these fields of each application.
+_DASHBOARD_CHART_FIELDS = ('application_status', 'submitted_at', 'date_of_application',
+                           'decision_date', 'last_updated_at')
+
+
+def _dashboard_chart_rows(applications):
+    """perf: the dashboard used to embed EVERY column of EVERY applicant in the page as JSON
+    (addresses, income, ...). Its charts use only the fields above, so only those are sent."""
+    return [{k: app[k] for k in _DASHBOARD_CHART_FIELDS if k in app} for app in applications]
 
 
 def _get_all_applications_and_stats(school_year=None):
@@ -2166,7 +2164,7 @@ def _get_all_applications_and_stats(school_year=None):
         
         # MODIFIED QUERY: Added subqueries to calculate total_balance and total_paid from assessments table
         # Performance phase 1: applicant columns without the uploaded files (see _applicant_list_select).
-        applicant_cols, size_cols = _applicant_list_select(cursor)
+        applicant_cols, _file_cols = _applicant_list_select(cursor)
         base_query = """
             SELECT """ + (applicant_cols or "a.*") + """, su.email as student_account_email, p.program_id, s.section_name,
             (SELECT SUM(balance) FROM assessments WHERE student_id = a.applicant_id) as total_balance,
@@ -2192,8 +2190,6 @@ def _get_all_applications_and_stats(school_year=None):
         not_taken_count = 0
 
         for app in applications:
-            if size_cols:
-                _restore_file_placeholders(app, size_cols)
             # Decode bytes if necessary
             for key, value in app.items(): 
                 if isinstance(value, bytes):
@@ -4447,7 +4443,7 @@ def admin_dashboard():
     active_school_year = f"{active_term['year_name']} - {active_term['semester']}" if active_term else "Not Set"
         
     return render_template('admin_dashboard2.html', 
-                           applications=applications, 
+                           applications=_dashboard_chart_rows(applications), 
                            stats=stats, 
                            active_page='dashboard',
                            active_school_year=active_school_year,
@@ -4467,7 +4463,7 @@ def president_dashboard():
     active_school_year = f"{active_term['year_name']} - {active_term['semester']}" if active_term else "Not Set"
 
     return render_template('admin_dashboard2.html',
-                           applications=applications,
+                           applications=_dashboard_chart_rows(applications),
                            stats=stats,
                            active_page='dashboard',
                            active_school_year=active_school_year,

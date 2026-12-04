@@ -1,9 +1,11 @@
-"""Performance phase 1 (MySQL): the admin lists read file SIZES instead of the files,
-and every list page renders exactly the same HTML as with the original "SELECT a.*".
+"""Performance phase 1 (MySQL): the admin lists leave the 14 uploaded-file columns out of
+their query, and every list page renders exactly the same HTML as with the original
+"SELECT a.*". The dashboard embeds only the 5 fields its charts use.
 
 Runs against the throwaway *_test database like the rest of tests/.
 """
 
+import json
 import os
 import re
 
@@ -58,21 +60,21 @@ def fresh_column_cache():
     auth._applicant_list_cols_cache.update(at=0.0, value=None)
 
 
-def test_all_14_file_columns_are_sized_not_read(app, fresh_column_cache):
+def test_all_14_file_columns_are_left_out(app, fresh_column_cache):
     with app.app_context():
         conn = auth.get_db_connection()
         cur = conn.cursor(dictionary=True)
         try:
-            sql, size_cols = auth._applicant_list_select(cur)
+            sql, file_cols = auth._applicant_list_select(cur)
         finally:
             cur.close(); conn.close()
-    assert set(size_cols) == set(auth._LIST_FILE_COLUMNS)
-    assert len(size_cols) == 14
-    for col in size_cols:
-        assert 'OCTET_LENGTH(a.`%s`) AS `%s`' % (col, col) in sql
+    assert set(file_cols) == set(auth._LIST_FILE_COLUMNS)
+    for col in file_cols:
+        assert '`%s`' % col not in sql
+    assert 'a.`applicant_id`' in sql and 'a.`last_name`' in sql
 
 
-def test_list_rows_equal_original_a_star_rows(app, students_with_files, fresh_column_cache, monkeypatch):
+def test_list_rows_equal_original_rows_without_file_columns(app, students_with_files, fresh_column_cache, monkeypatch):
     with app.test_request_context('/'):
         new_rows, new_stats = auth._get_all_applications_and_stats()
         monkeypatch.setattr(auth, '_applicant_list_select', lambda cursor: (None, ()))
@@ -80,13 +82,11 @@ def test_list_rows_equal_original_a_star_rows(app, students_with_files, fresh_co
     assert new_stats == old_stats
     assert len(new_rows) == len(old_rows) > 0
     for new, old in zip(new_rows, old_rows):
-        assert list(new.keys()) == list(old.keys())       # same columns, same order
-        assert new == old                                  # same values
-    a, b, c = students_with_files
+        expected = {k: v for k, v in old.items() if k not in auth._LIST_FILE_COLUMNS}
+        assert list(new.keys()) == list(expected.keys())   # same columns, same order
+        assert new == expected                             # same values
     by_id = {r['applicant_id']: r for r in new_rows}
-    assert by_id[a['applicant_id']]['photo'] == 'Decode Error'
-    assert by_id[a['applicant_id']]['pwd_id_file'] == ''
-    assert by_id[c['applicant_id']]['photo'] is None
+    assert 'photo' not in by_id[students_with_files[0]['applicant_id']]
 
 
 @pytest.mark.parametrize('url', LIST_PAGES)
@@ -98,3 +98,15 @@ def test_list_page_html_is_identical(app, client, students_with_files, fresh_col
     old = client.get(url)
     assert new.status_code == old.status_code == 200
     assert _normalise(new.data) == _normalise(old.data)
+
+
+def test_dashboard_embeds_only_chart_fields(app, client, students_with_files):
+    login_as(client, 'admin')
+    html = client.get('/admin/dashboard').get_data(as_text=True)
+    m = re.search(r'const applicationsDataForCharts = (.*?);\s*\n', html)
+    assert m, 'chart data not found'
+    rows = json.loads(m.group(1))
+    assert rows, 'expected applications in the chart data'
+    for row in rows:
+        assert set(row) <= set(auth._DASHBOARD_CHART_FIELDS)
+    assert 'Dela Cruz' not in m.group(1)               # no personal data in the page source

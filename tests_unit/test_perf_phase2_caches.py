@@ -152,24 +152,35 @@ class _Cur:
     def close(self): pass
 
 
-def test_missed_exam_update_runs_every_time_by_default(monkeypatch):
+def test_missed_exam_update_runs_once_per_5_minutes_by_default(monkeypatch):
     log = []
     monkeypatch.setattr(auth, 'get_db_connection', lambda: _Conn(log))
+    auth._missed_exam_last_run[0] = 0.0
+    for _ in range(3):
+        auth._check_and_update_missed_exams()
+    assert len(log) == 1 and 'UPDATE applicants' in log[0]
+    auth._missed_exam_last_run[0] -= 301                 # 5 minutes later
+    auth._check_and_update_missed_exams()
+    assert len(log) == 2
+    auth._missed_exam_last_run[0] = 0.0
+
+
+def test_missed_exam_update_every_time_when_set_to_zero(monkeypatch):
+    log = []
+    monkeypatch.setattr(auth, 'get_db_connection', lambda: _Conn(log))
+    monkeypatch.setenv('MISSED_EXAM_CHECK_SECONDS', '0')
     auth._missed_exam_last_run[0] = 0.0
     for _ in range(3):
         auth._check_and_update_missed_exams()
     assert len(log) == 3 and all('UPDATE applicants' in q for q in log)
+    auth._missed_exam_last_run[0] = 0.0
 
 
-def test_missed_exam_update_can_be_throttled(monkeypatch):
-    log = []
-    monkeypatch.setattr(auth, 'get_db_connection', lambda: _Conn(log))
-    monkeypatch.setenv('MISSED_EXAM_CHECK_SECONDS', '300')
-    auth._missed_exam_last_run[0] = 0.0
-    for _ in range(3):
-        auth._check_and_update_missed_exams()
-    assert len(log) == 1
-    auth._missed_exam_last_run[0] = 0.0
+def test_missed_exam_sql_is_unchanged():
+    import inspect
+    src = inspect.getsource(auth._check_and_update_missed_exams)
+    assert """SET exam_status = 'Not Taken', last_updated_at = NOW()""" in src
+    assert "AND permit_exam_date < CURDATE()" in src
 
 
 # --- pandas is loaded lazily ------------------------------------------------------------
