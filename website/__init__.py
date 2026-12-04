@@ -111,7 +111,10 @@ def create_app():
     # with what the cashier sees, also on a VPS that runs in UTC.
     from .timeutil import DB_TIME_ZONE as _DB_TZ, apply_process_timezone as _apply_tz
     _apply_tz()
-    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'connect_args': {'time_zone': _DB_TZ}, 'pool_pre_ping': True}
+    # perf phase 3: pool_recycle replaces pooled SQLAlchemy connections before MySQL's idle
+    # timeout can close them (pool_pre_ping stays on; time_zone is set on every new connection).
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'connect_args': {'time_zone': _DB_TZ}, 'pool_pre_ping': True,
+                                               'pool_recycle': int(os.getenv('DB_POOL_RECYCLE', '280') or 280)}
 
     # Initialize Extensions with App
     mail.init_app(app)

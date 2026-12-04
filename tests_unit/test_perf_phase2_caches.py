@@ -277,3 +277,12 @@ def test_superadmin_and_login_pages_still_bypass_maintenance(app, monkeypatch):
     anon = app.test_client()
     assert anon.get('/robots.txt').status_code == 503
     assert anon.get('/admin').status_code != 503                  # admin login page reachable
+
+
+# --- phase 3: engine options ------------------------------------------------------------
+
+def test_engine_keeps_pre_ping_and_time_zone_and_adds_recycle(app):
+    opts = app.config['SQLALCHEMY_ENGINE_OPTIONS']
+    assert opts['pool_pre_ping'] is True
+    assert opts['pool_recycle'] == 280
+    assert opts['connect_args'] == {'time_zone': '+08:00'}
