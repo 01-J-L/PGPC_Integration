@@ -14,7 +14,9 @@
     {% if session.user_role == 'admin' %}<a href="{{ url_for('checkin.requirements') }}" class="ml-auto text-sm text-primary hover:underline"><i class="ri-settings-3-line"></i> Checklist settings</a>{% endif %}
 </div>
 {% set fields = ['program', 'year_level', 'academic_year', 'semester', 'enrollment_status', 'checklist_status', 'student_type', 'q'] %}
+{% set auto_apply = true %}
 {% include 'checkin/_filters.html' %}
+<div data-auto-search-results>
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
@@ -50,5 +52,6 @@
     </table>
 </div>
 {% include '_pagination.html' %}
+</div>
 {% endif %}
 {% endblock %}

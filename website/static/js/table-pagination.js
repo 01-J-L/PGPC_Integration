@@ -117,6 +117,7 @@
         if (!state.observer) return;
         state.observer.observe(tbody, {
             childList: true,
+            subtree: true,
             attributes: true,
             attributeFilter: ['style', 'class']
         });

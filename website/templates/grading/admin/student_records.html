@@ -19,7 +19,7 @@
 
     <!-- Filter Card -->
     <div class="bg-white dark:bg-slate-800 p-5 rounded-xl shadow-sm border border-gray-200 dark:border-slate-700 no-print">
-        <form method="GET" action="{{ url_for('faculty_main.grading_student_records') }}" id="filter-form" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <form method="GET" action="{{ url_for('faculty_main.grading_student_records') }}" id="filter-form" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end" data-auto-search>
             <div class="md:col-span-1">
                 <label for="search" class="block text-xs font-medium text-gray-500 dark:text-slate-400 uppercase tracking-wider mb-1">Search</label>
                 <input type="text" name="search" id="search" value="{{ search_query }}" class="block w-full rounded-md border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" placeholder="Name or ID...">
@@ -49,7 +49,7 @@
     </div>
 
     <!-- Results Table -->
-    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-gray-200 dark:border-slate-700 overflow-hidden" id="printable-area">
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-gray-200 dark:border-slate-700 overflow-hidden" id="printable-area" data-auto-search-results>
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-slate-700">
                 <thead class="bg-gray-50 dark:bg-slate-700">
@@ -119,4 +119,5 @@
         document.getElementById('section').addEventListener('keyup', updatePrintLink);
     });
 </script>
+<script src="{{ url_for('static', filename='js/auto_search.js') }}"></script>
 {% endblock scripts %}

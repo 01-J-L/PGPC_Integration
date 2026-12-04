@@ -14,7 +14,9 @@
 <p class="p-6 bg-white rounded-xl border text-gray-600" id="approvals-empty">No checklist line is assigned to {{ role|title }}. An administrator assigns lines under Enrollment Checklist.</p>
 {% else %}
 {% set fields = ['program', 'year_level', 'section', 'academic_year', 'semester', 'approval_status', 'student_type', 'q', 'include_eligible'] %}
+{% set auto_apply = true %}
 {% include 'checkin/_filters.html' %}
+<div data-auto-search-results>
 <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
@@ -62,5 +64,6 @@
     </table>
 </div>
 {% include '_pagination.html' %}
+</div>
 {% endif %}
 {% endblock %}

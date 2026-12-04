@@ -39,13 +39,14 @@
     </section>
 
     <section class="2xl:col-span-2 space-y-4">
-        <form method="GET" class="flex flex-wrap items-end gap-3">
+        <form method="GET" class="flex flex-wrap items-end gap-3" data-auto-search>
             <div><label for="f-term" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Term</label>
                 <select id="f-term" name="term_id" class="{{ ic }} w-60"><option value="">All terms</option>{% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} &ndash; {{ t.semester }}</option>{% endfor %}</select></div>
             <div><label for="f-q" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Search</label>
                 <input id="f-q" name="q" value="{{ q }}" class="{{ ic }} w-56" placeholder="Number, name or student no."></div>
             <button class="px-4 py-2 bg-white border border-gray-300 text-sm rounded-md hover:bg-gray-50">Filter</button>
         </form>
+        <div data-auto-search-results>
         <div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto">
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
@@ -67,6 +68,7 @@
                 {% else %}<tr><td colspan="5" class="px-4 py-8 text-center text-gray-500">No control numbers for this filter.</td></tr>{% endfor %}
                 </tbody>
             </table>
+        </div>
         </div>
     </section>
 </div>

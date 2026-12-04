@@ -1,8 +1,12 @@
 {#- 2026-11 audit (2.4 / 3.3 / 3.5): filter bar. Expects f, opts; `fields` lists the
     filters to show (program, year_level, academic_year, semester, enrollment_status,
-    checklist_status, approval_status, student_type, q). -#}
+    checklist_status, approval_status, student_type, q).
+    Set `auto_apply = true` before including to search as you type / on change through
+    static/js/auto_search.js (like the Accounting payment pages). The page must render a
+    [data-auto-search-results] container; the Apply filters button stays as a no-JS fallback. -#}
+{% set auto_apply = auto_apply|default(false) %}
 {% set ic = 'w-full px-3 py-2 text-base sm:text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500' %}
-<form method="GET" class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end" aria-label="Filters">
+<form method="GET" class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end" aria-label="Filters"{% if auto_apply %} data-auto-search{% endif %}>
     {% if 'program' in fields %}<div><label for="fl-prog" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Course / Program</label>
         <select id="fl-prog" name="program" class="{{ ic }}"><option value="">All</option>{% for p in opts.programs %}<option value="{{ p }}" {% if f.program == p %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div>{% endif %}
     {% if 'year_level' in fields %}<div><label for="fl-yl" class="block text-xs font-semibold text-gray-500 uppercase mb-1">Year Level</label>
@@ -29,6 +33,7 @@
         <span class="text-xs text-gray-500">(students Eligible for Enrollment who have a student account; approvals given now are kept when they submit)</span></label></div>{% endif %}
     <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-2 justify-end">
         <a href="{{ url_for(request.endpoint) }}" class="px-4 py-2 min-h-[44px] inline-flex items-center text-sm border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50">Clear</a>
-        <button class="px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-filter-3-line mr-1"></i>Apply filters</button>
+        {% if auto_apply %}<noscript><button class="px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-filter-3-line mr-1"></i>Apply filters</button></noscript>
+        {% else %}<button class="px-4 py-2 min-h-[44px] bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700"><i class="ri-filter-3-line mr-1"></i>Apply filters</button>{% endif %}
     </div>
 </form>

@@ -7,7 +7,7 @@
 {% block content %}
 
 <!-- Global Voucher Setting -->
-<div class="bg-blue-50 p-4 rounded-lg border border-blue-200 shadow-sm mb-6 flex flex-col md:flex-row items-center justify-between ">
+<div class="bg-blue-50 p-4 rounded-lg border border-blue-200 shadow-sm mb-6 flex flex-col md:flex-row items-center justify-between " data-auto-search-results>
     <div class="flex items-center gap-3">
         <div class="p-2 bg-blue-100 rounded-full text-blue-600">
             <i class="ri-settings-4-line text-xl"></i>
@@ -20,7 +20,7 @@
 </div>
 
 <!-- Stats Cards -->
-<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6" data-auto-search-results>
     <div class="bg-white rounded-card p-6 border border-gray-100 shadow-sm">
         <div class="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center mb-2">
             <i class="ri-check-double-line text-green-600 text-xl"></i>
@@ -41,7 +41,7 @@
 
     <!-- Filter Form -->
     <form method="GET" action="{{ url_for('auth.return_voucher') }}"
-        class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 items-end bg-gray-50 p-4 rounded-lg border border-gray-200">
+        class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 items-end bg-gray-50 p-4 rounded-lg border border-gray-200" data-auto-search>
         
         <!-- School Year and Semester are REQUIRED to define the "Bucket" for returns -->
         <select name="school_year" class="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5 focus:ring-primary focus:border-primary font-bold">
@@ -97,6 +97,7 @@
     </form>
 
     <!-- Table -->
+    <div data-auto-search-results>
     <div class="overflow-x-auto">
         <table class="w-full text-sm text-left text-gray-600">
             <thead class="text-xs text-gray-700 uppercase bg-gray-50">
@@ -159,6 +160,7 @@
                 {% endif %}
             </tbody>
         </table>
+    </div>
     </div>
 </div>
 {% endblock %}
