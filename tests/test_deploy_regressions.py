@@ -133,6 +133,26 @@ def test_enrolled_page_flags_students_with_voucher(client, dbx, program, active_
     assert 'data-voucher="not_passed"' in html
 
 
+def test_enrolled_print_report_includes_the_active_filter_summary(client, dbx, program, active_term):
+    make_student(dbx, program, status='Enrolled')
+    login_as(client, 'osa')
+    html = client.get('/admin/applications/enrolled').get_data(as_text=True)
+    # 2026-12: the print window shows a report-information block, the active
+    # filters (only when some are set), and a count line above the table.
+    assert 'Report Information' in html
+    assert 'Total Records' in html
+    assert 'report-count' in html
+    assert 'Prepared by' not in html
+    assert 'collectActiveFilters' in html
+    assert 'Voucher Status:' in html
+    assert 'School Year:' in html
+    # The empty "no filters applied" placeholder is gone.
+    assert 'No filters applied' not in html
+    # Ctrl+P on the page itself gets the same block (inserted only while printing).
+    assert "addEventListener('beforeprint'" in html
+    assert 'pgpcPagePrintSummary' in html
+
+
 def test_osa_messenger_page_lists_enrolled_students(client, dbx, program, active_term):
     student = make_student(dbx, program, status='Enrolled')
     login_as(client, 'osa')

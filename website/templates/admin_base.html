@@ -1382,22 +1382,118 @@
                 });
             }
 
+            // 2026-12: helpers shared by the Print Report window and the page's own
+            // print (Ctrl+P), so both show the report header and record count.
+            const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+            const selectedText = (select) => {
+                if (!select || !select.value || select.value === 'all') return '';
+                const option = select.options[select.selectedIndex];
+                return (option ? option.textContent : select.value).trim();
+            };
+            const dateText = (value) => {
+                if (!value) return '';
+                const d = new Date(value + 'T00:00:00');
+                return isNaN(d.getTime()) ? value : d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+            };
+            const collectActiveFilters = () => {
+                const bits = [];
+                const searchValue = searchInput?.value?.trim();
+                if (searchValue) bits.push(`Search: "${searchValue}"`);
+
+                const startDate = startDateFilter?.value;
+                const endDate = endDateFilter?.value;
+                if (startDate || endDate) {
+                    const dateLabelText = (dateFilterLabel?.textContent || 'Submission Date')
+                        .replace(/^Filter by\s+/i, '').replace(/:$/, '').trim();
+                    bits.push(`${dateLabelText}: ${startDate ? dateText(startDate) : 'Any'} to ${endDate ? dateText(endDate) : 'Any'}`);
+                }
+
+                const programText = selectedText(programFilter);
+                if (programText) bits.push(`Program: ${programText}`);
+                const sectionText = selectedText(document.getElementById('sectionFilter'));
+                if (sectionText) bits.push(`Section: ${sectionText}`);
+                const yearText = selectedText(yearLevelFilter);
+                if (yearText) bits.push(`Year Level: ${yearText}`);
+                const semesterText = selectedText(semesterFilter);
+                if (semesterText) bits.push(`Semester: ${semesterText}`);
+                const voucherText = selectedText(document.getElementById('voucherFilter'));
+                if (voucherText) bits.push(`Voucher Status: ${voucherText}`);
+                const gender = document.querySelector('input[name="genderFilter"]:checked')?.value;
+                if (gender && gender !== 'All') bits.push(`Gender: ${gender}`);
+                const location = document.querySelector('input[name="locationFilter"]:checked')?.value;
+                if (location && location !== 'All') bits.push(`Location: ${location}`);
+                const schoolYearText = selectedText(schoolYearFilter);
+                if (schoolYearText) bits.push(`School Year: ${schoolYearText}`);
+                const sortText = selectedText(document.getElementById('sortBy'));
+                if (sortText) bits.push(`Sort: ${sortText}`);
+
+                return bits;
+            };
+            const printableTableRows = (table) => Array.from(table.querySelectorAll('tbody tr'))
+                .filter(row => row.style.display !== 'none' && !row.classList.contains('no-results-message'));
+            const REPORT_META_CSS = `
+.report-meta{margin:0 0 16px;border:1px solid #cbd5e1;border-radius:3px;overflow:hidden;font-size:9.5pt;color:#0f172a;background:#fff}
+.report-meta .meta-title{background:#1e293b;color:#fff;padding:6px 10px;font-size:8.5pt;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.report-meta table{width:100%;border-collapse:collapse;font-size:9.5pt}
+.report-meta th,.report-meta td{border:0;border-top:1px solid #e2e8f0;padding:6px 10px;vertical-align:top;text-align:left}
+.report-meta tr:first-child th,.report-meta tr:first-child td{border-top:0}
+.report-meta th{width:110px;background:#f8fafc;color:#475569;font-size:9pt;font-weight:600;letter-spacing:0;text-transform:none;white-space:nowrap}
+.report-meta td{color:#0f172a}
+.report-meta .meta-value{font-weight:600}
+.report-meta .meta-filters{line-height:1.5}
+.report-meta .meta-sep{color:#94a3b8;padding:0 6px}
+.report-count{margin:0 0 10px;padding:7px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;font-size:9.5pt;color:#334155}
+.report-count strong{color:#0f172a}
+`;
+            const formatDateTime = (date) => {
+                const d = date || new Date();
+                const day = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+                const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+                return `${day} ${time}`;
+            };
+            const collectReportMeta = (rows, reportTitle) => {
+                return {
+                    reportTitle: reportTitle || 'Application Report',
+                    total: rows.length,
+                    generated: formatDateTime(),
+                    filters: collectActiveFilters()
+                };
+            };
+            const renderReportMeta = (meta) => {
+                // Only show the filters row when at least one filter is active.
+                const filtersRow = meta.filters.length
+                    ? `<tr><th>Filters</th><td class="meta-filters">${meta.filters.map(escapeHtml).join(' <span class="meta-sep">&bull;</span> ')}</td></tr>`
+                    : '';
+                return `<div class="report-meta">
+                <div class="meta-title">Report Information</div>
+                <table><tbody>
+                    <tr><th>Report</th><td class="meta-value">${escapeHtml(meta.reportTitle)}</td></tr>
+                    <tr><th>Generated</th><td>${escapeHtml(meta.generated)}</td></tr>
+                    ${filtersRow}
+                </tbody></table>
+            </div>
+            <div class="report-count"><strong>Total Records:</strong> ${meta.total}</div>`;
+            };
+
             document.getElementById('printReportBtn')?.addEventListener('click', () => {
                 const table = document.getElementById('applicationsTable');
                 const pageTitle = document.getElementById('mainPageTitle')?.textContent || 'Application Report';
                 if (!table) return;
 
-                const visibleRows = Array.from(table.querySelectorAll('tbody tr')).filter(row => row.style.display !== 'none' && !row.classList.contains('no-results-message'));
+                const visibleRows = printableTableRows(table);
 
                 if (visibleRows.length === 0) {
                     showToast('No data to print.', 'info');
                     return;
                 }
 
+                const reportMeta = collectReportMeta(visibleRows, pageTitle);
+
                 const printWindow = window.open('', '_blank');
-                printWindow.document.write('<html><head><title>Print Report</title>');
-                printWindow.document.write('<style>body{font-family:Arial,sans-serif;margin:20px}table{width:100%;border-collapse:collapse;font-size:10pt}th,td{border:1px solid #ddd;padding:8px;text-align:left;word-break:break-word;}th{background-color:#f2f2f2}h1,h2{text-align:center;margin:0;padding:0;}.header-container{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;gap:20px}.header-container img{height:60px} tr { page-break-inside: avoid; }</style></head><body>');
-                printWindow.document.write(`<div class="header-container"><img src="${PGPC_LOGO_URL_JS}" alt="Logo"><div style="text-align: center;"><h2>Padre Garcia Polytechnic College</h2><h1>${pageTitle}</h1></div><img src="${BAYAN_LOGO_URL_JS}" alt="Logo"></div>`);
+                printWindow.document.write('<html><head><meta charset="utf-8"><title>Print Report</title>');
+                printWindow.document.write('<style>body{font-family:Arial,sans-serif;margin:20px;color:#0f172a}table{width:100%;border-collapse:collapse;font-size:10pt}th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top;word-break:break-word;}th{background-color:#e2e8f0;font-size:9pt;text-transform:uppercase;letter-spacing:.04em;color:#334155}h1,h2{text-align:center;margin:0;padding:0;}.header-container{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;gap:20px}.header-container img{height:60px}thead{display:table-header-group}tr{page-break-inside:avoid}th:nth-child(1),th:nth-child(4),th:nth-child(5),td:nth-child(1),td:nth-child(4),td:nth-child(5){white-space:nowrap}' + REPORT_META_CSS + '</style></head><body>');
+                printWindow.document.write(`<div class="header-container"><img src="${PGPC_LOGO_URL_JS}" alt="Logo"><div style="text-align: center;"><h2>Padre Garcia Polytechnic College</h2><h1>${escapeHtml(pageTitle)}</h1></div><img src="${BAYAN_LOGO_URL_JS}" alt="Logo"></div>`);
+                printWindow.document.write(renderReportMeta(reportMeta));
 
                 let reportTableHTML = '<table><thead><tr><th>Student ID</th><th>Applicant Name</th><th>Program</th><th>Submission Date</th><th>Status</th></tr></thead><tbody>';
 
@@ -1411,11 +1507,11 @@
                     const status = row.querySelector('.status-badge')?.textContent.trim() || 'N/A';
 
                     reportTableHTML += `<tr>
-                    <td>${studentIdForReport}</td>
-                    <td>${name}</td>
-                    <td>${programId}</td> 
-                    <td>${submissionDate}</td>
-                    <td>${status}</td> 
+                    <td>${escapeHtml(studentIdForReport)}</td>
+                    <td>${escapeHtml(name)}</td>
+                    <td>${escapeHtml(programId)}</td>
+                    <td>${escapeHtml(submissionDate)}</td>
+                    <td>${escapeHtml(status)}</td>
                 </tr>`;
                 });
 
@@ -1427,6 +1523,31 @@
                     printWindow.print();
                     printWindow.close();
                 }, 250);
+            });
+
+            // 2026-12: Ctrl+P / browser Print on the page itself. Insert the same
+            // filter line above the table only while printing, then remove it.
+            window.addEventListener('beforeprint', () => {
+                const table = document.getElementById('applicationsTable');
+                if (!table) return;
+                const host = table.closest('.overflow-x-auto') || table;
+                if (!document.getElementById('pgpcPagePrintMetaStyles')) {
+                    const style = document.createElement('style');
+                    style.id = 'pgpcPagePrintMetaStyles';
+                    style.textContent = REPORT_META_CSS;
+                    document.head.appendChild(style);
+                }
+                let box = document.getElementById('pgpcPagePrintSummary');
+                if (!box) {
+                    box = document.createElement('div');
+                    box.id = 'pgpcPagePrintSummary';
+                    host.parentNode.insertBefore(box, host);
+                }
+                const title = document.getElementById('mainPageTitle')?.textContent || 'Application Report';
+                box.innerHTML = renderReportMeta(collectReportMeta(printableTableRows(table), title));
+            });
+            window.addEventListener('afterprint', () => {
+                document.getElementById('pgpcPagePrintSummary')?.remove();
             });
         });
     </script>
