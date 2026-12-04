@@ -2056,6 +2056,78 @@ def _calculate_next_term(current_year_str, current_sem_str):
 
     return next_year_str, next_sem_str, False
 
+# --- Performance (perf-optimization, phase 1) -------------------------------------------
+# The admin lists used "SELECT a.*", which also read the 14 uploaded document columns
+# (MEDIUMBLOB, up to 16 MB each) of EVERY applicant on every admin page, only for the
+# loop below to turn each file into the text "Decode Error". The list now asks MySQL for
+# the file SIZE instead (OCTET_LENGTH: no file data is sent to Python) and rebuilds exactly the value
+# the old code produced: None (no file), '' (empty file) or 'Decode Error' (a file).
+# Every other column is still selected, in the same order as a.* (read from
+# information_schema, so columns added later by migrations are included too).
+_LIST_FILE_COLUMNS = frozenset((
+    'photo', 'shs_diploma_file', 'shs_card_file', 'birth_certificate_file',
+    'enrollment_good_moral_file', 'enrollment_psa_birth_file', 'enrollment_photos_2x2_file',
+    'enrollment_entrance_fee_proof_file', 'enrollment_voters_id_file', 'enrollment_cbs_file',
+    'enrollment_brgy_cert_file', 'enrollment_shs_card_file', 'enrollment_shs_diploma_file',
+    'pwd_id_file',
+))
+_BLOB_TYPES = ('tinyblob', 'blob', 'mediumblob', 'longblob')
+_APPLICANT_LIST_COLS_TTL = 300          # seconds; a column added by a migration shows up within 5 minutes
+_applicant_list_cols_cache = {'at': 0.0, 'value': None}
+
+
+def _as_text(value):
+    return value.decode('utf-8') if isinstance(value, (bytes, bytearray)) else value
+
+
+def _applicant_list_select(cursor):
+    """Return (select_sql, size_columns) for the applicants list, or (None, ()) so the
+    caller falls back to the original 'a.*' query. Cached per worker process."""
+    now = time.time()
+    cached = _applicant_list_cols_cache['value']
+    if cached is not None and now - _applicant_list_cols_cache['at'] < _APPLICANT_LIST_COLS_TTL:
+        return cached
+    result = (None, ())
+    try:
+        cursor.execute("""
+            SELECT COLUMN_NAME AS col_name, DATA_TYPE AS col_type FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'applicants'
+            ORDER BY ORDINAL_POSITION
+        """)
+        cols = cursor.fetchall()
+        if cols:
+            parts, size_cols = [], []
+            for c in cols:
+                name = _as_text(c['col_name'])
+                dtype = str(_as_text(c['col_type']) or '').lower()
+                quoted = '`' + name.replace('`', '``') + '`'
+                if name in _LIST_FILE_COLUMNS and dtype in _BLOB_TYPES:
+                    parts.append('OCTET_LENGTH(a.%s) AS %s' % (quoted, quoted))
+                    size_cols.append(name)
+                else:
+                    parts.append('a.' + quoted)
+            result = (', '.join(parts), tuple(size_cols))
+    except Exception as e:
+        print(f"[WARN] applicants column list unavailable, using a.*: {e}")
+        return (None, ())          # not cached: try again on the next request
+    _applicant_list_cols_cache['value'] = result
+    _applicant_list_cols_cache['at'] = now
+    return result
+
+
+def _restore_file_placeholders(row, size_cols):
+    """Give each file column the value the old 'a.* + decode loop' produced, from its size."""
+    for col in size_cols:
+        size = row.get(col)
+        if size is None:
+            row[col] = None
+        elif int(size) == 0:
+            row[col] = ''                 # b''.decode('utf-8') == ''
+        else:
+            row[col] = 'Decode Error'     # what an uploaded image/PDF decoded to
+    return row
+
+
 def _get_all_applications_and_stats(school_year=None):
     """Helper function to fetch all applications, stats, AND financial data."""
     updated_count = _check_and_update_missed_exams()
@@ -2079,8 +2151,10 @@ def _get_all_applications_and_stats(school_year=None):
         cursor = conn.cursor(dictionary=True)
         
         # MODIFIED QUERY: Added subqueries to calculate total_balance and total_paid from assessments table
+        # Performance phase 1: applicant columns without the uploaded files (see _applicant_list_select).
+        applicant_cols, size_cols = _applicant_list_select(cursor)
         base_query = """
-            SELECT a.*, su.email as student_account_email, p.program_id, s.section_name,
+            SELECT """ + (applicant_cols or "a.*") + """, su.email as student_account_email, p.program_id, s.section_name,
             (SELECT SUM(balance) FROM assessments WHERE student_id = a.applicant_id) as total_balance,
             (SELECT SUM(amount_paid) FROM assessments WHERE student_id = a.applicant_id) as total_paid
             FROM applicants a 
@@ -2104,6 +2178,8 @@ def _get_all_applications_and_stats(school_year=None):
         not_taken_count = 0
 
         for app in applications:
+            if size_cols:
+                _restore_file_placeholders(app, size_cols)
             # Decode bytes if necessary
             for key, value in app.items(): 
                 if isinstance(value, bytes):
