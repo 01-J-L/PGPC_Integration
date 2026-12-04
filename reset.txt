@@ -3,7 +3,3 @@ mysqldump --single-transaction -u pgpc -p'Pgpc2026Pass' pgpc_db > ~/pgpc_backup_
 mysql -u pgpc -p'Pgpc2026Pass' pgpc_db < scripts/fix_public_administration.sql
 
 
---Ahasend--
-Name: PGPC
-Account ID: c3f815a6-27e8-4859-a61d-e0db2f4d06e3
-secret key: stored in .env as AHA_SEND_API_KEY (never commit it)
