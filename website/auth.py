@@ -12,7 +12,8 @@ import os
 import io
 import time
 from collections import defaultdict
-import pandas as pd
+# perf phase 2: pandas is imported inside the 6 Excel import/export functions that use it,
+# so it is not loaded into every worker at start-up and on every reload.
 import re
 from flask import send_file
 import os
@@ -36,6 +37,7 @@ from decimal import Decimal
 from flask import abort
 from . import messaging
 from . import security
+from . import perf_cache as _perf_cache
 from .mailer import send_email as send_via_provider, ahasend_enabled
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 from .timeutil import DB_TIME_ZONE as _DB_TIME_ZONE, today_ph as _today_ph, today_input as _today_input
@@ -1762,12 +1764,24 @@ def _get_all_sections():
         if conn: conn.close()
     return sections
 
+_missed_exam_last_run = [0.0]
+
+
 def _check_and_update_missed_exams():
     """
     Automatically updates the exam_status of scheduled applicants to 'Not Taken'
     if their exam date has passed and their status is still null.
     Returns the number of updated records.
     """
+    # perf phase 2: optional throttle. MISSED_EXAM_CHECK_SECONDS=0 (the default) runs the
+    # update on every admin list load exactly as before. A value such as 300 runs it at most
+    # once per 5 minutes per worker; the UPDATE itself is unchanged.
+    interval = _perf_cache.env_seconds('MISSED_EXAM_CHECK_SECONDS', 0)
+    if interval > 0:
+        now_mono = time.monotonic()
+        if _missed_exam_last_run[0] and now_mono - _missed_exam_last_run[0] < interval:
+            return 0
+        _missed_exam_last_run[0] = now_mono
     conn = None
     cursor = None
     updated_count = 0
@@ -3339,6 +3353,7 @@ def student_records():
 
 @auth.route('/cashier/export-student-records')
 def export_student_records():
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     # 1. Security Check
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
@@ -4210,6 +4225,7 @@ def activity_history():
 
 @auth.route('/cashier/export-activity')
 def export_activity_excel():
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     if session.get('user_role') not in ['cashier', 'accounting']:
         return redirect(url_for('auth.admin_login'))
 
@@ -4368,12 +4384,22 @@ def live_data_version():
     if session.get('user_role') not in ['cashier', 'accounting', 'admin', 'registrar']:
         return jsonify({"error": "Unauthorized"}), 401
 
+    # perf phase 2: every open staff tab polls this; the 12-subquery fingerprint is shared
+    # for LIVE_DATA_CACHE_SECONDS (default 10) per worker. A staff save clears it at once.
+    version = _perf_cache.cached('live_data_version',
+                                 _perf_cache.env_seconds('LIVE_DATA_CACHE_SECONDS', 10),
+                                 _compute_live_data_version, keep=lambda v: v != "0")
+    return jsonify({"version": version})
+
+
+def _compute_live_data_version():
+    """Read-only fingerprint of the finance tables ("0" when it cannot be computed)."""
     conn = None
     cursor = None
     try:
         conn = get_db_connection()
         if not conn:
-            return jsonify({"version": "0"})
+            return "0"
 
         cursor = conn.cursor(dictionary=True)
         cursor.execute("""
@@ -4393,12 +4419,11 @@ def live_data_version():
         """)
         row = cursor.fetchone()
         fingerprint = json.dumps(row, default=str, sort_keys=True)
-        version = hashlib.md5(fingerprint.encode()).hexdigest()
-        return jsonify({"version": version})
+        return hashlib.md5(fingerprint.encode()).hexdigest()
 
     except Exception as e:
         print(f"Error in live_data_version: {e}")
-        return jsonify({"version": "0"})
+        return "0"
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
@@ -6096,6 +6121,7 @@ def admin_generate_grade_sheet():
 
 @auth.route('/admin/grades/<int:student_user_id>/export')
 def admin_export_grades(student_user_id):
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa']:
         return redirect(url_for('auth.admin'))
 
@@ -6363,6 +6389,7 @@ def admin_import_grade_sheet():
 
 @auth.route('/admin/grades/<int:student_user_id>/import', methods=['POST'])
 def admin_import_grades(student_user_id):
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     if session.get('user_role') not in ['admin', 'registrar']:
         return jsonify({"success": False, "message": "Unauthorized"}), 401
 
@@ -6503,6 +6530,7 @@ def admin_import_grades(student_user_id):
 # ----------------- EXPORT APPLICATIONS LIST ROUTE -----------------
 @auth.route('/admin/export-applications/<export_type>')
 def admin_export_applications_list(export_type):
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     if session.get('user_role') not in ['admin', 'registrar']:
         return redirect(url_for('auth.admin'))
 
@@ -6637,6 +6665,7 @@ def admin_manage_programs():
 
 @auth.route('/admin/manage-programs/import-curriculum', methods=['POST'])
 def admin_import_curriculum():
+    import pandas as pd  # perf phase 2: loaded only when this export/import runs
     if session.get('user_role') not in ['admin', 'registrar', 'secretary']:
         return redirect(url_for('auth.admin'))
     file = request.files.get('curriculum_file')

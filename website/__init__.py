@@ -233,6 +233,11 @@ def create_app():
 
     # C. GRADING SYSTEM (merged into faculty system - routes in faculty/main/routes.py)
 
+    # perf phase 2: short in-process caches (website/perf_cache.py); a successful staff
+    # POST clears them in every worker.
+    from . import perf_cache as _perf_cache
+    _perf_cache.init_app(app)
+
     # --- 5.5 GLOBAL MAINTENANCE MODE GATE ---
     # When maintenance_mode = '1' in system_settings, block everything for
     # everyone except the superadmin. The superadmin login page stays
@@ -248,8 +253,18 @@ def create_app():
             return
         try:
             from .models import SystemSetting
-            setting = SystemSetting.query.get('maintenance_mode')
-            if setting and setting.value == '1':
+
+            def _maintenance_value():
+                setting = SystemSetting.query.get('maintenance_mode')
+                return setting.value if setting else None
+
+            # perf phase 2: read at most once per MAINTENANCE_CACHE_SECONDS (default 10) per
+            # worker instead of on every request; switching it in the admin panel clears the
+            # cache at once (staff POST), so it never takes longer than this to apply.
+            value = _perf_cache.cached('maintenance_mode',
+                                       _perf_cache.env_seconds('MAINTENANCE_CACHE_SECONDS', 10),
+                                       _maintenance_value)
+            if value == '1':
                 return render_template('maintenance.html'), 503
         except Exception as e:
             print(f"[WARN] Maintenance check error: {e}")

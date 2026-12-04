@@ -1,7 +1,7 @@
 <script>
     // --- LIVE DATA SYNC: refresh open finance pages when the database changes ---
     (function () {
-        const POLL_MS = 5000;
+        const POLL_MS = 30000;   // perf phase 2: was 5000 (server also caches the version ~10 s)
         const VERSION_URL = "{{ url_for('auth.live_data_version') }}";
         let lastVersion = null;
         let reloading = false;

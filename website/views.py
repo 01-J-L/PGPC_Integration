@@ -63,6 +63,24 @@ def _get_program_details_from_db(program_id=None):
 # ----------------- HOME PAGE -----------------
 @views.route('/')
 def home():
+    # perf phase 2: the public data below is the same for every visitor, so it is read at
+    # most once per HOME_CACHE_SECONDS (default 60) per worker. Any staff save (news,
+    # announcements, slides, FAQs, programs, admission steps, ...) clears it in every
+    # worker at once. A failed read is never cached. Each request gets its own copy.
+    import copy
+    from . import perf_cache as _perf_cache
+    data = _perf_cache.cached('public_home', _perf_cache.env_seconds('HOME_CACHE_SECONDS', 60),
+                              _load_public_home_data, keep=lambda d: d.get('_ok'))
+    data = copy.deepcopy(data)
+    data.pop('_ok', None)
+    return render_template("index.html",
+                           student_logged_in='student_id' in session,
+                           **data)
+
+
+def _load_public_home_data():
+    """Read the public home page data (SELECT only). '_ok' is False if any read failed."""
+    ok = True
     programs_from_db = list(_get_program_details_from_db().values())
     news_articles = []
     announcements = []
@@ -93,20 +111,23 @@ def home():
             faqs = cursor.fetchall()
 
     except Exception as e:
+        ok = False
         print(f"Error fetching homepage data: {e}")
         traceback.print_exc()
     finally:
         if cursor: cursor.close()
         if conn and conn.is_connected(): conn.close()
-    
-    return render_template("index.html", 
-                           student_logged_in='student_id' in session,
-                           programs=programs_from_db,
-                           news_articles=news_articles,
-                           announcements=announcements,
-                           hero_slides=hero_slides,
-                           admission_steps=admission_steps,
-                           faqs=faqs)
+    if not conn:
+        ok = False
+
+    # An empty program list can also mean the program read failed: then do not cache.
+    return dict(_ok=ok and bool(programs_from_db),
+                programs=programs_from_db,
+                news_articles=news_articles,
+                announcements=announcements,
+                hero_slides=hero_slides,
+                admission_steps=admission_steps,
+                faqs=faqs)
 
 @views.route('/announcements/<int:announcement_id>')
 def announcement_detail(announcement_id):
