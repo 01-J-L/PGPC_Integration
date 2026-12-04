@@ -112,6 +112,19 @@ WHERE NOT EXISTS (SELECT 1 FROM status_requirements);
 
 COMMIT;
 
+-- mysql -u pgpc -p pgpc_db
+-- by applicant ID
+-- SELECT applicant_id, last_name, first_name, email_address, application_status
+-- FROM applicants WHERE applicant_id = 123;
+
+-- -- by student number / name (partial, case-insensitive)
+-- SELECT applicant_id, last_name, first_name, old_student_id, email_address
+-- FROM applicants
+-- WHERE old_student_id = '2024-0001'
+--    OR last_name LIKE '%dela cruz%'
+--    OR first_name LIKE '%juan%';
+
+
 -- opencode -s ses_de83c6acaffexCpV8IRDBIhQ8I
 -- ssh root@193.168.195.112
 --  cd /var/www/pgpc/PGPC_Integration

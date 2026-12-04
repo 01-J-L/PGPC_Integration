@@ -59,7 +59,19 @@ def main():
     for table in tables:
         cur.execute(f"DROP TABLE IF EXISTS `{args.target}`.`{table}`")
         cur.execute(f"CREATE TABLE `{args.target}`.`{table}` LIKE `{SOURCE}`.`{table}`")
-        cur.execute(f"INSERT INTO `{args.target}`.`{table}` SELECT * FROM `{SOURCE}`.`{table}`")
+        # Generated columns (e.g. tuition_unit_rates.active_key) cannot be inserted
+        # explicitly, so copy the writable columns only.
+        cur.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s "
+            "AND EXTRA NOT LIKE '%%GENERATED%%' ORDER BY ORDINAL_POSITION",
+            (SOURCE, table),
+        )
+        cols = ", ".join(f"`{r[0]}`" for r in cur.fetchall())
+        cur.execute(
+            f"INSERT INTO `{args.target}`.`{table}` ({cols}) "
+            f"SELECT {cols} FROM `{SOURCE}`.`{table}`"
+        )
     cur.execute("SET FOREIGN_KEY_CHECKS = 1")
 
     cur.execute(

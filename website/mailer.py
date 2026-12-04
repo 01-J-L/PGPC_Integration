@@ -1,8 +1,8 @@
 """Central e-mail sending for the PGPC system.
 
-When AHA_SEND_API_KEY and AHA_SEND_ACCOUNT_ID are configured, messages are
-sent through the AhaSend HTTP API v2. Otherwise the existing Flask-Mail SMTP
-configuration is used, so the system keeps working during migration.
+When SENDLIBERTY_API_KEY is configured, messages are sent through the
+Sendliberty HTTP API. Otherwise the existing Flask-Mail SMTP configuration is
+used, so the system keeps working during migration.
 """
 
 import html as _html
@@ -13,15 +13,24 @@ import traceback
 import urllib.error
 import urllib.request
 from datetime import datetime
-from email.utils import parseaddr
+from email.utils import formataddr, parseaddr
 
-from flask import current_app
+from flask import current_app, has_request_context, url_for
 from flask_mail import Message
 
-DEFAULT_API_URL = 'https://api.ahasend.com'
+DEFAULT_API_URL = 'https://sendliberty.com'
 LOG_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     'email_debug.log',
+)
+
+# RFC 2606 / RFC 6761 reserved domains. Mail sent here always bounces, and
+# hard bounces hurt the connected Sendliberty sender's reputation. Test data
+# (the test suite, add_test_students.py, add_sample_students.py) uses these
+# addresses.
+RESERVED_EMAIL_DOMAINS = (
+    'example.com', 'example.net', 'example.org',
+    'test', 'example', 'invalid', 'localhost', 'local',
 )
 
 
@@ -41,9 +50,24 @@ def _config(name, default=None):
     return default if value in (None, '') else value
 
 
-def ahasend_enabled():
-    """True when both AhaSend credentials are present in the app config."""
-    return bool(_config('AHA_SEND_ACCOUNT_ID') and _config('AHA_SEND_API_KEY'))
+def public_url(endpoint, **values):
+    """Build an absolute URL for e-mails, preferring the configured SITE_URL."""
+    site_url = (_config('SITE_URL') or '').rstrip('/')
+    if has_request_context():
+        path = url_for(endpoint, **values)
+        if site_url:
+            return f"{site_url}{path}"
+        return url_for(endpoint, _external=True, **values)
+    with current_app.test_request_context('/'):
+        path = url_for(endpoint, **values)
+        if site_url:
+            return f"{site_url}{path}"
+        return url_for(endpoint, _external=True, **values)
+
+
+def sendliberty_enabled():
+    """True when a Sendliberty API key is present in the app config."""
+    return bool(_config('SENDLIBERTY_API_KEY'))
 
 
 def _normalize_sender(sender):
@@ -80,6 +104,27 @@ def _normalize_addresses(addresses):
     return result
 
 
+def _is_reserved_address(address):
+    domain = address.rsplit('@', 1)[-1].strip().lower().rstrip('.')
+    return any(
+        domain == reserved or domain.endswith('.' + reserved)
+        for reserved in RESERVED_EMAIL_DOMAINS
+    )
+
+
+def _drop_reserved_addresses(addresses):
+    """Remove test/reserved recipients so they can never bounce production mail."""
+    if _config('MAIL_ALLOW_RESERVED_DOMAINS', False):
+        return list(addresses)
+    allowed = []
+    for address in addresses:
+        if _is_reserved_address(address):
+            log_message(f"SKIPPED reserved test address: {address}")
+        else:
+            allowed.append(address)
+    return allowed
+
+
 def _html_to_text(html_body):
     text = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', html_body or '', flags=re.S | re.I)
     text = re.sub(r'<br\s*/?>', '\n', text, flags=re.I)
@@ -89,18 +134,18 @@ def _html_to_text(html_body):
     return re.sub(r'[ \t]+', ' ', text).strip()
 
 
-def _post_to_ahasend(payload):
-    account_id = _config('AHA_SEND_ACCOUNT_ID')
-    api_key = _config('AHA_SEND_API_KEY')
-    base_url = (_config('AHA_SEND_API_URL', DEFAULT_API_URL) or DEFAULT_API_URL).rstrip('/')
-    url = f"{base_url}/v2/accounts/{account_id}/messages"
+def _format_mailbox(name, email):
+    """Format a name/address pair the way Sendliberty expects."""
+    return formataddr((name, email)) if name else email
+
+
+def _post_to_sendliberty(payload):
+    api_key = _config('SENDLIBERTY_API_KEY')
+    base_url = (_config('SENDLIBERTY_API_URL', DEFAULT_API_URL) or DEFAULT_API_URL).rstrip('/')
+    url = f"{base_url}/api/send"
     log_message(
-        "AhaSend request: from=%s recipients=%s sandbox=%s"
-        % (
-            payload.get('from'),
-            [item.get('email') for item in payload.get('recipients', [])],
-            payload.get('sandbox', False),
-        )
+        "Sendliberty request: from=%s to=%s"
+        % (payload.get('from'), payload.get('to'))
     )
 
     request = urllib.request.Request(
@@ -115,65 +160,58 @@ def _post_to_ahasend(payload):
     )
 
     try:
-        timeout = int(_config('AHA_SEND_TIMEOUT', 15))
+        timeout = int(_config('SENDLIBERTY_TIMEOUT', 15))
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode('utf-8', 'replace')
-        log_message(f"CRITICAL AHASEND ERROR ({exc.code}): {detail}")
+        log_message(f"CRITICAL SENDLIBERTY ERROR ({exc.code}): {detail}")
         return False
     except Exception as exc:
-        log_message(f"CRITICAL AHASEND CONNECTION ERROR: {exc}")
+        log_message(f"CRITICAL SENDLIBERTY CONNECTION ERROR: {exc}")
         traceback.print_exc()
         return False
 
     try:
         data = json.loads(body)
     except ValueError:
-        log_message(f"CRITICAL AHASEND RESPONSE ERROR: {body}")
+        log_message(f"CRITICAL SENDLIBERTY RESPONSE ERROR: {body}")
         return False
 
-    failed = [
-        item for item in data.get('data', [])
-        if item.get('status') == 'error'
-    ]
-    if failed:
-        for item in failed:
-            log_message(f"CRITICAL AHASEND REJECTED {item.get('recipient', {}).get('email')}: {item.get('error')}")
+    if data.get('success') is False:
+        error = data.get('error') or data.get('message') or body
+        log_message(f"CRITICAL SENDLIBERTY REJECTED {payload.get('to')}: {error}")
         return False
+
+    for issue in (data.get('debug') or {}).get('issues') or []:
+        log_message(f"SENDLIBERTY WARNING: {issue}")
 
     return True
 
 
-def _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_to):
+def _send_via_sendliberty(subject, recipient, html_body, text_body, sender, reply_to):
     name, email = _normalize_sender(sender)
     if not email:
-        log_message("CRITICAL ERROR: No sender e-mail address configured for AhaSend.")
+        log_message("CRITICAL ERROR: No sender e-mail address configured for Sendliberty.")
         return False
 
     payload = {
-        'from': {'email': email},
-        'recipients': [{'email': address} for address in recipients],
+        'from': _format_mailbox(name, email),
+        'to': recipient,
         'subject': subject or '',
     }
-    if name:
-        payload['from']['name'] = name
     if html_body:
-        payload['html_content'] = html_body
+        payload['html'] = html_body
     if text_body:
-        payload['text_content'] = text_body
+        payload['text'] = text_body
     elif html_body:
-        payload['text_content'] = _html_to_text(html_body)
+        payload['text'] = _html_to_text(html_body)
     if reply_to:
         reply_name, reply_email = _normalize_sender(reply_to)
         if reply_email:
-            payload['reply_to'] = {'email': reply_email}
-            if reply_name:
-                payload['reply_to']['name'] = reply_name
-    if _config('AHA_SEND_SANDBOX', False):
-        payload['sandbox'] = True
+            payload['replyTo'] = _format_mailbox(reply_name, reply_email)
 
-    return _post_to_ahasend(payload)
+    return _post_to_sendliberty(payload)
 
 
 def _send_via_smtp(subject, recipients, html_body, text_body, sender):
@@ -200,9 +238,9 @@ def _send_via_smtp(subject, recipients, html_body, text_body, sender):
 
 def send_email(subject, recipients, html_body=None, text_body=None,
                sender=None, sender_name_override=None, reply_to=None):
-    """Send one e-mail through AhaSend (preferred) or Flask-Mail SMTP.
+    """Send one e-mail through Sendliberty (preferred) or Flask-Mail SMTP.
 
-    ``recipients`` may be a single address or a list. When AhaSend is used,
+    ``recipients`` may be a single address or a list. When Sendliberty is used,
     each recipient receives an individual copy, so no address is exposed to
     the others.
     """
@@ -213,15 +251,23 @@ def send_email(subject, recipients, html_body=None, text_body=None,
         log_message("CRITICAL ERROR: No valid e-mail recipients supplied.")
         return False
 
+    recipients = _drop_reserved_addresses(recipients)
+    if not recipients:
+        log_message("E-mail not sent: every recipient is a reserved test address.")
+        return True
+
     name, email = _normalize_sender(sender)
     if sender_name_override:
         name = sender_name_override
     sender = (name, email) if email else None
 
-    if ahasend_enabled():
-        sent = _send_via_ahasend(subject, recipients, html_body, text_body, sender, reply_to)
+    if sendliberty_enabled():
+        sent = True
+        for recipient in recipients:
+            if not _send_via_sendliberty(subject, recipient, html_body, text_body, sender, reply_to):
+                sent = False
         if sent:
-            log_message(f"SUCCESS: Email sent via AhaSend to {recipients}.")
+            log_message(f"SUCCESS: Email sent via Sendliberty to {recipients}.")
         return sent
 
     sent = _send_via_smtp(subject, recipients, html_body, text_body, sender)
@@ -232,7 +278,7 @@ def send_email(subject, recipients, html_body=None, text_body=None,
 
 def send_message(msg):
     """Send a pre-built flask_mail.Message through the configured provider."""
-    if ahasend_enabled():
+    if sendliberty_enabled():
         recipients = list(msg.recipients or []) + list(msg.bcc or []) + list(msg.cc or [])
         return send_email(
             subject=msg.subject or '',

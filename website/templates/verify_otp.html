@@ -88,7 +88,7 @@
                 <form action="{{ url_for('auth.resend_otp_action') }}" method="POST" class="mt-4 text-center md:text-left">
                     <input type="hidden" name="email" value="{{ email }}">
                     <p class="text-sm text-gray-600">Didn't receive the OTP or it expired?</p>
-                    <button type="submit" id="resendOtpButton" class="font-medium text-blue-600 hover:text-blue-500 underline disabled:opacity-50 disabled:cursor-not-allowed">
+                    <button type="submit" id="resendOtpButton" data-wait="{{ resend_wait|default(0) }}" class="font-medium text-blue-600 hover:text-blue-500 underline disabled:opacity-50 disabled:cursor-not-allowed">
                         Resend OTP
                     </button>
                 </form>
@@ -122,73 +122,16 @@ document.addEventListener('DOMContentLoaded', function () {
         return; // Button doesn't exist (e.g., email not provided)
     }
 
-    const cooldownKey = 'resendOtpCooldownEndTime_verify'; // Unique key for this page/form
-    const cooldownDuration = 2 * 60 * 1000; // 2 minutes in milliseconds
+    // The server is the source of truth for the cooldown. `data-wait` is the
+    // seconds still left for THIS address, so switching accounts or reloading
+    // never inherits another address's countdown.
+    const cooldownDuration = 60 * 1000; // matches security.SEND_COOLDOWN
+    const initialWait = parseInt(resendButton.dataset.wait || '0', 10) * 1000;
+    let endTime = new Date().getTime() + (isNaN(initialWait) ? 0 : initialWait);
     let countdownInterval;
-
-    // Helper functions for localStorage with try-catch for robustness
-    function getLocalStorageItem(key) {
-        try {
-            return localStorage.getItem(key);
-        } catch (e) {
-            console.warn("LocalStorage access denied. OTP resend cooldown will not persist across page loads.");
-            return null;
-        }
-    }
-
-    function setLocalStorageItem(key, value) {
-        try {
-            localStorage.setItem(key, value);
-        } catch (e) {
-            // console.warn("LocalStorage access denied...");
-        }
-    }
-
-    function removeLocalStorageItem(key) {
-        try {
-            localStorage.removeItem(key);
-        } catch (e) {
-            // console.warn("LocalStorage access denied...");
-        }
-    }
-
-    function updateButtonState() {
-        const endTimeString = getLocalStorageItem(cooldownKey);
-        if (!endTimeString) {
-            enableButton();
-            return;
-        }
-
-        const endTime = parseInt(endTimeString, 10);
-        const now = new Date().getTime();
-        const timeLeft = endTime - now;
-
-        if (timeLeft > 0) {
-            disableButton();
-            const secondsLeft = Math.ceil(timeLeft / 1000);
-            resendButton.textContent = `Resend OTP (${secondsLeft}s)`;
-            
-            if (countdownInterval) clearInterval(countdownInterval); // Clear existing interval
-            countdownInterval = setInterval(() => {
-                const currentNow = new Date().getTime();
-                const currenttimeLeft = endTime - currentNow;
-                if (currenttimeLeft <= 0) {
-                    enableButton();
-                    removeLocalStorageItem(cooldownKey);
-                    clearInterval(countdownInterval);
-                } else {
-                    resendButton.textContent = `Resend OTP (${Math.ceil(currenttimeLeft / 1000)}s)`;
-                }
-            }, 1000);
-        } else {
-            enableButton();
-            removeLocalStorageItem(cooldownKey);
-        }
-    }
 
     function disableButton() {
         resendButton.disabled = true;
-        // Tailwind classes for disabled state are added via `disabled:opacity-50 disabled:cursor-not-allowed` on the button
     }
 
     function enableButton() {
@@ -197,26 +140,37 @@ document.addEventListener('DOMContentLoaded', function () {
         resendButton.textContent = 'Resend OTP';
     }
 
-    // Attach event listener to the form containing the resend button
+    function startCountdown() {
+        if (countdownInterval) clearInterval(countdownInterval);
+        const tick = () => {
+            const timeLeft = endTime - new Date().getTime();
+            if (timeLeft <= 0) {
+                enableButton();
+                return;
+            }
+            disableButton();
+            resendButton.textContent = `Resend OTP (${Math.ceil(timeLeft / 1000)}s)`;
+        };
+        tick();
+        countdownInterval = setInterval(tick, 1000);
+    }
+
     const resendForm = resendButton.closest('form');
     if (resendForm) {
-        resendForm.addEventListener('submit', function(event) {
-            // This event fires just before the form submits.
-            // We set the cooldown here. The page will then reload (or navigate).
-            // On page load, updateButtonState will pick up the cooldown.
-            if (!resendButton.disabled) { // Only set cooldown if button was active
-                const newEndTime = new Date().getTime() + cooldownDuration;
-                setLocalStorageItem(cooldownKey, newEndTime.toString());
-                // No need to call updateButtonState() here immediately as form submission will reload page.
-                // However, disabling it immediately provides quicker feedback if submission is slow.
-                disableButton();
-                resendButton.textContent = `Resend OTP (${Math.ceil(cooldownDuration / 1000)}s)`;
+        resendForm.addEventListener('submit', function () {
+            if (resendButton.disabled) {
+                return;
             }
+            endTime = new Date().getTime() + cooldownDuration;
+            startCountdown();
         });
     }
 
-    // Initial check when the page loads
-    updateButtonState();
+    if (endTime > new Date().getTime()) {
+        startCountdown();
+    } else {
+        enableButton();
+    }
 });
 </script>
 

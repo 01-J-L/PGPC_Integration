@@ -38,7 +38,7 @@ from flask import abort
 from . import messaging
 from . import security
 from . import perf_cache as _perf_cache
-from .mailer import send_email as send_via_provider, ahasend_enabled
+from .mailer import send_email as send_via_provider, sendliberty_enabled, public_url
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 from .timeutil import DB_TIME_ZONE as _DB_TIME_ZONE, today_ph as _today_ph, today_input as _today_input
 
@@ -1274,10 +1274,10 @@ def _is_email_trigger_enabled(trigger_name):
 def _send_email(subject, recipients, html_body, sender_name_override=None):
     """
     Base function to send emails.
-    Uses the AhaSend HTTP API when configured, otherwise Flask-Mail SMTP.
+    Uses the Sendliberty HTTP API when configured, otherwise Flask-Mail SMTP.
     """
-    # 1. Check Credentials (AhaSend needs its API key; SMTP needs username/password)
-    if not ahasend_enabled():
+    # 1. Check Credentials (Sendliberty needs its API key; SMTP needs username/password)
+    if not sendliberty_enabled():
         username = current_app.config.get('MAIL_USERNAME')
         password = current_app.config.get('MAIL_PASSWORD')
         if not username or not password:
@@ -1322,7 +1322,7 @@ def send_otp_email(user_email, otp_code):
     subject = f"Verify Your PGPC Account - OTP: {otp_code} - {sender_name_from_config}"
     
     try:
-        verify_url = url_for('auth.verify_otp_page', _external=True) 
+        verify_url = public_url('auth.verify_otp_page')
     except RuntimeError:
         verify_url = f"{current_app.config.get('PREFERRED_URL_SCHEME', 'http')}://{current_app.config.get('SERVER_NAME', 'your-domain.com')}/verify-otp"
 
@@ -1443,7 +1443,7 @@ def send_enrollment_rejection_email(applicant_email, applicant_name, application
     subject = f"Update on Your Enrollment for Application {app_id_formatted} - {sender_name_from_config}"
     
     try:
-        status_url = url_for('views.application_status_page', _external=True)
+        status_url = public_url('views.application_status_page')
     except RuntimeError:
         status_url = f"{current_app.config.get('PREFERRED_URL_SCHEME', 'http')}://{current_app.config.get('SERVER_NAME', 'your-domain.com')}/application-status"
 
@@ -1476,7 +1476,7 @@ def send_password_reset_email(user_email, token):
 
     sender_name_from_config = current_app.config.get('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     try:
-        reset_url = url_for('auth.reset_password_page', token=token, _external=True)
+        reset_url = public_url('auth.reset_password_page', token=token)
     except RuntimeError as e:
         print(f"CRITICAL: Cannot generate external reset URL. Error: {e}")
         return False, None
@@ -1495,7 +1495,7 @@ def send_admin_created_account_email(user_email, user_full_name, temporary_passw
 
     sender_name_from_config = current_app.config.get('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     try:
-        login_url = url_for('auth.student_login_page', _external=True)
+        login_url = public_url('auth.student_login_page')
     except RuntimeError:
         login_url = f"{current_app.config.get('PREFERRED_URL_SCHEME', 'http')}://{current_app.config.get('SERVER_NAME', 'your-domain.com')}/student-login"
 
@@ -8464,7 +8464,7 @@ def admin_announcement_form(announcement_id):
                     """
                     
                     # Each recipient gets an individual copy (no addresses shared).
-                    # AhaSend accepts at most 100 recipients per request, so batch them.
+                    # Send in batches to keep each mailer call bounded.
                     try:
                         all_sent = True
                         for start in range(0, len(recipients), 100):
@@ -9632,6 +9632,13 @@ def create_student_account_page():
         if not all([email, password, confirm_password, student_type]):
             flash('Please fill out all fields.', 'warning')
             return redirect(url_for('auth.create_student_account_page'))
+
+        # An OTP was just sent to this address: keep the same 60s cooldown as
+        # the resend button instead of silently sending another e-mail.
+        wait = security.send_wait('otp-student', email)
+        if wait:
+            flash(security.send_wait_message(wait), 'warning')
+            return redirect(url_for('auth.create_student_account_page'))
         
         conn = None; cursor = None
         try:
@@ -9685,8 +9692,9 @@ def create_student_account_page():
                         WHERE email = %s
                     """, (hashed_password, otp_code, otp_expiry, student_type, old_student_id if student_type == 'old' else None, email))
                     conn.commit()
-                    email_sent = send_otp_email(email, otp_code)
-                    if email_sent:
+                    if not security.register_send('otp-student', email, cooldown=False):
+                        flash(security.SEND_LOCKED_MESSAGE, 'danger')
+                    elif send_otp_email(email, otp_code):
                         flash('Account existed but was not verified. A new OTP has been sent. Please verify.', 'info')
                     else:
                         flash('Failed to send OTP email.', 'danger')
@@ -9701,8 +9709,9 @@ def create_student_account_page():
             """, (email, hashed_password, otp_code, otp_expiry, False, student_type, old_student_id if student_type == 'old' else None))
             conn.commit()
             
-            email_sent = send_otp_email(email, otp_code)
-            if email_sent:
+            if not security.register_send('otp-student', email, cooldown=False):
+                flash(security.SEND_LOCKED_MESSAGE, 'danger')
+            elif send_otp_email(email, otp_code):
                 flash('✅ Account created! Please check your email for an OTP.', 'success')
             else:
                 flash('Account created, but failed to send OTP.', 'warning')
@@ -9726,6 +9735,16 @@ def create_student_account_page():
             
     return render_template('create_account.html')
 
+def _render_verify_otp(email, **context):
+    """Render the OTP page with the server's real resend cooldown for this address."""
+    return render_template(
+        'verify_otp.html',
+        email=email,
+        resend_wait=security.send_wait('otp-student', email) if email else 0,
+        **context,
+    )
+
+
 @auth.route('/verify-otp', methods=['GET', 'POST'])
 def verify_otp_page():
     email_to_verify = session.get('pending_verification_email')
@@ -9747,14 +9766,14 @@ def verify_otp_page():
 
         if not otp_entered:
             flash("Please enter the OTP.", "warning")
-            return render_template('verify_otp.html', email=email_to_verify)
+            return _render_verify_otp(email_to_verify)
 
         conn = None; cursor = None
         try:
             conn = get_db_connection()
             if not conn:
                 flash("Database connection error.", "danger")
-                return render_template('verify_otp.html', email=email_to_verify)
+                return _render_verify_otp(email_to_verify)
             
             cursor = conn.cursor(dictionary=True)
             cursor.execute("SELECT id, otp_code, otp_expiry, is_verified FROM student_users WHERE email = %s", (email_to_verify,))
@@ -9763,7 +9782,7 @@ def verify_otp_page():
             if not user:
                 # Round 4: same answer as a wrong code, so the page does not reveal which addresses exist
                 flash("Invalid OTP. Please try again.", "danger")
-                return render_template('verify_otp.html', email=email_to_verify)
+                return _render_verify_otp(email_to_verify)
             
             if user['is_verified']:
                 flash("Account already verified. You can log in.", "info")
@@ -9775,15 +9794,15 @@ def verify_otp_page():
                 try: db_otp_expiry = datetime.datetime.fromisoformat(db_otp_expiry)
                 except ValueError:
                     flash("OTP expiry data error. Contact support.", "danger")
-                    return render_template('verify_otp.html', email=email_to_verify)
+                    return _render_verify_otp(email_to_verify)
             
             if not user['otp_code'] or not db_otp_expiry :
                 flash("OTP not set or issue with expiry for this account. Try resending OTP.", "danger")
-                return render_template('verify_otp.html', email=email_to_verify, show_resend=True)
+                return _render_verify_otp(email_to_verify, show_resend=True)
 
             if db_otp_expiry < datetime.datetime.now():
                 flash("OTP has expired. Please request a new one.", "danger")
-                return render_template('verify_otp.html', email=email_to_verify, show_resend=True)
+                return _render_verify_otp(email_to_verify, show_resend=True)
 
             otp_key = security.throttle_key('otp-student', email_to_verify)
             if hmac.compare_digest(str(user['otp_code']), str(otp_entered).strip()):
@@ -9805,19 +9824,19 @@ def verify_otp_page():
                     conn.commit()
                     security.Throttle.reset(otp_key)
                     flash("Too many wrong codes. This code is no longer valid; please request a new one.", "danger")
-                    return render_template('verify_otp.html', email=email_to_verify, show_resend=True)
+                    return _render_verify_otp(email_to_verify, show_resend=True)
                 flash("Invalid OTP. Please try again.", "danger")
-                return render_template('verify_otp.html', email=email_to_verify)
+                return _render_verify_otp(email_to_verify)
 
         except Exception:
             flash("An error occurred during OTP verification. Please try again.", "danger")
             traceback.print_exc()
-            return render_template('verify_otp.html', email=email_to_verify)
+            return _render_verify_otp(email_to_verify)
         finally:
             if cursor: cursor.close()
             if conn and conn.is_connected(): conn.close()
 
-    return render_template('verify_otp.html', email=email_to_verify)
+    return _render_verify_otp(email_to_verify)
 
 @auth.route('/resend-otp', methods=['POST'])
 def resend_otp_action():
@@ -9846,11 +9865,11 @@ def resend_otp_action():
         if wait:
             flash(security.send_wait_message(wait), "danger")
             session['pending_verification_email'] = email_to_resend
-            return render_template('verify_otp.html', email=email_to_resend), 429
+            return _render_verify_otp(email_to_resend), 429
         if not security.send_allowed('otp-student', email_to_resend):
             flash(security.SEND_LOCKED_MESSAGE, "danger")
             session['pending_verification_email'] = email_to_resend
-            return render_template('verify_otp.html', email=email_to_resend), 429
+            return _render_verify_otp(email_to_resend), 429
         if not user or user['is_verified']:
             flash(generic, "info")
             session['pending_verification_email'] = email_to_resend
@@ -9981,13 +10000,6 @@ def forgot_password_request_page():
         # Round 4: one answer for registered and unknown addresses (no account discovery),
         # and a cap on reset e-mails per address.
         generic = "If that email address is registered, a password reset link has been sent to it."
-        wait = security.send_wait('reset-student', email)
-        if wait:
-            flash(security.send_wait_message(wait), "danger")
-            return render_template('forgot_password_request.html'), 429
-        if not security.send_allowed('reset-student', email):
-            flash(security.SEND_LOCKED_MESSAGE, "danger")
-            return render_template('forgot_password_request.html'), 429
         conn = None; cursor = None
         try:
             conn = get_db_connection()
@@ -9995,6 +10007,25 @@ def forgot_password_request_page():
             cursor = conn.cursor(dictionary=True)
             cursor.execute("SELECT id FROM student_users WHERE email = %s", (email,))
             user = cursor.fetchone()
+
+            # Staff accounts (faculty / admission) live in `users`, not
+            # `student_users`. Look them up too so the same "Forgot password"
+            # page works for every account type instead of silently doing
+            # nothing for staff addresses.
+            staff_user = None
+            if not user:
+                from .models import User as StaffUser
+                staff_user = StaffUser.query.filter_by(email=email).first()
+
+            kind = 'reset-student' if user else ('reset-faculty' if staff_user else 'reset-student')
+            wait = security.send_wait(kind, email)
+            if wait:
+                flash(security.send_wait_message(wait), "danger")
+                return render_template('forgot_password_request.html'), 429
+            if not security.send_allowed(kind, email):
+                flash(security.SEND_LOCKED_MESSAGE, "danger")
+                return render_template('forgot_password_request.html'), 429
+
             if user:
                 token = secrets.token_urlsafe(32)
                 expiry = datetime.datetime.now() + timedelta(hours=1)
@@ -10004,10 +10035,14 @@ def forgot_password_request_page():
                 if not email_sent:
                     # never log the link itself: it is a live password-reset credential
                     print(f"[WARN] Password reset e-mail could not be sent (student_users.id={user['id']}).")
+            elif staff_user:
+                from .faculty.auth.routes import send_password_reset_email as send_staff_password_reset_email
+                if not send_staff_password_reset_email(staff_user):
+                    print(f"[WARN] Password reset e-mail could not be sent (users.id={staff_user.id}).")
             flash(generic, "success")
             return redirect(url_for('auth.forgot_password_request_page'))
         except Exception:
-            flash('Error processing request. Please try again.', 'danger'); traceback.print_exc()
+            flash('Error processing request. Please try again.', "danger"); traceback.print_exc()
             return redirect(url_for('auth.forgot_password_request_page'))
         finally:
             if cursor: cursor.close()

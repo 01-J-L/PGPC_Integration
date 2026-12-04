@@ -5,7 +5,7 @@ from website import db
 from website.faculty.auth.forms import LoginForm, RegistrationForm, PasswordResetRequestForm, PasswordResetForm, VerifyOTPForm
 from website.faculty.models import User
 from flask_login import current_user, login_user, logout_user
-from website.mailer import send_email
+from website.mailer import send_email, public_url
 from website import security
 import os
 
@@ -27,11 +27,11 @@ If you did not request this, please ignore this email.
 
 def send_password_reset_email(user):
     token = user.get_reset_password_token()
-    send_email(
+    return send_email(
         'Password Reset Request - Faculty System',
         [user.email],
         text_body=f'''To reset your password, visit the following link:
-{url_for('faculty_auth.reset_password', token=token, _external=True)}
+{public_url('faculty_auth.reset_password', token=token)}
 
 This link will expire in 30 minutes.
 If you did not make this request then simply ignore this email.
