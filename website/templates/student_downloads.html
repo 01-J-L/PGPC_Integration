@@ -40,6 +40,9 @@ tailwind.config = {
 
     <div class="flex-1 flex flex-col min-w-0 main-content-wrapper bg-gray-50">
         <header class="bg-white px-4 md:px-8 py-4 flex items-center justify-between border-b border-gray-200 shadow-sm z-10 sticky top-0">
+    <!-- perf phase 4: preconnect to the CDNs this page loads from -->
+    <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
             <div class="flex items-center gap-4">
                 <button id="sidebar-toggle" class="lg:hidden text-gray-500 hover:text-blue-600"><i class="ri-menu-2-line text-2xl"></i></button>
                 <h2 class="text-lg font-bold text-gray-800">Student Resources</h2>

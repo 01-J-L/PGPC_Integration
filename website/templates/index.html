@@ -1569,7 +1569,7 @@
             <article class="featured-article">
                 <div class="featured-image">
                     <img src="{{ url_for('static', filename='images/uploads/' + news_articles[0].image_filename) if news_articles[0].image_filename else url_for('static', filename='images/default_news.jpg') }}"
-                        alt="{{ news_articles[0].title }}">
+                        loading="lazy" decoding="async" alt="{{ news_articles[0].title }}">
                 </div>
                 <div class="featured-content">
                     <p class="news-date">{{ news_articles[0].publish_date.strftime('%B %d, %Y') if
@@ -1591,7 +1591,7 @@
             <div class="news-card reveal-on-scroll"
                 data-publish-date="{{ article.publish_date.isoformat() if article.publish_date else '' }}">
                 <img src="{{ url_for('static', filename='images/uploads/' + article.image_filename) if article.image_filename else url_for('static', filename='images/default_news.jpg') }}"
-                    alt="{{ article.title }}" class="news-image">
+                    loading="lazy" decoding="async" alt="{{ article.title }}" class="news-image">
                 <div class="news-content">
                     <h2 class="news-title">{{ article.title }}</h2>
                     <p class="news-date">{{ article.publish_date.strftime('%B %d, %Y') if article.publish_date }}</p>
@@ -1634,7 +1634,7 @@
 </section>
 
 <script>
-    (function () { if (!window.chatbase || window.chatbase("getState") !== "initialized") { window.chatbase = (...arguments) => { if (!window.chatbase.q) { window.chatbase.q = [] } window.chatbase.q.push(arguments) }; window.chatbase = new Proxy(window.chatbase, { get(target, prop) { if (prop === "q") { return target.q } return (...args) => target(prop, ...args) } }) } const onLoad = function () { const script = document.createElement("script"); script.src = "https://www.chatbase.co/embed.min.js"; script.id = "MGHKRRouiIubTplvl2PXZ"; script.domain = "www.chatbase.co"; document.body.appendChild(script) }; if (document.readyState === "complete") { onLoad() } else { window.addEventListener("load", onLoad) } })();
+    (function () { if (!window.chatbase || window.chatbase("getState") !== "initialized") { window.chatbase = (...arguments) => { if (!window.chatbase.q) { window.chatbase.q = [] } window.chatbase.q.push(arguments) }; window.chatbase = new Proxy(window.chatbase, { get(target, prop) { if (prop === "q") { return target.q } return (...args) => target(prop, ...args) } }) } const onLoad = function () { const script = document.createElement("script"); script.src = "https://www.chatbase.co/embed.min.js"; script.id = "MGHKRRouiIubTplvl2PXZ"; script.domain = "www.chatbase.co"; document.body.appendChild(script) }; const later = function () { setTimeout(onLoad, 3000) }; /* perf phase 4: chat widget 3 s after the page has loaded */ if (document.readyState === "complete") { later() } else { window.addEventListener("load", later) } })();
 </script>
 
 <button class="go-top-btn" id="goTopBtn" title="Go to top">
@@ -1644,7 +1644,7 @@
 <footer class="footer">
     <!-- Dynamic Logo -->
     <img src="{{ url_for('static', filename='images/uploads/' + global_content.footer_logo_image) if global_content.footer_logo_image else url_for('static', filename='logopgpc.png') }}"
-        alt="Padre Garcia Polytechnic College logo" class="footer-logo" />
+        loading="lazy" decoding="async" alt="Padre Garcia Polytechnic College logo" class="footer-logo" />
 
     <!-- Dynamic Title & Slogan -->
     <h2 class="footer-title">{{ global_content.footer_title or 'Padre Garcia Polytechnic College' }}</h2>

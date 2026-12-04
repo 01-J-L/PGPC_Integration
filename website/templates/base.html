@@ -1,12 +1,17 @@
 <!DOCTYPE html>
 <html lang="en">
     <head>
+    <!-- perf phase 4: preconnect to the CDNs this page loads from -->
+    <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://unpkg.com" crossorigin>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
         {% set site_base = (config.SITE_URL or request.url_root).rstrip('/') %}
         {% set canonical_url = site_base ~ request.path %}
         <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
-        <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+        <!-- perf phase 4: Material Icons font removed: no page uses the material-icons class -->
         <script src="{{ url_for('static', filename='css/motion.js') }}"></script>
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css"/>
         <!-- Bootstrap CSS -->
