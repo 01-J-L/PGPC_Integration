@@ -1,0 +1,26 @@
+# perf phase 6: gunicorn with threads (NOT applied automatically)
+#
+# NEEDED FROM YOU FIRST: the output of these two commands on the VPS
+#     nproc
+#     free -m
+# The worker count below is a placeholder until then.
+#
+# Rule used:  workers = number of CPU cores (nproc) + 1, but at most what the RAM allows:
+#             each worker of this app needs roughly 150-250 MB (Flask + SQLAlchemy + openpyxl;
+#             pandas is now loaded only when an Excel export runs). Keep at least ~40 % of
+#             "total" RAM free for MySQL/MariaDB on the same server.
+#   Example: nproc = 2, free -m total = 3900  ->  --workers 3 --threads 4
+#   Example: nproc = 1, free -m total = 1900  ->  --workers 2 --threads 4
+#
+# Why threads: one slow page (an export, a big list) no longer blocks the whole worker;
+# the other threads keep answering. The app keeps no per-request state in shared memory
+# (login throttling is in the database; the small caches use locks).
+# Database connections: each thread may hold its own connection, so peak connections are
+# about workers x threads x 2. Check MySQL allows it:  SHOW VARIABLES LIKE 'max_connections';
+#
+# Replace ONLY the ExecStart= line in /etc/systemd/system/pgpc.service (keep your paths):
+
+ExecStart=/var/www/pgpc/venv/bin/gunicorn --workers WORKERS --worker-class gthread --threads 4 --timeout 120 --graceful-timeout 30 --max-requests 2000 --max-requests-jitter 200 --bind 127.0.0.1:8000 main:app
+
+# --max-requests: each worker is replaced after ~2000 requests (staggered), which keeps
+# memory from slowly growing over weeks. Remove it if you prefer the old behaviour.
