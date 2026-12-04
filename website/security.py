@@ -6,6 +6,8 @@ configuration checks.
 * ``Throttle`` - failed sign-in / OTP / reset counters kept in the database
   (table ``auth_throttle``) so the limit is shared by every gunicorn worker and survives
   restarts. Keys are hashed, so no e-mail address or username is stored in that table.
+  A short one-minute cooldown starts after 3 wrong passwords, and reset e-mails to the
+  same address must be at least 60 seconds apart (on top of the hourly cap).
 * ``start_authenticated_session()`` - clears the whole session before a login writes
   its identity, so a student can never inherit a staff role left in the same browser
   (and the other way round).
@@ -23,13 +25,31 @@ import os
 from flask import request, session
 from sqlalchemy import text
 
-LOGIN_LIMIT, LOGIN_WINDOW, LOGIN_LOCK = 5, 15 * 60, 15 * 60        # per account
+LOGIN_LIMIT, LOGIN_WINDOW, LOGIN_LOCK = 5, 15 * 60, 15 * 60        # per account (hard lock)
+LOGIN_COOLDOWN_LIMIT, LOGIN_COOLDOWN = 3, 60                       # per account (short cooldown)
 IP_LIMIT, IP_WINDOW, IP_LOCK = 30, 15 * 60, 15 * 60                # per client address
 OTP_LIMIT, OTP_WINDOW = 5, 10 * 60                                 # wrong codes per issued OTP
 SEND_LIMIT, SEND_WINDOW, SEND_LOCK = 5, 60 * 60, 60 * 60           # OTP / reset e-mails per address
+SEND_COOLDOWN = 60                                                 # seconds between two e-mails to one address
 
 LOCKED_MESSAGE = 'Too many attempts. Please wait 15 minutes and try again.'
 SEND_LOCKED_MESSAGE = 'Too many requests for this address. Please wait an hour and try again.'
+
+
+def _wait_text(seconds):
+    seconds = max(1, int(seconds or 0))
+    if seconds >= 60:
+        minutes = (seconds + 59) // 60
+        return f'{minutes} minute{"s" if minutes != 1 else ""}'
+    return f'{seconds} second{"s" if seconds != 1 else ""}'
+
+
+def login_wait_message(seconds):
+    return f'Too many attempts. Please try again in {_wait_text(seconds)}.'
+
+
+def send_wait_message(seconds):
+    return f'Please wait {_wait_text(seconds)} before requesting another e-mail.'
 
 
 def _truthy(value):
@@ -118,6 +138,31 @@ class Throttle:
             return 0
 
     @classmethod
+    def remaining(cls, key):
+        """Seconds until `key` may be used again (0 when it is not locked)."""
+        try:
+            with cls._engine().begin() as c:
+                n = c.execute(text("SELECT TIMESTAMPDIFF(SECOND, NOW(), locked_until) "
+                                   "FROM auth_throttle WHERE throttle_key = :k"), {'k': key}).scalar()
+                return max(0, int(n or 0))
+        except Exception as e:  # pragma: no cover
+            print(f'[WARN] throttle read failed: {type(e).__name__}')
+            return 0
+
+    @classmethod
+    def lock(cls, key, seconds):
+        """Set (or extend) a lock on `key` without counting a failure."""
+        try:
+            with cls._engine().begin() as c:
+                c.execute(text("""
+                    INSERT INTO auth_throttle (throttle_key, failures, window_started, locked_until)
+                    VALUES (:k, 0, NOW(), NOW() + INTERVAL :s SECOND)
+                    ON DUPLICATE KEY UPDATE locked_until = NOW() + INTERVAL :s SECOND
+                """), {'k': key, 's': seconds})
+        except Exception as e:  # pragma: no cover
+            print(f'[WARN] throttle lock failed: {type(e).__name__}')
+
+    @classmethod
     def reset(cls, key):
         try:
             with cls._engine().begin() as c:
@@ -126,14 +171,25 @@ class Throttle:
             print(f'[WARN] throttle reset failed: {type(e).__name__}')
 
 
+def login_wait(kind, identifier):
+    """Seconds until this account (or this client address) may try to sign in again."""
+    waits = [Throttle.remaining(throttle_key('login-' + kind, identifier)),
+             Throttle.remaining(throttle_key('login-cool-' + kind, identifier))]
+    if ip_limit_applies():
+        waits.append(Throttle.remaining(throttle_key('login-ip', client_ip())))
+    return max(waits)
+
+
 def login_blocked(kind, identifier):
     """True when this account (or this client address) is locked after failed sign-ins."""
-    if Throttle.is_locked(throttle_key('login-' + kind, identifier)):
-        return True
-    return ip_limit_applies() and Throttle.is_locked(throttle_key('login-ip', client_ip()))
+    return login_wait(kind, identifier) > 0
 
 
 def login_failed(kind, identifier):
+    # 3 wrong passwords inside the window: a one-minute cooldown (the "keep guessing" case)
+    Throttle.hit(throttle_key('login-cool-' + kind, identifier),
+                 LOGIN_COOLDOWN_LIMIT, LOGIN_WINDOW, LOGIN_COOLDOWN)
+    # 5 wrong passwords: the longer hard lock stays as the backstop
     Throttle.hit(throttle_key('login-' + kind, identifier), LOGIN_LIMIT, LOGIN_WINDOW, LOGIN_LOCK)
     if ip_limit_applies():
         Throttle.hit(throttle_key('login-ip', client_ip()), IP_LIMIT, IP_WINDOW, IP_LOCK)
@@ -141,14 +197,24 @@ def login_failed(kind, identifier):
 
 def login_succeeded(kind, identifier):
     Throttle.reset(throttle_key('login-' + kind, identifier))
+    Throttle.reset(throttle_key('login-cool-' + kind, identifier))
+
+
+def send_wait(kind, address):
+    """Seconds until another OTP / reset e-mail may be sent to this address (0 = now)."""
+    return max(Throttle.remaining(throttle_key('send-' + kind, address)),
+               Throttle.remaining(throttle_key('send-cool-' + kind, address)))
 
 
 def send_allowed(kind, address):
-    """Count one outgoing OTP / reset e-mail for `address`; False once the hourly limit is used."""
+    """Count one outgoing OTP / reset e-mail for `address`; False once the limit is used."""
     key = throttle_key('send-' + kind, address)
-    if Throttle.is_locked(key):
+    if Throttle.is_locked(key) or send_wait(kind, address) > 0:
         return False
-    return Throttle.hit(key, SEND_LIMIT + 1, SEND_WINDOW, SEND_LOCK) <= SEND_LIMIT
+    allowed = Throttle.hit(key, SEND_LIMIT + 1, SEND_WINDOW, SEND_LOCK) <= SEND_LIMIT
+    if allowed:
+        Throttle.lock(throttle_key('send-cool-' + kind, address), SEND_COOLDOWN)
+    return allowed
 
 
 # ---------------------------------------------------------------------------

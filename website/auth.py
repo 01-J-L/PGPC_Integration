@@ -8876,8 +8876,9 @@ def admin_login():
     password = request.form.get('password')
 
     # Round 4: brute-force protection (per account, and per client address when known)
-    if security.login_blocked('staff', username):
-        flash(security.LOCKED_MESSAGE, 'danger')
+    wait = security.login_wait('staff', username)
+    if wait:
+        flash(security.login_wait_message(wait), 'danger')
         return render_template('admin.html'), 429
 
     conn = None
@@ -9004,8 +9005,9 @@ def superadmin_login():
     password = request.form.get('password')
 
     # Round 4: brute-force protection
-    if security.login_blocked('superadmin', username):
-        flash(security.LOCKED_MESSAGE, 'danger')
+    wait = security.login_wait('superadmin', username)
+    if wait:
+        flash(security.login_wait_message(wait), 'danger')
         return render_template("superadmin_login.html"), 429
 
     conn = None
@@ -9840,15 +9842,19 @@ def resend_otp_action():
 
         # Round 4: the same answer whether or not the address has an unverified account
         generic = "If an unverified account uses this address, a new OTP has been sent to it."
-        if not user or user['is_verified']:
-            flash(generic, "info")
+        wait = security.send_wait('otp-student', email_to_resend)
+        if wait:
+            flash(security.send_wait_message(wait), "danger")
             session['pending_verification_email'] = email_to_resend
-            return redirect(url_for('auth.verify_otp_page'))
-
+            return render_template('verify_otp.html', email=email_to_resend), 429
         if not security.send_allowed('otp-student', email_to_resend):
             flash(security.SEND_LOCKED_MESSAGE, "danger")
             session['pending_verification_email'] = email_to_resend
             return render_template('verify_otp.html', email=email_to_resend), 429
+        if not user or user['is_verified']:
+            flash(generic, "info")
+            session['pending_verification_email'] = email_to_resend
+            return redirect(url_for('auth.verify_otp_page'))
 
         new_otp_code = f"{secrets.randbelow(1000000):06d}"
         new_otp_expiry = datetime.datetime.now() + timedelta(minutes=10)
@@ -9890,8 +9896,9 @@ def student_login_page():
         if not email or not password: flash('Please fill out all fields.', 'warning'); return redirect(url_for('auth.student_login_page'))
         email = email.strip()
         # Round 4: brute-force protection (per account, and per client address when known)
-        if security.login_blocked('student', email):
-            flash(security.LOCKED_MESSAGE, 'danger')
+        wait = security.login_wait('student', email)
+        if wait:
+            flash(security.login_wait_message(wait), 'danger')
             return render_template('student_login.html'), 429
 
         conn = None; cursor = None
@@ -9974,6 +9981,10 @@ def forgot_password_request_page():
         # Round 4: one answer for registered and unknown addresses (no account discovery),
         # and a cap on reset e-mails per address.
         generic = "If that email address is registered, a password reset link has been sent to it."
+        wait = security.send_wait('reset-student', email)
+        if wait:
+            flash(security.send_wait_message(wait), "danger")
+            return render_template('forgot_password_request.html'), 429
         if not security.send_allowed('reset-student', email):
             flash(security.SEND_LOCKED_MESSAGE, "danger")
             return render_template('forgot_password_request.html'), 429

@@ -53,8 +53,9 @@ def login():
         login_identifier = (form.email.data or '').strip()
         password = form.password.data
         # Round 4: brute-force protection (per account, and per client address when known)
-        if security.login_blocked('faculty', login_identifier):
-            flash(security.LOCKED_MESSAGE, 'error')
+        wait = security.login_wait('faculty', login_identifier)
+        if wait:
+            flash(security.login_wait_message(wait), 'error')
             return render_template('faculty/login.html', title='Sign In', form=form), 429
 
         # Single identity table: the account's `system` decides which portal
@@ -210,8 +211,12 @@ def reset_password_request():
         return redirect(url_for('faculty_main.dashboard'))
     form = PasswordResetRequestForm()
     if form.validate_on_submit():
+        wait = security.send_wait('reset-faculty', form.email.data)
+        if wait:
+            flash(security.send_wait_message(wait), 'error')
+            return render_template('faculty/reset_password_request.html', title='Reset Password', form=form), 429
         user = User.query.filter_by(email=form.email.data).first()
-        if user and security.send_allowed('reset-faculty', form.email.data):
+        if security.send_allowed('reset-faculty', form.email.data) and user:
             send_password_reset_email(user)
         flash('Check your email for the instructions to reset your password.', 'success')
         return redirect(url_for('faculty_auth.login'))
@@ -243,10 +248,15 @@ def resend_otp():
     user = User.query.filter_by(email=email).first()
 
     # Round 4: one answer whether or not the address exists, and a cap on e-mails per address
+    wait = security.send_wait('otp-faculty', email)
+    if wait:
+        flash(security.send_wait_message(wait), 'error')
+        return redirect(url_for('faculty_auth.verify_otp', email=email))
+    allowed = security.send_allowed('otp-faculty', email)
     if not user or user.status != 'unverified':
         flash('If an unverified account uses this address, a new code has been sent to it.', 'info')
         return redirect(url_for('faculty_auth.login'))
-    if not security.send_allowed('otp-faculty', email):
+    if not allowed:
         flash(security.SEND_LOCKED_MESSAGE, 'error')
         return redirect(url_for('faculty_auth.verify_otp', email=email))
 

@@ -107,7 +107,12 @@ def test_r4_02_faculty_login_drops_an_admission_session(client, dbx):
 
 def test_r4_03_student_login_locks_after_five_failures(client, dbx, program):
     st = make_student(dbx, program)
-    for _ in range(5):
+    for i in range(5):
+        if i >= 3:
+            # the 3rd failure starts a one-minute cooldown; let it pass so the
+            # five-failure hard lock can still be exercised here
+            dbx.x("UPDATE auth_throttle SET locked_until = NOW() - INTERVAL 1 SECOND "
+                  "WHERE throttle_key LIKE 'login-cool-student:%%'")
         assert client.post('/student-login', data={'email': st['email'], 'password': 'wrong-password'}).status_code == 302
     r = client.post('/student-login', data={'email': st['email'], 'password': 'Student123!'})   # even the right one
     assert r.status_code == 429 and 'Too many attempts' in r.get_data(as_text=True)
@@ -117,13 +122,36 @@ def test_r4_03_student_login_locks_after_five_failures(client, dbx, program):
     assert keys and not any(st['email'].split('@')[0] in k for k in keys)
 
 
+def test_r4_03_student_login_has_a_one_minute_cooldown(client, dbx, program):
+    st = make_student(dbx, program)
+    for _ in range(3):
+        assert client.post('/student-login', data={'email': st['email'], 'password': 'wrong-password'}).status_code == 302
+    r = client.post('/student-login', data={'email': st['email'], 'password': 'Student123!'})
+    body = r.get_data(as_text=True)
+    assert r.status_code == 429 and 'Too many attempts' in body and 'minute' in body
+    assert 'student_id' not in _session(client)
+
+
+def test_r4_03_student_login_works_again_after_the_cooldown(client, dbx, program):
+    st = make_student(dbx, program)
+    for _ in range(3):
+        client.post('/student-login', data={'email': st['email'], 'password': 'wrong-password'})
+    dbx.x("UPDATE auth_throttle SET locked_until = NOW() - INTERVAL 1 SECOND "
+          "WHERE throttle_key LIKE 'login-cool-student:%%'")
+    r = client.post('/student-login', data={'email': st['email'], 'password': 'Student123!'})
+    assert r.status_code == 302 and _session(client).get('student_id') == st['student_user_id']
+
+
 def test_r4_03_a_successful_login_resets_the_counter(client, dbx, program):
     st = make_student(dbx, program)
     for _ in range(4):
         client.post('/student-login', data={'email': st['email'], 'password': 'wrong-password'})
+    dbx.x("UPDATE auth_throttle SET locked_until = NOW() - INTERVAL 1 SECOND "
+          "WHERE throttle_key LIKE 'login-cool-student:%%'")
     client.post('/student-login', data={'email': st['email'], 'password': 'Student123!'})
     assert _session(client).get('student_id') == st['student_user_id']
     assert dbx.one("SELECT COUNT(*) n FROM auth_throttle WHERE throttle_key LIKE 'login-student:%%'")['n'] == 0
+    assert dbx.one("SELECT COUNT(*) n FROM auth_throttle WHERE throttle_key LIKE 'login-cool-student:%%'")['n'] == 0
 
 
 @pytest.mark.parametrize('kind', ['staff', 'superadmin', 'faculty'])
@@ -222,10 +250,32 @@ def test_r4_05_resend_otp_gives_one_answer(client, dbx, monkeypatch):
     assert 'No account found' not in a + b
 
 
+def test_r4_05_reset_requests_have_a_one_minute_cooldown(client, dbx, program):
+    st = make_student(dbx, program)
+    assert client.post('/forgot-password', data={'email': st['email']}).status_code == 302
+    r = client.post('/forgot-password', data={'email': st['email']})
+    body = r.get_data(as_text=True)
+    assert r.status_code == 429 and 'Please wait' in body and ('second' in body or 'minute' in body)
+
+
+def test_r4_05_faculty_reset_requests_have_a_one_minute_cooldown(client, dbx):
+    f = _staff(dbx, role='faculty', system='faculty')
+    assert client.post('/admin-load/reset_password_request',
+                       data={'email': f['email']}).status_code == 302
+    r = client.post('/admin-load/reset_password_request', data={'email': f['email']})
+    body = r.get_data(as_text=True)
+    assert r.status_code == 429 and 'Please wait' in body and ('second' in body or 'minute' in body)
+
+
 def test_r4_05_reset_mails_are_capped_per_address(client, dbx, program):
     st = make_student(dbx, program)
     for _ in range(5):
+        # let the one-minute cooldown pass; the hourly cap is what this test covers
+        dbx.x("UPDATE auth_throttle SET locked_until = NOW() - INTERVAL 1 SECOND "
+              "WHERE throttle_key LIKE 'send-cool-reset-student:%%'")
         assert client.post('/forgot-password', data={'email': st['email']}).status_code == 302
+    dbx.x("UPDATE auth_throttle SET locked_until = NOW() - INTERVAL 1 SECOND "
+          "WHERE throttle_key LIKE 'send-cool-reset-student:%%'")
     assert client.post('/forgot-password', data={'email': st['email']}).status_code == 429
 
 
