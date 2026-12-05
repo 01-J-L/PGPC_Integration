@@ -1468,12 +1468,9 @@ def send_enrollment_rejection_email(applicant_email, applicant_name, application
 
 
 def send_password_reset_email(user_email, token):
-    # Password resets are user-initiated critical actions. 
-    # Usually you NEVER disable these, but if you must, check the student trigger.
-    if not _is_email_trigger_enabled('email_trigger_student'):
-         print(f"Student email trigger disabled. Skipping password reset email to {user_email}.")
-         return False, None
-
+    # Password resets are user-initiated critical actions, so they always send.
+    # The bulk "student email notifications" toggle must not lock users out of
+    # their own accounts; abuse is handled by the per-address send throttle.
     sender_name_from_config = current_app.config.get('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     try:
         reset_url = public_url('auth.reset_password_page', token=token)
