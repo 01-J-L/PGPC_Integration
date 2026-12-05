@@ -17,12 +17,24 @@
 
 SET @student_email = '';       -- <-- OPTION A: put the student's email here
 SET @student_user_id = 0;      -- <-- OPTION B: put the chosen student_user_id here
+SET @student_no = '';          -- <-- OPTION C: put the student number (old_student_id) here
 
 -- When an email is set, resolve it to the one student_users row. An unknown
 -- email leaves the id at 0, so the preview is empty and nothing is deleted.
 SET @student_user_id = IFNULL(
     (SELECT id FROM student_users
       WHERE email = @student_email AND @student_email <> '' LIMIT 1),
+    @student_user_id
+);
+
+-- Same for the student number: student_users.old_student_id is the login
+-- number, applicants.old_student_id is the number on the application.
+SET @student_user_id = IFNULL(
+    (SELECT su.id FROM student_users su
+      LEFT JOIN applicants a ON a.student_user_id = su.id
+      WHERE @student_no <> ''
+        AND (su.old_student_id = @student_no OR a.old_student_id = @student_no)
+      ORDER BY (su.old_student_id = @student_no) DESC, su.id DESC LIMIT 1),
     @student_user_id
 );
 
@@ -109,6 +121,10 @@ DELETE FROM down_payment_guards
 DELETE FROM registration_form_subjects
  WHERE registration_form_id IN (SELECT id FROM _pgpc_del_forms);
 
+DELETE FROM regform_post_checkin_changes
+ WHERE registration_form_id IN (SELECT id FROM _pgpc_del_forms)
+    OR student_user_id IN (SELECT id FROM _pgpc_del_students);
+
 DELETE FROM payments
  WHERE student_id IN (SELECT id FROM _pgpc_del_applicants);
 
@@ -159,6 +175,9 @@ DELETE FROM assessments
 DELETE FROM application_messages
  WHERE applicant_id IN (SELECT id FROM _pgpc_del_applicants);
 
+DELETE FROM applicant_addresses
+ WHERE applicant_id IN (SELECT id FROM _pgpc_del_applicants);
+
 DELETE FROM student_payments
  WHERE student_user_id IN (SELECT id FROM _pgpc_del_students);
 
@@ -184,6 +203,9 @@ DELETE FROM enrollment_checklist_items
  WHERE student_user_id IN (SELECT id FROM _pgpc_del_students);
 
 DELETE FROM down_payment_requirements
+ WHERE student_user_id IN (SELECT id FROM _pgpc_del_students);
+
+DELETE FROM student_assistants
  WHERE student_user_id IN (SELECT id FROM _pgpc_del_students);
 
 DELETE FROM student_users
