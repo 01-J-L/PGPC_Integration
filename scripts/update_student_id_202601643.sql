@@ -20,8 +20,8 @@
 
 SET NAMES utf8mb4;
 
-SET @old_student_no = '202601643';
-SET @new_student_no = 'P202601643';
+SET @old_student_no = '202601451';
+SET @new_student_no = 'P202601451';
 SET @reason         = 'Corrected Student ID format (missing P prefix)';
 
 -- ------------------------------- WHO -----------------------------------------
