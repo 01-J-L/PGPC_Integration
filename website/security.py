@@ -211,8 +211,22 @@ def send_allowed(kind, address):
     key = throttle_key('send-' + kind, address)
     if Throttle.is_locked(key) or send_wait(kind, address) > 0:
         return False
+    return register_send(kind, address)
+
+
+def register_send(kind, address, cooldown=True):
+    """Count an OTP / reset e-mail that was actually sent and start the 60s cooldown.
+
+    Used by flows that send an e-mail without going through ``send_allowed``
+    first (account creation), so the hourly cap still applies. Pass
+    ``cooldown=False`` when the e-mail is the first one for a brand-new account,
+    so the student can resend immediately if it never arrived.
+    """
+    key = throttle_key('send-' + kind, address)
+    if Throttle.is_locked(key):
+        return False
     allowed = Throttle.hit(key, SEND_LIMIT + 1, SEND_WINDOW, SEND_LOCK) <= SEND_LIMIT
-    if allowed:
+    if allowed and cooldown:
         Throttle.lock(throttle_key('send-cool-' + kind, address), SEND_COOLDOWN)
     return allowed
 

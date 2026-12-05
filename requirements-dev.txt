@@ -2,3 +2,4 @@
 -r requirements.txt
 pytest>=8
 playwright>=1.40   # optional: browser tests in tests/test_e2e_browser_csrf.py (skipped if missing)
+waitress>=3.0      # optional: multi-threaded server used by scripts/load_test.py (Windows load tests)

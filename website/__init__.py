@@ -66,20 +66,22 @@ def create_app():
     app.config['MAIL_SENDER_NAME'] = os.getenv('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     app.config['ADMIN_EMAIL'] = os.getenv('ADMIN_EMAIL')
 
-    # --- 3b. AhaSend HTTP API (used instead of SMTP when both keys are set) ---
-    app.config['AHA_SEND_ACCOUNT_ID'] = os.getenv('AHA_SEND_ACCOUNT_ID')
-    app.config['AHA_SEND_API_KEY'] = os.getenv('AHA_SEND_API_KEY')
-    app.config['AHA_SEND_API_URL'] = os.getenv('AHA_SEND_API_URL', 'https://api.ahasend.com')
-    app.config['AHA_SEND_SANDBOX'] = os.getenv('AHA_SEND_SANDBOX', 'False').lower() in ('true', '1', 't')
-    app.config['AHA_SEND_TIMEOUT'] = int(os.getenv('AHA_SEND_TIMEOUT', 15))
+    # --- 3b. Sendliberty HTTP API (used instead of SMTP when the key is set) ---
+    app.config['SENDLIBERTY_API_KEY'] = os.getenv('SENDLIBERTY_API_KEY')
+    app.config['SENDLIBERTY_API_URL'] = os.getenv('SENDLIBERTY_API_URL', 'https://sendliberty.com')
+    app.config['SENDLIBERTY_TIMEOUT'] = int(os.getenv('SENDLIBERTY_TIMEOUT', 15))
+    # Test data uses example.com; those addresses always bounce. Skip them
+    # unless this is explicitly turned on (e.g. a local MailHog catch-all).
+    app.config['MAIL_ALLOW_RESERVED_DOMAINS'] = (
+        os.getenv('MAIL_ALLOW_RESERVED_DOMAINS', 'False').lower() in ('true', '1', 't')
+    )
 
     from .mailer import log_message
     log_message(
-        "startup: AhaSend enabled=%s sender=%s sandbox=%s"
+        "startup: Sendliberty enabled=%s sender=%s"
         % (
-            bool(app.config.get('AHA_SEND_ACCOUNT_ID') and app.config.get('AHA_SEND_API_KEY')),
+            bool(app.config.get('SENDLIBERTY_API_KEY')),
             app.config.get('MAIL_DEFAULT_SENDER'),
-            app.config.get('AHA_SEND_SANDBOX'),
         )
     )
 

@@ -14,6 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 os.environ.setdefault('FLASK_SECRET_KEY', 'pgpc-unit-secret')
+# Unit tests must never trigger a real Sendliberty/ SMTP delivery from a production .env.
+os.environ['SENDLIBERTY_API_KEY'] = ''
 # Nothing here needs the database. When run alone, point at an unreachable server so a
 # test that touched MySQL would fail loudly; when run together with tests/ keep its DB_*.
 if not os.environ.get('DB_NAME', '').endswith('_test'):

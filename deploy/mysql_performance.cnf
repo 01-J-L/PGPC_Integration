@@ -1,0 +1,33 @@
+# perf 2026-12-04: MySQL / MariaDB memory settings for the PGPC VPS (NOT applied automatically).
+#
+# Why: out of the box MySQL/MariaDB keeps only 128 MB of data and indexes in memory
+# (innodb_buffer_pool_size). When the database is bigger than that - uploaded documents are
+# stored in the database - MySQL keeps reading from disk and every page waits.
+# These settings change only how much memory MySQL uses. They do NOT touch any data.
+#
+# 1. Check the RAM of the server:            free -m        (look at "total")
+# 2. Pick innodb_buffer_pool_size below (about 40 % of total RAM when the app runs on the
+#    same server):
+#        2 GB RAM  -> 768M        4 GB RAM -> 1536M       8 GB RAM -> 3G       16 GB -> 6G
+# 3. Backup the current config, copy this file, restart MySQL OFF-PEAK (takes a few seconds):
+#        MariaDB:  sudo cp deploy/mysql_performance.cnf /etc/mysql/mariadb.conf.d/99-pgpc-performance.cnf
+#        MySQL 8:  sudo cp deploy/mysql_performance.cnf /etc/mysql/mysql.conf.d/99-pgpc-performance.cnf
+#        sudo systemctl restart mariadb     (or: sudo systemctl restart mysql)
+#        sudo systemctl status mariadb --no-pager
+# 4. Check:   mysql -u root -p -e "SHOW VARIABLES LIKE 'innodb_buffer_pool_size'"
+# Undo:       sudo rm /etc/mysql/*/99-pgpc-performance.cnf && sudo systemctl restart mariadb
+
+[mysqld]
+# memory for table data + indexes (change to the value for your RAM, see step 2)
+innodb_buffer_pool_size = 1536M
+
+# enough connections for gunicorn workers x threads x 2 pools, plus backups and the CLI
+max_connections = 200
+
+# keep table definitions open instead of reopening them for every query
+table_open_cache = 2000
+table_definition_cache = 1400
+
+# in-memory temporary tables for the bigger list queries (GROUP BY / ORDER BY)
+tmp_table_size = 64M
+max_heap_table_size = 64M
