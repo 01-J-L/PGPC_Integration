@@ -235,3 +235,15 @@ def test_receipt_names_the_down_payment(app, client, dbx, world, fees):
     # field); the full description stays in the database, on screen (tooltip) and on the full receipt
     assert re.search(r'id="rcpt-desc"[^>]*>\s*Enrollment DP \u2013 AY 2026-27 1st Sem\s*<', page)
     assert 'title="Enrollment Down Payment - 2026-2027 1st Semester"' in page
+
+
+def test_regform_print_shows_the_down_payment_or_and_amount(client, dbx, world):
+    """2026-12-D: the Accounting arm of the printed REG. FORM carries the O.R. number and the
+    down payment actually paid for the term."""
+    s = student_in(dbx, world, section='1A')
+    pay_down(client, s, '1,500.00', receipt='OR-DP-PRINT')
+    fid = finalize(client, dbx, s, world)
+    login_as(client, 'registrar', name='Reg One')
+    html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
+    assert 'O.R. No.' in html and 'OR-DP-PRINT' in html
+    assert 'Down Payment' in html and '1,500.00' in html

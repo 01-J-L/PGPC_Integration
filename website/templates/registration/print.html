@@ -62,6 +62,10 @@
         .sig .line { border-bottom: 1px solid #000; height: 0.16in; }
         .sig .who { text-align: center; font-weight: bold; font-style: italic; margin-top: 2px; }
         .sig .lbl { margin-bottom: 0.16in; }
+        /* 2026-12-D: the Accounting arm also prints the OR number and down payment */
+        .sig.assessed .lbl { margin-bottom: 1px; }
+        .sig .dp { font-size: 7pt; font-weight: bold; line-height: 1.15; white-space: nowrap; text-align: center; }
+        .sig .dp .k { font-weight: normal; }
         .note { font-size: 7.5pt; font-style: italic; margin-top: 4px; }
         .note b { color: #e00000; }
         .prov { font-size: 6.5pt; color: #b45309; font-style: italic; text-align: right; }
@@ -157,8 +161,12 @@
         </table>
         <div class="sigcol">
             {% for label, who in official.SIGNATURES %}
-            <div class="sig">
+            <div class="sig{% if who == 'Accounting Dept.' and down_payment and down_payment.payment_id %} assessed{% endif %}">
                 {% if who %}<div class="lbl">{{ label }}</div>{% endif %}
+                {% if who == 'Accounting Dept.' and down_payment and down_payment.payment_id %}
+                <div class="dp"><span class="k">O.R. No.</span> {{ down_payment.receipt_number or '—' }}</div>
+                <div class="dp"><span class="k">Down Payment</span> {{ "{:,.2f}".format(down_payment.amount) }}</div>
+                {% endif %}
                 <div class="line"></div>
                 <div class="who">{{ who or label }}</div>
             </div>

@@ -13,6 +13,13 @@
             <h2 class="text-xl font-bold text-gray-800">{{ student.last_name }}, {{ student.first_name }}</h2>
             <p class="text-sm text-gray-500">ID: <span class="font-mono text-gray-700">{{ student.display_id }}</span></p>
             <p class="text-sm text-gray-500">{{ student.course }} | {{ student.year_level }}</p>
+            <p class="text-sm mt-1">
+                {% if student.is_garciano %}
+                <span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Garciano</span>
+                {% else %}
+                <span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-700">Non-Garciano</span>
+                {% endif %}
+            </p>
         </div>
         <div>
             <a href="{{ url_for('auth.update_payment', student_id_db=student.applicant_id) }}" 

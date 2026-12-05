@@ -210,6 +210,8 @@
                                 <td class="px-3 py-2 whitespace-nowrap text-right text-sm font-medium">
                                     <a href="{{ url_for('auth.print_section_masterlist', section_id=section.id) }}" target="_blank" rel="noopener"
                                         class="text-gray-700 hover:text-gray-900 mx-1" title="Print the section masterlist"><i class="ri-printer-line"></i> Masterlist</a>
+                                    <a href="{{ url_for('auth.download_section_masterlist', section_id=section.id) }}"
+                                        class="text-green-700 hover:text-green-900 mx-1" title="Download the section masterlist as Excel"><i class="ri-file-excel-2-line"></i> Download</a>
                                     <button type="button"
                                         class="text-indigo-600 hover:text-indigo-900 mx-1 edit-section-btn"
                                         data-id="{{ section.id }}" data-max-students="{{ section.max_students }}"

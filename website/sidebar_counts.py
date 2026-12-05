@@ -19,7 +19,7 @@ TTL_SECONDS = 15
 ZERO = {k: 0 for k in ('pending', 'approved', 'scheduled', 'rejected', 'passed', 'failed', 'not_taken', 'enrolling',
                         'enrolled', 'dropped', 'not_enrolled', 'eligible_for_enrollment', 'total_applications',
                         'regforms_draft', 'regforms_finalized', 'checkin_waiting', 'control_numbers', 'grade_holds',
-                        'unread_messages')}
+                        'registered_accounts', 'unread_messages')}
 
 _cache = {}
 _lock = threading.Lock()
@@ -71,6 +71,10 @@ def _compute(role):
             "SELECT COUNT(*) FROM control_numbers WHERE academic_term_id = :t"), {'t': term_id}).scalar() or 0)
     out['grade_holds'] = int(db.session.execute(text(
         "SELECT COUNT(*) FROM grade_holds WHERE lifted_at IS NULL")).scalar() or 0)
+    # Accounts created by students who never submitted a form (no applicant row)
+    out['registered_accounts'] = int(db.session.execute(text(
+        "SELECT COUNT(*) FROM student_users su WHERE NOT EXISTS "
+        "(SELECT 1 FROM applicants a WHERE a.student_user_id = su.id)")).scalar() or 0)
     if role:
         try:
             with db.session.begin_nested():

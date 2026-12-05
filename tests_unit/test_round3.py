@@ -62,12 +62,13 @@ def ctx(app):
         yield app
 
 
-def _print(form, provisional=False, permit=True):
+def _print(form, provisional=False, permit=True, down_payment=None):
     fees, total = OF.fee_rows(SHEET_FEES)
     a = NS(last_name='Dela Cruz', first_name='Juan', middle_name='Santos', old_student_id='P202600123', control_number='P202600123')
     return render_template('registration/print.html', f=form, a=a, years={}, semesters={}, section_label=str,
                            printed_at=dt.datetime(2026, 11, 30, 9), official=OF, fees=fees, fee_total=total,
-                           fees_provisional=provisional, copies=OF.COPIES, residency='RESIDENT', with_permit=permit)
+                           fees_provisional=provisional, copies=OF.COPIES, residency='RESIDENT', with_permit=permit,
+                           down_payment=down_payment)
 
 
 def test_regform_print_matches_the_official_layout(ctx):
@@ -92,6 +93,15 @@ def test_regform_print_matches_the_official_layout(ctx):
 def test_regform_draft_and_without_permit(ctx):
     html = _print(_form(status='draft', control=None), provisional=True, permit=False)
     assert 'DRAFT' in html and 'provisional' in html and 'PAYMENT / TEST PERMIT' not in html
+
+
+def test_regform_print_shows_accounting_or_and_down_payment(ctx):
+    html = _print(_form(), down_payment={'payment_id': 7, 'amount': D('1000.00'), 'receipt_number': 'OR-12345'})
+    assert 'O.R. No.' in html and 'OR-12345' in html
+    assert 'Down Payment' in html and '1,000.00' in html
+    # Nothing is printed in the signature area when no down payment was taken.
+    plain = _print(_form())
+    assert 'O.R. No.' not in plain and 'Down Payment' not in plain
 
 
 # ------------------------------------------------------------------ check-in preflight

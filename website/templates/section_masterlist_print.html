@@ -30,7 +30,7 @@
 </style>
 </head>
 <body>
-<div class="toolbar"><a href="{{ url_for('auth.admin_manage_sections') }}">Back</a><button onclick="window.print()">Print</button></div>
+<div class="toolbar"><a href="{{ url_for('auth.admin_manage_sections') }}">Back</a><a href="{{ url_for('auth.download_section_masterlist', section_id=section.id) }}">Download Excel</a><button onclick="window.print()">Print</button></div>
 <div class="sheet">
     {% include '_print_header.html' %}
     <div class="title">Section Masterlist</div>

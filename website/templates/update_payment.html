@@ -32,6 +32,14 @@
                     <p class="font-semibold">{{ student.display_id }}</p>
                 </div>
                 <div>
+                    <p class="text-xs text-gray-500">Garciano</p>
+                    {% if student.is_garciano %}
+                    <p class="font-semibold"><span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Yes &middot; Garciano</span></p>
+                    {% else %}
+                    <p class="font-semibold"><span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-700">No &middot; Non-Garciano</span></p>
+                    {% endif %}
+                </div>
+                <div>
                     <p class="text-xs text-gray-500">Course</p>
                     <p class="font-semibold">{{ student.course }}</p>
                 </div>
@@ -57,6 +65,7 @@
                 <div><dt class="text-xs text-gray-500">Student ID</dt><dd class="font-semibold">{{ student.display_id }}</dd></div>
                 <div><dt class="text-xs text-gray-500">Student name</dt><dd class="font-semibold">{{ student.last_name }}, {{ student.first_name }}</dd></div>
                 <div><dt class="text-xs text-gray-500">Program</dt><dd class="font-semibold">{{ student.course or '—' }}</dd></div>
+                <div><dt class="text-xs text-gray-500">Garciano</dt><dd class="font-semibold">{{ 'Yes (Garciano)' if student.is_garciano else 'No (Non-Garciano)' }}</dd></div>
                 <div><dt class="text-xs text-gray-500">Year level</dt><dd class="font-semibold">{{ student.year_level or '—' }}</dd></div>
                 <div><dt class="text-xs text-gray-500">Academic year</dt><dd class="font-semibold">{{ term_summary.term.year_name if term_summary.term else '—' }}</dd></div>
                 <div><dt class="text-xs text-gray-500">Semester</dt><dd class="font-semibold">{{ term_summary.term.semester if term_summary.term else '—' }}</dd></div>

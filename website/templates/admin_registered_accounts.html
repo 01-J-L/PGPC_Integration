@@ -1,0 +1,110 @@
+{% extends "admin_base.html" %}
+
+{% block title %}Registered Accounts{% endblock %}
+{% block page_title %}Registered Accounts{% endblock %}
+
+{% block breadcrumb %}
+<span class="text-gray-500">Admission</span>
+<i class="ri-arrow-right-s-line mx-1 text-gray-400"></i>
+<span>Registered Accounts</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto space-y-4">
+    <div class="bg-white rounded-card shadow-sm border border-gray-100 p-5">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div>
+                <h2 class="text-lg font-semibold text-gray-800">Accounts without a submitted form</h2>
+                <p class="text-sm text-gray-500 mt-1">
+                    These students created an account but have not submitted an admission or enrollment form yet.
+                    They do not appear on the Applications pages. Deleting an account removes it permanently.
+                </p>
+            </div>
+            <form method="GET" action="{{ url_for('auth.admin_registered_accounts') }}" class="flex items-center gap-2">
+                <input type="search" name="q" value="{{ query }}" placeholder="Search email or student ID"
+                    class="w-64 px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-primary focus:border-primary">
+                <button type="submit"
+                    class="px-4 py-2 rounded-button bg-primary text-white text-sm font-semibold hover:bg-primary-dark">
+                    Search
+                </button>
+                {% if query %}
+                <a href="{{ url_for('auth.admin_registered_accounts') }}"
+                    class="px-3 py-2 text-sm text-gray-600 hover:text-gray-900">Clear</a>
+                {% endif %}
+            </form>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-card shadow-sm border border-gray-100 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Old Student ID</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Account Status</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Draft</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Created</th>
+                        <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200">
+                    {% for account in accounts %}
+                    <tr>
+                        <td class="px-4 py-4 text-sm text-gray-900 break-all">{{ account.email }}</td>
+                        <td class="px-4 py-4 text-sm text-gray-700">{{ account.old_student_id or '—' }}</td>
+                        <td class="px-4 py-4">
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full
+                                {{ 'bg-indigo-100 text-indigo-800' if account.student_type == 'old' else 'bg-sky-100 text-sky-800' }}">
+                                {{ (account.student_type or 'new')|upper }}
+                            </span>
+                        </td>
+                        <td class="px-4 py-4">
+                            {% if account.is_verified %}
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Verified</span>
+                            {% else %}
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-yellow-100 text-yellow-800">Pending OTP</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-4 text-sm text-gray-600">
+                            {{ 'Draft saved' if account.has_draft else '—' }}
+                        </td>
+                        <td class="px-4 py-4 text-sm text-gray-600 whitespace-nowrap">
+                            {{ account.created_at.strftime('%b %d, %Y %I:%M %p') if account.created_at else '—' }}
+                        </td>
+                        <td class="px-4 py-4 text-right">
+                            <form action="{{ url_for('auth.admin_delete_registered_account', student_user_id=account.id) }}"
+                                method="POST" class="inline"
+                                onsubmit="return confirm('Delete this registered account? This cannot be undone.');">
+                                <button type="submit"
+                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100"
+                                    title="Delete this registered account">
+                                    <i class="ri-delete-bin-line"></i> Delete
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="7" class="px-4 py-12 text-center text-gray-500">
+                            <i class="ri-account-circle-line text-4xl text-gray-300 block mb-2"></i>
+                            {% if query %}
+                            No registered accounts match "{{ query }}".
+                            {% else %}
+                            No registered accounts waiting for a form. All created accounts have submitted a form.
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if accounts %}
+        <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500">
+            {{ accounts|length }} registered account{{ '' if accounts|length == 1 else 's' }} without a submitted form.
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

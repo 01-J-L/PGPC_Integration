@@ -399,6 +399,14 @@
                 <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-user-add-line"></i></div>
                 Add New Application
             </a>
+            <a href="{{ url_for('auth.admin_registered_accounts') }}" id="registeredAccountsMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'registered_accounts' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-account-circle-line"></i></div>
+                Registered Accounts
+                <span class="ml-auto bg-amber-100 text-amber-800 text-xs font-medium px-2 py-0.5 rounded-full"
+                    title="Accounts created by students who have not submitted a form yet"
+                    id="registeredAccountsCountSide">{{ sidebar_counts.registered_accounts }}</span>
+            </a>
             {% endif %}
 
             <!-- 2. ENROLLMENT SECTION (Visibility Logic) -->

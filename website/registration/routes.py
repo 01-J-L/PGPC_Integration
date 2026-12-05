@@ -9,8 +9,8 @@ from functools import wraps
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, abort
 
 from website import db
-from website.models import (AcademicTerm, Applicant, RegistrationForm, RegistrationFormChange, Section, Program,
-                            YEAR_LABELS, SEMESTER_LABELS)
+from website.models import (AcademicTerm, Applicant, CurriculumVersion, RegistrationForm, RegistrationFormChange,
+                            Section, Program, YEAR_LABELS, SEMESTER_LABELS)
 from website.curriculum.service import Actor, term_label
 from website.registration import service
 from website.registration.service import RegformError, NeedsAcknowledgement, fmt_units
@@ -207,8 +207,13 @@ def form(form_id):
     from website.checkin.service import is_checked_in
     from website.finance.student_assistants import is_student_assistant
     post_checkin_flag = service.open_post_checkin_flag(f.id)
+    # 2026-12-D: editable curricula for the "Change curriculum" action while the form is
+    # draft (including a finalized form that was reopened for changes).
+    curricula = [v for v in CurriculumVersion.query.filter_by(program_id=f.program_id)
+                 .order_by(CurriculumVersion.effective_academic_year.desc(), CurriculumVersion.id.desc()).all()
+                 if v.status == 'active' or v.id == f.curriculum_version_id]
     return render_template('registration/form.html', tuition_preview=tuition_preview, f=f,
-                           post_checkin_flag=post_checkin_flag,
+                           post_checkin_flag=post_checkin_flag, curricula=curricula,
                            checked_in=is_checked_in(f.student_user_id, f.academic_term_id),
                            is_sa=is_student_assistant(f.student_user_id, f.academic_term_id), ctx=ctx, ctx_error=ctx_error, available=available,
                            sections_by_line=sections_by_line, block_options=block_options, errors=errors,
@@ -327,6 +332,23 @@ def reopen(form_id):
     return _back(form_id)
 
 
+@registration.route('/forms/<int:form_id>/curriculum', methods=['POST'])
+@registrar_required
+def change_curriculum(form_id):
+    """2026-12-D: change the curriculum assigned to a draft/reopened form."""
+    try:
+        f, result = service.change_curriculum(form_id, _actor(), request.form.get('curriculum_version_id'),
+                                              request.form.get('reason'))
+        db.session.commit()
+        msg = f'Curriculum changed to {f.curriculum.name}; the student assignment was updated.'
+        if result['removed']:
+            msg += ' Removed from the form: ' + ', '.join(result['removed']) + '.'
+        flash(msg, 'success')
+    except RegformError as e:
+        _fail(e)
+    return _back(form_id)
+
+
 @registration.route('/forms/<int:form_id>/print')
 @registrar_required
 def print_form(form_id):
@@ -363,10 +385,16 @@ def _render_print(f):
     fees, fee_total = official.fee_rows(items)
     breakdown = official.fee_breakdown(items)       # Tuition / Other Assessment Fees / Total Assessment
     copies = official.COPIES if request.args.get('copies') != 'student' else official.COPIES[:1]
+    # 2026-12-D: the Accounting signature area prints the O.R. number and the
+    # down payment actually paid for this term (never a required or provisional amount).
+    try:
+        down_payment = finance.down_payment_checklist_state(f.student_user_id, f.academic_term_id)
+    except Exception:
+        down_payment = None
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
                            section_label=service.section_label, printed_at=datetime.now(), official=official,
                            fees=fees, fee_total=fee_total, breakdown=breakdown, fees_provisional=provisional, copies=copies,
-                           tuition_missing=tuition_missing,
+                           tuition_missing=tuition_missing, down_payment=down_payment,
                            residency=official.residency_label(finance.residency_of(f.applicant)),
                            with_permit=request.args.get('permit', '1') != '0')
 

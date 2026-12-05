@@ -370,6 +370,79 @@ def test_finalized_form_is_frozen_and_reopen_needs_reason(client, dbx, world):
     assert 'Student shifted section' in reo and full(world, 'A 101') in reo
 
 
+def test_reopened_form_can_change_the_assigned_curriculum(app, client, dbx, world):
+    s = student_in(dbx, world, section='1A')
+    login_as(client, 'registrar')
+    fid = create(client, s, world['t1'])
+    client.post('/admin/registration/forms/%d/finalize' % fid)
+
+    # A second active curriculum for the same program, with one new subject.
+    with app.app_context():
+        from website import db
+        from website.curriculum import service
+        v2 = service.create_version(world['pid'], 'Plan v2 ' + _uniq('RF'), '2026-2027', _actor(), max_year_level=2)
+        service.add_subject(v2.id, _actor(), full(world, 'A 101'), 'Subject A 101 v2', '3', 1, 1)
+        service.add_subject(v2.id, _actor(), full(world, 'C 101'), 'New subject v2', '4', 1, 1)
+        service.activate_version(v2.id, _actor(), confirm_incomplete=True, note='v2')
+        db.session.commit()
+        v2_id = v2.id
+        db.session.remove()
+
+    # A finalized form is frozen: no control and the POST is refused.
+    html = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'Change the assigned curriculum' not in html
+    client.post('/admin/registration/forms/%d/curriculum' % fid,
+                data={'curriculum_version_id': v2_id, 'reason': 'wrong plan'})
+    assert dbx.one("SELECT curriculum_version_id v FROM registration_forms WHERE id=%s", (fid,))['v'] == world['version']
+
+    # Reopening it for changes makes the assigned curriculum editable.
+    client.post('/admin/registration/forms/%d/reopen' % fid, data={'reason': 'Wrong curriculum'})
+    html = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'Change the assigned curriculum' in html
+    client.post('/admin/registration/forms/%d/curriculum' % fid,
+                data={'curriculum_version_id': v2_id, 'reason': 'Student belongs to the new plan'})
+
+    assert dbx.one("SELECT curriculum_version_id v FROM registration_forms WHERE id=%s", (fid,))['v'] == v2_id
+    assigned = dbx.one("SELECT curriculum_version_id v FROM student_curricula WHERE student_user_id=%s AND ended_at IS NULL",
+                       (s['student_user_id'],))
+    assert assigned['v'] == v2_id
+    assert sorted(lines(dbx, fid)) == sorted([full(world, 'A 101'), full(world, 'C 101')])
+    change = dbx.one("SELECT details FROM registration_form_changes WHERE registration_form_id=%s AND action='curriculum'", (fid,))
+    assert 'Student belongs to the new plan' in change['details'] and 'Plan v2' in change['details']
+
+
+def test_irregular_reopened_form_keeps_only_new_curriculum_subjects(app, client, dbx, world):
+    s = student_in(dbx, world, section='1A')
+    login_as(client, 'registrar')
+    fid = create(client, s, world['t1'])
+    client.post('/admin/registration/forms/%d/classification' % fid,
+                data={'classification': 'Irregular', 'reason': 'Transferee'})
+    client.post('/admin/registration/forms/%d/lines/%d/remove' % (fid, line_id(dbx, fid, full(world, 'PE 1'))))
+    client.post('/admin/registration/forms/%d/finalize' % fid)
+    assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (fid,))['status'] == 'finalized'
+
+    with app.app_context():
+        from website import db
+        from website.curriculum import service
+        v2 = service.create_version(world['pid'], 'Plan v3 ' + _uniq('RF'), '2026-2027', _actor(), max_year_level=2)
+        service.add_subject(v2.id, _actor(), full(world, 'A 101'), 'Subject A 101 v3', '3', 1, 1)
+        service.add_subject(v2.id, _actor(), full(world, 'C 101'), 'New subject v3', '4', 1, 1)
+        service.activate_version(v2.id, _actor(), confirm_incomplete=True, note='v3')
+        db.session.commit()
+        v2_id = v2.id
+        db.session.remove()
+
+    client.post('/admin/registration/forms/%d/reopen' % fid, data={'reason': 'Wrong curriculum'})
+    client.post('/admin/registration/forms/%d/curriculum' % fid,
+                data={'curriculum_version_id': v2_id, 'reason': 'Move to the new plan'})
+
+    # The irregular form keeps the subject both plans share; it is not rebuilt to a regular load.
+    assert sorted(lines(dbx, fid)) == [full(world, 'A 101')]
+    f = dbx.one("SELECT curriculum_version_id v, classification c, total_units u FROM registration_forms WHERE id=%s", (fid,))
+    assert f['v'] == v2_id and f['c'] == 'Irregular' and float(f['u']) == 3.0
+    assert full(world, 'A 102') in flashes(client)
+
+
 def test_one_form_per_term_and_separate_history(client, dbx, world):
     s = student_in(dbx, world, section='1A')
     login_as(client, 'registrar')

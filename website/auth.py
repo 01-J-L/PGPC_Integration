@@ -3602,7 +3602,7 @@ def update_payment(student_id_db):
     try:
         cursor.execute("""
             SELECT a.applicant_id, a.student_user_id, a.old_student_id, a.control_number, a.application_status,
-                   a.first_name, a.last_name, a.program_choice as course,
+                   a.first_name, a.last_name, a.program_choice as course, a.permanent_address_city_municipality,
                    a.enrollment_year_level as year_level, s.section_name as section, a.email_address as email
             FROM applicants a
             LEFT JOIN sections s ON a.section_id = s.id
@@ -3611,6 +3611,9 @@ def update_payment(student_id_db):
         student = cursor.fetchone()
         if student:
             student['display_id'] = student['old_student_id'] or student['control_number'] or 'N/A'
+            # Show the same Garciano rule the tuition and voucher use (website/garciano.py)
+            from website.garciano import is_garciano
+            student['is_garciano'] = is_garciano(student)
         cursor.execute("SELECT * FROM assessments WHERE student_id = %s ORDER BY created_at DESC", (student_id_db,))
         assessments = cursor.fetchall()
     except Exception as e:
@@ -3751,15 +3754,18 @@ def cashier_view_history(student_id):
     try:
         # 1. Fetch Student Basic Info
         cursor.execute("""
-            SELECT applicant_id, old_student_id, control_number, first_name, last_name, 
-                   program_choice as course, enrollment_year_level as year_level
-            FROM applicants 
+            SELECT applicant_id, old_student_id, control_number, first_name, last_name,
+                   program_choice as course, enrollment_year_level as year_level,
+                   permanent_address_city_municipality
+            FROM applicants
             WHERE applicant_id = %s
         """, (student_id,))
         student = cursor.fetchone()
         
         if student:
             student['display_id'] = student['old_student_id'] or student['control_number'] or 'N/A'
+            from website.garciano import is_garciano
+            student['is_garciano'] = is_garciano(student)
 
         # 2. Fetch Detailed Payment History
         # We join assessments to get the description
@@ -4658,6 +4664,106 @@ def admin_not_enrolled_applications():
     applications, stats = _get_all_applications_and_stats(school_year=selected_sy)
     programs = _get_program_list()
     return _render_applications_page('admin_not_enrolled.html', 'not_enrolled', applications, stats, programs, all_sy, selected_sy, page_title="Not Enrolled Applications", filter_status='Not Enrolled')
+
+@auth.route('/admin/registered-accounts')
+def admin_registered_accounts():
+    """Student accounts that were created but have not submitted any form yet.
+
+    These accounts have no row in `applicants`, so they never appeared on the
+    applications pages. The Registrar / Admin can see and delete them here.
+    """
+    if session.get('user_role') not in ['admin', 'registrar']:
+        return redirect(url_for('auth.admin'))
+
+    query = (request.args.get('q') or '').strip()
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        sql = """
+            SELECT su.id, su.email, su.old_student_id, su.student_type, su.is_verified,
+                   su.created_at, su.updated_at
+            FROM student_users su
+            WHERE NOT EXISTS (SELECT 1 FROM applicants a WHERE a.student_user_id = su.id)
+        """
+        params = []
+        if query:
+            sql += " AND (su.email LIKE %s OR su.old_student_id LIKE %s)"
+            like = f"%{query}%"
+            params.extend([like, like])
+        sql += " ORDER BY su.created_at DESC, su.id DESC"
+        cursor.execute(sql, tuple(params))
+        accounts = cursor.fetchall()
+
+        # A saved draft is still not a submitted form, but it is useful to show.
+        cursor.execute("SELECT DISTINCT student_user_id FROM form_drafts")
+        draft_ids = {row['student_user_id'] for row in cursor.fetchall()}
+        for account in accounts:
+            account['has_draft'] = account['id'] in draft_ids
+    except Exception as e:
+        print(f"Error loading registered accounts: {e}")
+        traceback.print_exc()
+        flash("The registered accounts could not be loaded.", "danger")
+        return redirect(url_for('auth.admin_dashboard'))
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+    return render_template('admin_registered_accounts.html', accounts=accounts, query=query,
+                           active_page='registered_accounts')
+
+
+@auth.route('/admin/registered-accounts/<int:student_user_id>/delete', methods=['POST'])
+def admin_delete_registered_account(student_user_id):
+    """Delete an account that has no submitted form. Accounts with an
+    application are refused; they must be handled from the applications page."""
+    if session.get('user_role') not in ['admin', 'registrar']:
+        return redirect(url_for('auth.admin'))
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute("SELECT id, email FROM student_users WHERE id = %s", (student_user_id,))
+        account = cursor.fetchone()
+        if not account:
+            flash("That account no longer exists.", "warning")
+            return redirect(url_for('auth.admin_registered_accounts'))
+
+        cursor.execute("SELECT COUNT(*) AS total FROM applicants WHERE student_user_id = %s", (student_user_id,))
+        if cursor.fetchone()['total']:
+            flash("This account already has an application, so it can no longer be deleted here.", "danger")
+            return redirect(url_for('auth.admin_registered_accounts'))
+
+        cursor.execute("DELETE FROM form_drafts WHERE student_user_id = %s", (student_user_id,))
+        cursor.execute("DELETE FROM student_users WHERE id = %s", (student_user_id,))
+        conn.commit()
+        flash(f"Registered account {account['email']} was deleted.", "success")
+    except mysql.connector.Error as e:
+        if conn:
+            conn.rollback()
+        print(f"Error deleting registered account: {e}")
+        traceback.print_exc()
+        flash("This account could not be deleted because other records still use it.", "danger")
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        print(f"Error deleting registered account: {e}")
+        traceback.print_exc()
+        flash("The account could not be deleted. Nothing was changed.", "danger")
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+    return redirect(url_for('auth.admin_registered_accounts'))
+
 
 @auth.route('/admin/add-application')
 def admin_add_application_page():
@@ -10792,12 +10898,13 @@ def admin_manage_sections():
         if cursor: cursor.close()
         if conn: conn.close()
 
-@auth.route('/admin/sections/<int:section_id>/masterlist')
-def print_section_masterlist(section_id):
-    """2026-11 audit (4.1): printable A4 masterlist of one section, with the complete
-    institution name, academic year, semester, course, year level and section."""
-    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa', 'secretary']:
-        return redirect(url_for('auth.admin_login'))
+def _section_masterlist_rows(section_id):
+    """(section, students, statuses) for one section masterlist.
+
+    Shared by the printable page and the Excel download so both always show the
+    same students. `section` is None when the id no longer exists.
+    """
+    statuses = request.args.getlist('status') or ['Enrolled', 'Enrolling']
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     try:
@@ -10805,9 +10912,7 @@ def print_section_masterlist(section_id):
                           FROM sections s LEFT JOIN programs p ON p.program_id = s.program_id WHERE s.id = %s""", (section_id,))
         section = cursor.fetchone()
         if not section:
-            flash("Section not found.", "danger")
-            return redirect(url_for('auth.admin_manage_sections'))
-        statuses = request.args.getlist('status') or ['Enrolled', 'Enrolling']
+            return None, [], statuses
         placeholders = ', '.join(['%s'] * len(statuses))
         cursor.execute(f"""
             SELECT a.applicant_id, a.student_user_id, a.old_student_id, a.control_number, a.last_name, a.first_name,
@@ -10819,21 +10924,106 @@ def print_section_masterlist(section_id):
             WHERE a.section_id = %s AND a.application_status IN ({placeholders})
             ORDER BY a.last_name, a.first_name, a.middle_name
         """, (section_id, *statuses))
-        students = cursor.fetchall()
+        return section, cursor.fetchall(), statuses
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def _section_masterlist_term_labels(section):
+    term = _get_active_term()
+    semester_label = {1: '1st Semester', 2: '2nd Semester', 3: 'Summer'}.get(section.get('semester')) if section.get('semester') else None
+    return (section.get('school_year') or (term['year_name'] if term else ''),
+            semester_label or (term['semester'] if term else ''))
+
+
+@auth.route('/admin/sections/<int:section_id>/masterlist')
+def print_section_masterlist(section_id):
+    """2026-11 audit (4.1): printable A4 masterlist of one section, with the complete
+    institution name, academic year, semester, course, year level and section."""
+    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa', 'secretary']:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        section, students, statuses = _section_masterlist_rows(section_id)
     except Exception as e:
         print(f"Error printing masterlist: {e}")
         traceback.print_exc()
         flash("The masterlist could not be prepared.", "danger")
         return redirect(url_for('auth.admin_manage_sections'))
-    finally:
-        cursor.close()
-        conn.close()
-    term = _get_active_term()
-    semester_label = {1: '1st Semester', 2: '2nd Semester', 3: 'Summer'}.get(section.get('semester')) if section.get('semester') else None
+    if not section:
+        flash("Section not found.", "danger")
+        return redirect(url_for('auth.admin_manage_sections'))
+    academic_year, semester = _section_masterlist_term_labels(section)
     return render_template('section_masterlist_print.html', section=section, students=students,
-                           academic_year=section.get('school_year') or (term['year_name'] if term else ''),
-                           semester=semester_label or (term['semester'] if term else ''),
+                           academic_year=academic_year, semester=semester,
                            statuses=statuses, printed_at=datetime.datetime.now())
+
+
+@auth.route('/admin/sections/<int:section_id>/masterlist/download')
+def download_section_masterlist(section_id):
+    """Download the same section masterlist as an Excel (.xlsx) file."""
+    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa', 'secretary']:
+        return redirect(url_for('auth.admin_login'))
+    try:
+        section, students, statuses = _section_masterlist_rows(section_id)
+    except Exception as e:
+        print(f"Error downloading masterlist: {e}")
+        traceback.print_exc()
+        flash("The masterlist could not be prepared.", "danger")
+        return redirect(url_for('auth.admin_manage_sections'))
+    if not section:
+        flash("Section not found.", "danger")
+        return redirect(url_for('auth.admin_manage_sections'))
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    from .branding import INSTITUTION_NAME
+
+    academic_year, semester = _section_masterlist_term_labels(section)
+    program_label = section.get('program_title') or section.get('program_id') or ''
+    program_code = section.get('program_code') or section.get('program_id') or ''
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Section Masterlist'
+    ws.append([INSTITUTION_NAME])
+    ws.append(['Section Masterlist'])
+    ws.append(['Program: %s (%s)' % (program_label, program_code)])
+    ws.append(['Academic Year:', academic_year or '', 'Semester:', semester or ''])
+    ws.append(['Year Level:', section.get('year_level') or '', 'Course:', program_code,
+               'Section:', section.get('section_name') or ''])
+    ws.append(['Students:', len(students), 'Capacity:', section.get('max_students') or ''])
+    ws.append([])
+    ws.append(['#', 'Student No.', 'Student Name', 'Sex', 'Type', 'Status'])
+    for cell in ws[8]:
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal='center')
+    ws['A1'].font = Font(bold=True, size=13)
+    ws['A2'].font = Font(bold=True, size=12)
+    for i, student in enumerate(students, 1):
+        middle = (student.get('middle_name') or '')
+        middle = (' ' + middle[:1] + '.') if middle else ''
+        ws.append([
+            i,
+            student.get('old_student_id') or student.get('control_number') or '',
+            '%s, %s%s' % ((student.get('last_name') or '').upper(), student.get('first_name') or '', middle),
+            (student.get('sex') or '')[:1],
+            student.get('enrollment_student_type') or '',
+            student.get('application_status') or '',
+        ])
+    for col, width in zip('ABCDEF', (6, 18, 48, 7, 12, 15)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = 'A9'
+    ws.append([])
+    ws.append(['', 'Total students: %d' % len(students)])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', '%s_%s' % (program_code, section.get('section_name') or 'section')).strip('_')
+    filename = 'Section_Masterlist_%s_%s.xlsx' % (safe_name or str(section_id), datetime.date.today())
+    return send_file(buf, as_attachment=True, download_name=filename,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
 @auth.route('/api/get-sections')

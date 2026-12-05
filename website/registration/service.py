@@ -35,8 +35,8 @@ from sqlalchemy.exc import IntegrityError
 
 from website import db
 from website.models import (
-    AcademicTerm, Applicant, CurriculumSubject, Program, RegistrationForm, RegistrationFormChange,
-    RegistrationFormSubject, Section, TeachingLoad, Course, YEAR_LABELS, SEMESTER_LABELS,
+    AcademicTerm, Applicant, CurriculumSubject, CurriculumVersion, Program, RegistrationForm,
+    RegistrationFormChange, RegistrationFormSubject, Section, TeachingLoad, Course, YEAR_LABELS, SEMESTER_LABELS,
 )
 from website.curriculum import service as curriculum_service
 from website.curriculum.service import normalize_code, term_label, term_order
@@ -561,7 +561,7 @@ def set_classification(form_id, actor, classification, reason):
     return form
 
 
-def rebuild_regular_load(form, actor):
+def rebuild_regular_load(form, actor, log=True):
     """Replace the lines by the curriculum subjects of the term (not yet passed).
 
     2026-11 audit (3.2): switching Irregular -> Regular used to drop every section the
@@ -591,8 +591,92 @@ def rebuild_regular_load(form, actor):
     regular_load = sum((Decimal(s.units) for s in ctx.regular_subjects), Decimal('0'))
     if Decimal(form.max_units or 0) < regular_load:
         form.max_units = regular_load
-    _log(form.id, 'rebuild_regular', actor, details={'before': old, 'after': _snapshot(form)})
+    if log:
+        _log(form.id, 'rebuild_regular', actor, details={'before': old, 'after': _snapshot(form)})
     return form
+
+
+def _remap_lines_to_curriculum(form, ctx):
+    """Keep the subjects that also exist in the new curriculum (matching code key).
+
+    Irregular forms may hold back subjects that are not part of the chosen curriculum;
+    those lines are removed. A subject's snapshot and section are updated to the new
+    curriculum row, and a section that no longer offers the subject is cleared."""
+    offerings = offerings_for(ctx)
+    kept, removed = [], []
+    for ln in list(form.lines):
+        cs = ctx.by_key.get(ln.code_key)
+        if cs is None:
+            removed.append(ln.subject_code)
+            form.lines.remove(ln)
+            db.session.delete(ln)
+            continue
+        ln.curriculum_subject_id = cs.id
+        ln.subject_code, ln.description, ln.units = cs.subject_code, cs.description, cs.units
+        ln.year_level, ln.semester = cs.year_level, cs.semester
+        if ln.section_id:
+            options = valid_sections(ctx, offerings, cs)
+            if any(o.id == ln.section_id for o in options):
+                ln.schedule_text = offerings.schedule_text(cs.code_key, ln.section_id)
+            else:
+                ln.section_id, ln.schedule_text = None, None
+        kept.append(cs.subject_code)
+    _recalc(form)
+    if Decimal(form.max_units or 0) < ctx.max_units:
+        form.max_units = ctx.max_units
+    return kept, removed
+
+
+def change_curriculum(form_id, actor, version_id, reason):
+    """Move a draft (including reopened) form to another active curriculum.
+
+    The student's curriculum assignment is changed as well, so later forms and the
+    student portal follow the new plan. The subject lines are rebuilt from that
+    curriculum: a Regular form gets the regular load of the term, an Irregular form
+    keeps every subject that also exists in the new curriculum. Finalized forms are
+    refused - they must be reopened first, which is exactly the flow this supports."""
+    form = _lock_form(form_id)
+    _require_draft(form)
+    reason = (reason or '').strip()
+    if not reason:
+        raise RegformError('Give a reason for changing the curriculum.')
+    try:
+        version = db.session.get(CurriculumVersion, int(version_id))
+    except (TypeError, ValueError):
+        version = None
+    if version is None:
+        raise RegformError('Choose the curriculum to assign.')
+    if version.program_id != form.program_id:
+        raise RegformError('That curriculum belongs to another program.')
+    if version.status != 'active':
+        raise RegformError('Students can only be assigned to an active curriculum.')
+    if version.id == form.curriculum_version_id:
+        raise RegformError('This form already uses that curriculum.')
+
+    before_name = form.curriculum.name
+    before_lines = _snapshot(form)
+    try:
+        curriculum_service.assign_students(version.id, [form.student_user_id], actor, reason=reason)
+    except curriculum_service.CurriculumError as e:
+        raise RegformError(*e.messages)
+
+    form.curriculum_version_id = version.id
+    db.session.flush()
+    if form.classification == 'Regular':
+        rebuild_regular_load(form, actor, log=False)
+        old_codes = [l['code'] for l in before_lines]
+        new_codes = [l['code'] for l in _snapshot(form)]
+        kept = [c for c in old_codes if c in new_codes]
+        removed = [c for c in old_codes if c not in new_codes]
+    else:
+        kept, removed = _remap_lines_to_curriculum(form, context_for(form))
+    db.session.flush()
+    _log(form.id, 'curriculum', actor, details={
+        'before': before_name, 'after': version.name, 'reason': reason,
+        'before_subjects': before_lines, 'after_subjects': _snapshot(form),
+        'removed': removed,
+    })
+    return form, {'kept': kept, 'removed': removed}
 
 
 def add_subject(form_id, actor, curriculum_subject_id, section_id=None, acknowledge=False, remarks=None):
