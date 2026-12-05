@@ -15,8 +15,8 @@
 --    To rehearse only, replace COMMIT with ROLLBACK.
 -- =============================================================================
 
-SET @student_email = '';       -- <-- OPTION A: put the student's email here
-SET @student_user_id = 0;      -- <-- OPTION B: put the chosen student_user_id here
+SET @student_email = 'hannamrsgn@gmail.com';       -- <-- OPTION A: put the student's email here
+SET @student_user_id = 202601451;      -- <-- OPTION B: put the chosen student_user_id here
 
 -- When an email is set, resolve it to the one student_users row. An unknown
 -- email leaves the id at 0, so the preview is empty and nothing is deleted.
