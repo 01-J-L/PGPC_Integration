@@ -1,0 +1,13 @@
+field            dx (mm)   dy (mm)  result
+Place              +0.18     -0.58  OK
+Date               +0.18     -0.31  OK
+Payor              +0.18     -0.03  OK
+Nature             +0.18     -0.18  OK
+Amount             -0.15     -0.51  OK
+Words                               missing in Excel
+Payment type       +0.18     -0.39  OK
+Issued by          +0.19     -0.17  OK
+Officer            -0.00     -0.17  OK
+Treasurer          +0.05     -0.28  OK
+Title              +0.20     -0.37  OK
+largest difference: 0.58 mm

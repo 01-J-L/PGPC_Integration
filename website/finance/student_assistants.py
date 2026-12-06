@@ -7,8 +7,8 @@ For that term:
   ``{'amount': 0, 'source': 'student_assistant'}``), so the checklist's Down Payment line is met,
   the payment policy ('Minimum down payment' / Accounting's down payment rules) does not block
   the check-in and the student is left out of Pending Down Payments;
-* tuition and the other fees are still assessed and shown on the Statement of Account
-  (assumption: only the down payment is waived);
+* tuition is still assessed; 2026-12-E (CR-3a): the miscellaneous (non-tuition) fees are waived
+  with 'Waiver' credits (finance/sa_waivers.py) - the charges stay visible on the Statement of Account;
 * an "SA" badge is shown on the Accounting, Cashier, Registrar and check-in screens and the SOA.
 
 Removing the tag (is_active = 0) restores the normal rules from then on; payments already
@@ -139,6 +139,10 @@ def tag(actor, identifier, term_id, remarks=None):
         'student_assistant_id': row.id, 'student_user_id': app.student_user_id, 'term_id': term.id,
         'term': '%s %s' % (term.year_name, term.semester), 'student_number': app.old_student_id or app.control_number,
         'remarks': remarks, 'effect': 'enrollment down payment waived for this term; fees still assessed'})
+    # 2026-12-E (CR-3a): the miscellaneous fees of an assessment generated after the deployment are
+    # waived now; an older assessment is listed in the preview for Accounting to apply
+    from website.finance import sa_waivers
+    sa_waivers.apply_if_automatic(actor, app.student_user_id, term.id)
     return app
 
 
@@ -159,6 +163,9 @@ def untag(actor, sa_id, reason):
         'student_assistant_id': row.id, 'student_user_id': row.student_user_id, 'term_id': row.academic_term_id,
         'reason': reason, 'note': 'normal down payment rules apply again; recorded payments are unchanged'})
     db.session.flush()
+    # 2026-12-E (CR-3a): the SA miscellaneous-fee waivers are reversed (contra entries, audited)
+    from website.finance import sa_waivers
+    sa_waivers.reverse_all(actor, row.student_user_id, row.academic_term_id, reason)
     return row
 
 

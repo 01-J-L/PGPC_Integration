@@ -1,0 +1,22 @@
+{% extends 'admin_base.html' %}
+{% block title %}Feature Flags{% endblock %}
+{% block breadcrumb %}Feature Flags{% endblock %}
+{% block page_title %}Feature Flags (2026-12-E change requests){% endblock %}
+{% block content %}
+<p class="text-sm text-gray-600 mb-4 max-w-3xl">Each change request can be switched off here if a problem appears, without a deploy. Switching a flag never
+    changes or deletes recorded data; it only decides which rule is used from now on. Every change is audited.</p>
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 divide-y divide-gray-100 max-w-4xl">
+{% for f in flags %}
+<div class="flex flex-wrap items-center justify-between gap-3 p-4" data-flag="{{ f.key }}">
+    <div class="min-w-0"><div class="font-mono text-xs text-gray-500">{{ f.key }}</div><div class="text-sm text-gray-800">{{ f.label }}</div></div>
+    <form method="POST" class="flex items-center gap-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="flag" value="{{ f.key }}">
+        <input type="hidden" name="value" value="{{ '0' if f.on else '1' }}">
+        <span class="px-2 py-0.5 rounded-full text-xs font-semibold {{ 'bg-green-100 text-green-800' if f.on else 'bg-gray-200 text-gray-700' }}">{{ 'ON' if f.on else 'OFF' }}</span>
+        <button class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 hover:bg-gray-50" onclick="return confirm('Switch {{ f.key }} {{ 'OFF' if f.on else 'ON' }}?')">Switch {{ 'off' if f.on else 'on' }}</button>
+    </form>
+</div>
+{% endfor %}
+</div>
+<p class="mt-4 text-sm"><a class="text-blue-700 underline" href="{{ url_for('admin_tools.archived_students') }}">Archived students</a></p>
+{% endblock %}

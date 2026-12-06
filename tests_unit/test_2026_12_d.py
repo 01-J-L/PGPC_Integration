@@ -24,10 +24,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def test_new_migrations_are_listed_in_order_and_additive():
     from website.schema_migrations import MIGRATIONS
     ids = [m['id'] for m in MIGRATIONS]
-    assert ids[-5:] == ['0024_form_field_settings', '0025_student_assistants', '0026_address_psgc',
-                        '0027_deleted_student_archive', '0028_regform_post_checkin_flag']
+    # 2026-12-E: later rounds append migrations (0030), so look the five up instead of taking the last five
+    i = ids.index('0024_form_field_settings')
+    assert ids[i:i + 5] == ['0024_form_field_settings', '0025_student_assistants', '0026_address_psgc',
+                            '0027_deleted_student_archive', '0028_regform_post_checkin_flag']
     assert len(ids) == len(set(ids)) and ids == sorted(ids)
-    for m in MIGRATIONS[-5:]:
+    for m in MIGRATIONS[i:]:
         assert m['description'] and m['rollback_guard'] and m['rollback'], m['id']
         assert 'build' in m and not m.get('steps')          # new tables only: no ALTER of an existing table
 

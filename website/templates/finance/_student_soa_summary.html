@@ -15,6 +15,10 @@
     <h3 id="soa-summary-title" class="text-sm font-bold text-gray-700 uppercase tracking-wide mb-3">Financial Summary{% if account.term_label %} <span class="normal-case font-normal text-gray-500">&middot; {{ account.term_label }}</span>{% endif %}</h3>
     <dl class="soa-summary rounded-lg border border-gray-200 bg-white text-sm divide-y divide-gray-100 max-w-2xl">
         {{ row('tuition', 'Tuition', account.tuition) }}
+        {% if account.tuition_split %}{# 2026-12-E (CR-3b) #}
+        {{ row('tuition-regular', 'Tuition – regular subjects (' ~ (account.tuition_split.regular_units|fmt_units) ~ ' units)', account.tuition_split.regular_amount, sub=True) }}
+        {{ row('tuition-back', 'Tuition – back subjects (' ~ (account.tuition_split.back_units|fmt_units) ~ ' units, not covered by the voucher)', account.tuition_split.back_amount, sub=True) }}
+        {% endif %}
         {{ row('other-charges', 'Other Charges', account.other_charges) }}
         {% if account.other_items %}
         <div class="pl-[12px] pr-[12px] sm:pl-4 sm:pr-4 pb-3 -mt-1 border-t-0" data-soa="other-items">

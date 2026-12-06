@@ -423,7 +423,17 @@ def _paid_student(app, client, dbx, world):
     return s
 
 
-def test_f10_delete_with_payments_needs_second_confirmation_and_archives(app, client, dbx, world):
+@pytest.fixture()
+def legacy_delete(dbx):
+    """2026-12-E: a student with payments is now archived, not deleted (flag delete_block_with_payments, ON by
+    default). These two tests keep covering the hard-delete mechanics behind the flag switched OFF."""
+    dbx.x("INSERT INTO system_settings (setting_key, setting_value) VALUES ('delete_block_with_payments', '0') "
+          "ON DUPLICATE KEY UPDATE setting_value = '0'")
+    yield
+    dbx.x("DELETE FROM system_settings WHERE setting_key = 'delete_block_with_payments'")
+
+
+def test_f10_delete_with_payments_needs_second_confirmation_and_archives(app, client, dbx, world, legacy_delete):
     s = _paid_student(app, client, dbx, world)
     keep = finalized(client, dbx, world)
     seq = dbx.one("SELECT setting_value v FROM system_settings WHERE setting_key='last_sequence_number'")
@@ -455,7 +465,7 @@ def test_f10_delete_with_payments_needs_second_confirmation_and_archives(app, cl
     assert s['sid'] not in client.get('/accounting/enrollment-finance/statements?q=' + s['sid']).get_data(as_text=True)
 
 
-def test_f10_forced_error_mid_delete_changes_nothing(app, client, dbx, world):
+def test_f10_forced_error_mid_delete_changes_nothing(app, client, dbx, world, legacy_delete):
     s = _paid_student(app, client, dbx, world)
     counts = {t: dbx.one("SELECT COUNT(*) n FROM %s" % t)['n'] for t in ('applicants', 'payments', 'assessments',
                                                                           'registration_forms', 'deleted_student_archive')}

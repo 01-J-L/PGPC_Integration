@@ -1,0 +1,84 @@
+{#- 2026-12-E (CR-3): existing data affected by the new rules. Read-only until Accounting applies a row. -#}
+{% extends base_template %}
+{% block title %}Existing data: SA waiver and irregular vouchers{% endblock %}
+{% block breadcrumb %}Existing data (CR-3){% endblock %}
+{% block page_title %}Existing data: Student Assistant misc fee and irregular vouchers{% endblock %}
+
+{% block content %}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500' %}
+<div class="max-w-6xl mx-auto space-y-6">
+<section class="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-gray-800">
+    <p>The new rules apply by themselves only to assessments generated after
+        <strong>{{ effective_from.strftime('%b %d, %Y %I:%M %p') if effective_from else 'migration 0030 (not applied yet)' }}</strong>.
+        This page lists the students whose records came earlier. <strong>Nothing changes until Accounting presses Apply or Adjust</strong>;
+        each action adds credit or contra rows (the original rows are never edited) and is written to the audit log.</p>
+    <p class="mt-1 text-xs text-gray-600">Flags: SA misc-fee waiver {{ 'ON' if flags.cr3a_sa_misc_waiver else 'OFF' }} &middot;
+        irregular voucher {{ 'ON' if flags.cr3b_irregular_voucher else 'OFF' }}.</p>
+</section>
+
+<form method="GET" class="flex flex-wrap gap-2 items-end">
+    <div><label for="term" class="block text-xs text-gray-600 mb-1">Academic term</label>
+        <select id="term" name="term_id" class="{{ ic }}" onchange="this.form.submit()">
+            {% for t in terms %}<option value="{{ t.id }}" {% if t.id == term_id %}selected{% endif %}>{{ t.year_name }} {{ t.semester }}{% if t.is_active %} (active){% endif %}</option>{% endfor %}
+        </select></div>
+</form>
+
+<section class="bg-white rounded-xl shadow-sm border border-gray-200" id="cr3-sa">
+    <h2 class="px-4 pt-4 font-semibold text-gray-800">Student Assistants whose miscellaneous fees are not waived yet</h2>
+    {% if not sa_ready %}<p class="p-4 text-sm text-red-700">Migration 0030 has not been applied, so the waiver cannot be recorded yet.</p>
+    {% elif not sa_rows %}<p class="p-4 text-sm text-gray-500">None for this term.</p>
+    {% else %}
+    <form method="POST" action="{{ url_for('finance.cr3_sa_apply') }}"
+          onsubmit="return confirm('Record Waiver credits on the miscellaneous fees of the ticked students? Their tuition stays payable.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="term_id" value="{{ term_id }}">
+        <div class="overflow-x-auto"><table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr>
+                {% if can_apply %}<th class="px-3 py-2"></th>{% endif %}<th class="px-3 py-2 text-left">Student</th><th class="px-3 py-2 text-left">Misc fees to waive</th>
+                <th class="px-3 py-2 text-right">Current balance</th><th class="px-3 py-2 text-right">New balance</th><th class="px-3 py-2 text-right">Difference</th></tr></thead>
+            <tbody class="divide-y divide-gray-100">
+            {% for r in sa_rows %}
+            <tr data-sa-row="{{ r.student_user_id }}">
+                {% if can_apply %}<td class="px-3 py-2"><input type="checkbox" name="student_user_id" value="{{ r.student_user_id }}" aria-label="Apply to {{ r.name }}"></td>{% endif %}
+                <td class="px-3 py-2"><div class="font-medium">{{ r.name }}</div><div class="text-xs text-gray-500">{{ r.student_number }}{% if not r.after_deployment %} &middot; assessed {{ r.generated_at.strftime('%m/%d/%Y') if r.generated_at }}{% endif %}</div></td>
+                <td class="px-3 py-2 text-xs">{% for ln in r.lines %}<div>{{ ln.description }}: {{ ln.waive|peso }}</div>{% endfor %}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.current_balance|peso }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ r.new_balance|peso }}{% if r.unapplied_after %}<div class="text-[11px] text-amber-700">+ {{ r.unapplied_after|peso }} becomes credit</div>{% endif %}</td>
+                <td class="px-3 py-2 text-right tabular-nums font-semibold">{{ r.difference|peso }}</td>
+            </tr>
+            {% endfor %}
+            </tbody></table></div>
+        {% if can_apply %}<div class="p-4 flex justify-end"><button class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700" onclick="this.disabled=true;this.form.submit()">Apply to ticked students</button></div>{% endif %}
+    </form>
+    {% endif %}
+</section>
+
+<section class="bg-white rounded-xl shadow-sm border border-gray-200" id="cr3-vouchers">
+    <h2 class="px-4 pt-4 font-semibold text-gray-800">Vouchers already returned that also covered back subjects</h2>
+    <p class="px-4 text-xs text-gray-500">Under the new rule an irregular student's voucher covers the tuition of normal subjects only. Accounting decides per student; Adjust reverses the old voucher credit (kept) and records one of the rule's amount.</p>
+    {% if not voucher_rows %}<p class="p-4 text-sm text-gray-500">None for this term.</p>
+    {% else %}
+    <div class="overflow-x-auto"><table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th class="px-3 py-2 text-left">Student</th><th class="px-3 py-2 text-left">Back subjects</th>
+            <th class="px-3 py-2 text-right">Voucher returned</th><th class="px-3 py-2 text-right">Rule amount</th><th class="px-3 py-2 text-right">Difference</th>{% if can_apply %}<th class="px-3 py-2"></th>{% endif %}</tr></thead>
+        <tbody class="divide-y divide-gray-100">
+        {% for r in voucher_rows %}
+        <tr data-voucher-row="{{ r.student_user_id }}">
+            <td class="px-3 py-2"><div class="font-medium">{{ r.name }}</div><div class="text-xs text-gray-500">{{ r.student_number }} &middot; returned {{ r.returned_on.strftime('%m/%d/%Y') if r.returned_on }} by {{ r.returned_by }}</div></td>
+            <td class="px-3 py-2 text-xs">{{ r.coverage.back_codes|join(', ') }} ({{ r.coverage.back_units|units }} units)</td>
+            <td class="px-3 py-2 text-right tabular-nums">{{ r.current|peso }}</td>
+            <td class="px-3 py-2 text-right tabular-nums">{{ r.rule_amount|peso }}</td>
+            <td class="px-3 py-2 text-right tabular-nums font-semibold">{{ r.difference|peso }}</td>
+            {% if can_apply %}<td class="px-3 py-2">
+                <form method="POST" action="{{ url_for('finance.cr3_voucher_adjust') }}" class="flex gap-2" onsubmit="return confirm('Adjust this voucher to {{ r.rule_amount|peso }}?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="term_id" value="{{ term_id }}">
+                    <input type="hidden" name="student_user_id" value="{{ r.student_user_id }}"><input type="hidden" name="token" value="{{ new_token() }}">
+                    <input name="reason" required minlength="5" maxlength="200" placeholder="Reason" class="{{ ic }} w-40" aria-label="Reason">
+                    <button class="px-3 py-2 bg-amber-600 text-white text-xs font-medium rounded-md hover:bg-amber-700">Adjust</button>
+                </form></td>{% endif %}
+        </tr>
+        {% endfor %}
+        </tbody></table></div>
+    {% endif %}
+</section>
+</div>
+{% endblock %}

@@ -308,6 +308,10 @@ def generate_for_form(form, actor):
     _audit('generate_assessment' if created_ea else 'regenerate_assessment', actor, applicant_id=form.applicant_id,
            ea_id=ea.id, details=report)
     db.session.flush()
+    # 2026-12-E (CR-3a): a Student Assistant's miscellaneous fees are waived on assessments generated
+    # after the deployment (older ones: preview + Accounting apply, finance/sa_waivers.py)
+    from website.finance import sa_waivers
+    report['sa_misc_waived'] = sa_waivers.apply_if_automatic(actor, form.student_user_id, form.academic_term_id)
     report['down_payments_applied'] = apply_down_payments(actor, form.student_user_id, form.academic_term_id)
     return ea, report
 
@@ -1343,7 +1347,23 @@ def _payment_input(actor, amount, payment_date, method, receipt_number, token):
         dup = _q("SELECT id FROM payments WHERE receipt_number = :r", r=receipt_number).fetchone()
         if dup:
             raise FinanceError(f'Official receipt no. {receipt_number} is already used by payment #{dup[0]}.')
+        _claim_receipt_number(actor, receipt_number)
     return None, amt, pdate, receipt_number
+
+
+def _claim_receipt_number(actor, receipt_number):
+    """2026-12-E (BUG-E01): the SELECT above cannot see a payment another cashier is saving at the same
+    moment (check-then-insert race). Inserting the O.R. number into receipt_number_guards (PRIMARY KEY)
+    makes the second transaction wait for the first and then fail cleanly. Skipped before migration 0032."""
+    from website.schema_guard import table_exists
+    if not table_exists('receipt_number_guards'):
+        return
+    try:
+        with db.session.begin_nested():
+            _q("INSERT INTO receipt_number_guards (receipt_number, created_by, created_at) VALUES (:r, :b, :t)",
+               r=receipt_number, b=actor.name, t=now_ph())
+    except IntegrityError:
+        raise FinanceError(f'Official receipt no. {receipt_number} was just used by another payment. Check the receipt booklet.')
 
 
 def record_payment(actor, applicant_id, assessment_id, amount, payment_date, method, remark=None, receipt_number=None, token=None):
@@ -1389,6 +1409,14 @@ def apply_organization_discount(actor, applicant_id, org_discount_id, amount, or
     amt = whole_money(amount, 'discount amount')
     if amt <= 0:
         raise FinanceError('The organization discount must be greater than zero.')
+    # 2026-12-G (BUG-G05): one discount per student and organization, even on a double click or with two
+    # cashiers: serialise on the student's row, then check with a LOCKING read (a plain SELECT would
+    # still read the transaction's first snapshot and miss the discount the other request just saved).
+    _q("SELECT applicant_id FROM applicants WHERE applicant_id = :a FOR UPDATE", a=applicant_id)
+    if org_discount_id is not None and _q("SELECT id FROM student_discounts_applied WHERE student_id = :s "
+                                          "AND org_discount_id = :o LIMIT 1 FOR UPDATE",
+                                          s=applicant_id, o=org_discount_id).fetchone():
+        raise FinanceError('This organization discount was already applied to the student.')
     accounts = payable_accounts([r[0] for r in _q(
         "SELECT id FROM assessments WHERE student_id = :s", s=applicant_id)])
     best = max((a for a in accounts if a['balance'] > 0), key=lambda a: a['balance'], default=None)
@@ -1437,19 +1465,87 @@ def voucher_amount(tuition, credits_on_tuition):
     return max(money(tuition) - money(credits_on_tuition), Decimal('0.00'))
 
 
-def voucher_returned(applicant_id, term):
+def voucher_coverage(form, tuition_items, tuition_total):
+    """2026-12-E (CR-3b): how much of the term's tuition the Garciano voucher may cover.
+
+    Regular student (no back subject on the form): the whole tuition (unchanged).
+    Irregular student: only the tuition of the NORMAL subjects (advanced subjects count as
+    normal); the tuition of the BACK subjects (registration.back_subjects - the one shared
+    definition) stays payable. normal units x the rate stored on the assessment's unit tuition.
+    A flat (legacy) tuition without a rate cannot be split: the whole tuition, flagged.
+    Returns {'rule', 'covered_tuition', 'normal_units', 'back_units', 'back_tuition', 'back_codes'}."""
+    tuition_total = money(tuition_total)
+    out = {'rule': 'full_tuition', 'covered_tuition': tuition_total, 'normal_units': None,
+           'back_units': Decimal('0'), 'back_tuition': Decimal('0.00'), 'back_codes': []}
+    from website import feature_flags
+    if form is None or not feature_flags.enabled('cr3b_irregular_voucher'):
+        return out
+    from website.registration.back_subjects import split_form
+    sp = split_form(form)
+    out['normal_units'] = sp['normal_units']
+    if sp['back_units'] <= 0:
+        return out
+    out.update(back_units=sp['back_units'], back_codes=sp['back_codes'])
+    unit = next((i for i in tuition_items if i.rate_per_unit is not None), None)
+    if unit is None:
+        out['rule'] = 'full_tuition_legacy_rate'
+        return out
+    covered = min(unit_tuition_amount(sp['normal_units'], money(unit.rate_per_unit)), tuition_total)
+    out.update(rule='normal_subjects_only', covered_tuition=covered, back_tuition=tuition_total - covered)
+    return out
+
+
+def tuition_split(student_user_id, term_id):
+    """2026-12-E (CR-3b): 'Tuition - regular subjects' / 'Tuition - back subjects' for the SOA and the
+    printed regform, so an irregular Garciano student sees why tuition is still owed after the
+    voucher. Display only (the charge itself is one Tuition Fee). None when the form has no back
+    subject, there is no unit-based tuition, or the flag is off."""
+    from website import feature_flags
+    if not student_user_id or not term_id or not feature_flags.enabled('cr3b_irregular_voucher'):
+        return None
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id).first()
+    form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term_id).first()
+    if ea is None or form is None:
+        return None
+    items = [i for i in ea.items if is_tuition(i.description)]
+    unit = next((i for i in items if i.rate_per_unit is not None), None)
+    if unit is None:
+        return None
+    total = money(_q("SELECT COALESCE(SUM(total_amount), 0) FROM assessments WHERE id IN :ids",
+                     ids=[i.assessment_id for i in items]).scalar())
+    cov = voucher_coverage(form, items, total)
+    if cov['rule'] != 'normal_subjects_only':
+        return None
+    return {'regular_units': cov['normal_units'], 'regular_amount': cov['covered_tuition'],
+            'back_units': cov['back_units'], 'back_amount': cov['back_tuition'], 'back_codes': cov['back_codes'],
+            'rate': money(unit.rate_per_unit)}
+
+
+def voucher_amount_for(tuition, credits_on_tuition, covered_tuition):
+    """Pure: the voucher = the tuition not yet covered by credits, but never more than the part of
+    the tuition the voucher may cover (CR-3b), never below 0."""
+    return max(min(voucher_amount(tuition, credits_on_tuition), money(covered_tuition)), Decimal('0.00'))
+
+
+def voucher_returned(applicant_id, term, locking=False):
     return _q("SELECT id, amount, returned_by, returned_at FROM voucher_returns WHERE student_id = :s "
-              "AND school_year = :y AND semester = :m ORDER BY id LIMIT 1",
+              "AND school_year = :y AND semester = :m ORDER BY id LIMIT 1" + (" FOR UPDATE" if locking else ""),
               s=applicant_id, y=term.year_name, m=term.semester).mappings().first()
 
 
-def voucher_quote(applicant_id, term):
+def voucher_quote(applicant_id, term, locking=False):
     """What a voucher for this student and term would be. Read-only.
+
+    locking=True (apply_voucher, after the applicant row lock): the voucher return, the tuition and
+    the credits are read with LOCKING reads. 2026-12-G (BUG-G04): under MySQL's REPEATABLE READ a
+    plain SELECT after the lock still reads the snapshot taken at the transaction's FIRST read -
+    from before another cashier's voucher was committed - so the 'already returned' check passed
+    and a second voucher was recorded. A locking read always sees the latest committed rows.
     Returns {'ok', 'message', 'amount', 'tuition', 'credits', 'charge_id', 'description', 'units',
              'rate', 'returned'}."""
     out = {'ok': False, 'message': None, 'amount': Decimal('0.00'), 'tuition': Decimal('0.00'),
            'credits': Decimal('0.00'), 'charge_id': None, 'description': None, 'units': None, 'rate': None,
-           'returned': None}
+           'returned': None, 'coverage': None}
     app = _q("SELECT applicant_id, student_user_id, permanent_address_city_municipality FROM applicants "
              "WHERE applicant_id = :a", a=applicant_id).mappings().first()
     if not app or not app['student_user_id']:
@@ -1458,7 +1554,7 @@ def voucher_quote(applicant_id, term):
     if term is None:
         out['message'] = 'Choose an academic term.'
         return out
-    out['returned'] = voucher_returned(applicant_id, term)
+    out['returned'] = voucher_returned(applicant_id, term, locking=locking)
     from website.garciano import is_garciano
     if not is_garciano(dict(app)):
         out['message'] = 'Only Garciano students (permanent address in Padre Garcia) receive the voucher.'
@@ -1472,10 +1568,12 @@ def voucher_quote(applicant_id, term):
         out['message'] = 'No Tuition Fee on the %s %s assessment yet (Tuition per Unit).' % (term.year_name, term.semester)
         return out
     ids = [i.assessment_id for i in items]
-    amounts = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE id IN :ids", ids=ids)}
+    amounts = {r[0]: money(r[1]) for r in _q("SELECT id, total_amount FROM assessments WHERE id IN :ids" + (" FOR UPDATE" if locking else ""), ids=ids)}
     out['tuition'] = sum(amounts.values(), Decimal('0.00'))
-    out['credits'] = money(_q(_CREDIT_NET_ON, ids=ids).scalar())
-    out['amount'] = voucher_amount(out['tuition'], out['credits'])
+    out['credits'] = money(_q(_CREDIT_NET_ON + (" FOR UPDATE" if locking else ""), ids=ids).scalar())
+    form = RegistrationForm.query.filter_by(student_user_id=app['student_user_id'], academic_term_id=term.id).first()
+    out['coverage'] = voucher_coverage(form, items, out['tuition'])          # 2026-12-E (CR-3b)
+    out['amount'] = voucher_amount_for(out['tuition'], out['credits'], out['coverage']['covered_tuition'])
     unit = next((i for i in items if i.rate_per_unit is not None), None)
     if unit is not None:
         out['units'], out['rate'] = unit.units, money(unit.rate_per_unit)
@@ -1485,7 +1583,10 @@ def voucher_quote(applicant_id, term):
         out['message'] = 'Voucher already returned for %s %s.' % (term.year_name, term.semester)
         return out
     if out['amount'] <= 0:
-        out['message'] = 'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester)
+        out['message'] = (('Every subject on the %s %s registration form is a back subject; the voucher covers the tuition '
+                           'of normal subjects only.' % (term.year_name, term.semester))
+                          if out['coverage']['covered_tuition'] <= 0 else
+                          'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester))
         return out
     out['ok'] = True
     return out
@@ -1504,7 +1605,7 @@ def voucher_quotes_bulk(applicant_ids, term):
     def blank():
         return {'ok': False, 'message': None, 'amount': Decimal('0.00'), 'tuition': Decimal('0.00'),
                 'credits': Decimal('0.00'), 'charge_id': None, 'description': None, 'units': None, 'rate': None,
-                'returned': None}
+                'returned': None, 'coverage': None}
 
     if term is None:
         for a in ids:
@@ -1548,6 +1649,13 @@ def voucher_quotes_bulk(applicant_ids, term):
         "LEFT JOIN payments o ON o.id = rv.payment_id "
         "WHERE p.assessment_id IN :ids AND COALESCE(o.payment_method, p.payment_method) IN ('Discount', 'Voucher', 'Waiver') "
         "GROUP BY p.assessment_id", ids=tuition_ids)} if tuition_ids else {}
+    # 2026-12-E (CR-3b): the registration forms (with their lines) of these students, in one query
+    forms = {}
+    if suids:
+        from sqlalchemy.orm import selectinload
+        for f in RegistrationForm.query.options(selectinload(RegistrationForm.lines)).filter(
+                RegistrationForm.academic_term_id == term.id, RegistrationForm.student_user_id.in_(suids)).all():
+            forms[f.student_user_id] = f
 
     for a in ids:
         q = blank()
@@ -1572,7 +1680,8 @@ def voucher_quotes_bulk(applicant_ids, term):
         tids = [it.assessment_id for it in tu_items]
         q['tuition'] = sum((amounts.get(i, Decimal('0.00')) for i in tids), Decimal('0.00'))
         q['credits'] = sum((credits.get(i, Decimal('0.00')) for i in tids), Decimal('0.00'))
-        q['amount'] = voucher_amount(q['tuition'], q['credits'])
+        q['coverage'] = voucher_coverage(forms.get(app['student_user_id']), tu_items, q['tuition'])
+        q['amount'] = voucher_amount_for(q['tuition'], q['credits'], q['coverage']['covered_tuition'])
         unit = next((it for it in tu_items if it.rate_per_unit is not None), None)
         if unit is not None:
             q['units'], q['rate'] = unit.units, money(unit.rate_per_unit)
@@ -1582,7 +1691,10 @@ def voucher_quotes_bulk(applicant_ids, term):
             q['message'] = 'Voucher already returned for %s %s.' % (term.year_name, term.semester)
             continue
         if q['amount'] <= 0:
-            q['message'] = 'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester)
+            q['message'] = (('Every subject on the %s %s registration form is a back subject; the voucher covers the tuition '
+                             'of normal subjects only.' % (term.year_name, term.semester))
+                            if q['coverage']['covered_tuition'] <= 0 else
+                            'The tuition of %s %s is already fully covered by credits.' % (term.year_name, term.semester))
             continue
         q['ok'] = True
     return out
@@ -1609,7 +1721,7 @@ def apply_voucher(actor, applicant_id, term_id, token=None):
         raise FinanceError('Choose a specific academic year and semester.')
     # serialises vouchers / payments of one student (one voucher per term even on a double click)
     _q("SELECT applicant_id FROM applicants WHERE applicant_id = :a FOR UPDATE", a=applicant_id)
-    q = voucher_quote(applicant_id, term)
+    q = voucher_quote(applicant_id, term, locking=True)          # 2026-12-G (BUG-G04): latest rows, not the snapshot
     if not q['ok']:
         raise FinanceError(q['message'] or 'The voucher cannot be applied.')
     _q("INSERT INTO voucher_returns (student_id, school_year, semester, returned_by, amount) VALUES (:s, :y, :m, :b, :a)",
@@ -1624,8 +1736,122 @@ def apply_voucher(actor, applicant_id, term_id, token=None):
     _audit('apply_voucher', actor, applicant_id=applicant_id, payment_id=pid,
            details={'term': '%s %s' % (term.year_name, term.semester), 'amount': q['amount'], 'tuition': q['tuition'],
                     'credits_before': q['credits'], 'units': q['units'], 'rate_per_unit': q['rate'],
-                    'charge': q['description']})
+                    'charge': q['description'],
+                    'rule': (q['coverage'] or {}).get('rule'),                       # 2026-12-E (CR-3b)
+                    'back_units': (q['coverage'] or {}).get('back_units'),
+                    'back_tuition_payable': (q['coverage'] or {}).get('back_tuition'),
+                    'back_subjects': (q['coverage'] or {}).get('back_codes')})
     return pid, q['amount'], False
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-E (CR-3b): vouchers returned BEFORE the irregular rule - preview + Accounting adjustment
+# ---------------------------------------------------------------------------
+
+def _active_voucher_payments(applicant_ids, term, locking=False):
+    """Voucher credits (not reversed, not reversal rows) on the student's term tuition."""
+    from website.models import EnrollmentAssessment as _EA  # noqa: F401
+    return [dict(r) for r in _q("""
+        SELECT p.id, p.student_id, p.assessment_id, p.amount_paid, p.payment_date, p.cashier_username
+        FROM payments p
+        JOIN enrollment_assessment_items ei ON ei.assessment_id = p.assessment_id
+        JOIN enrollment_assessments ee ON ee.id = ei.enrollment_assessment_id
+        WHERE p.student_id IN :aids AND ee.academic_term_id = :t AND p.payment_method = 'Voucher' AND p.amount_paid > 0
+          AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
+        ORDER BY p.id""" + (" FOR UPDATE" if locking else ""), aids=applicant_ids, t=term.id).mappings()]
+
+
+def irregular_voucher_check(student_user_id, term, locking=False):
+    """Read-only: for a student whose voucher is already returned this term, what the CR-3b rule
+    would give. None when nothing differs. {'payment_id', 'current', 'rule_amount', 'difference', 'coverage', ...}"""
+    aids = _student_applicant_ids(student_user_id)
+    if not aids or term is None:
+        return None
+    vouchers = _active_voucher_payments(aids, term, locking=locking)
+    if not vouchers:
+        return None
+    ea = EnrollmentAssessment.query.filter_by(student_user_id=student_user_id, academic_term_id=term.id).first()
+    form = RegistrationForm.query.filter_by(student_user_id=student_user_id, academic_term_id=term.id).first()
+    if ea is None or form is None:
+        return None
+    items = sorted((i for i in ea.items if is_tuition(i.description)), key=lambda i: i.id or 0)
+    ids = [i.assessment_id for i in items]
+    if not ids:
+        return None
+    tuition = money(_q("SELECT COALESCE(SUM(total_amount), 0) FROM assessments WHERE id IN :ids", ids=ids).scalar())
+    cov = voucher_coverage(form, items, tuition)
+    if cov['rule'] != 'normal_subjects_only':
+        return None
+    current = sum((money(v['amount_paid']) for v in vouchers), Decimal('0.00'))
+    other_credits = money(_q(_CREDIT_NET_ON + (" FOR UPDATE" if locking else ""), ids=ids).scalar()) - current
+    rule_amount = voucher_amount_for(tuition, other_credits, cov['covered_tuition'])
+    if rule_amount >= current:
+        return None
+    return {'payment_id': vouchers[-1]['id'], 'payment_ids': [v['id'] for v in vouchers], 'current': current,
+            'rule_amount': rule_amount, 'difference': current - rule_amount, 'coverage': cov, 'tuition': tuition,
+            'returned_on': vouchers[-1]['payment_date'], 'returned_by': vouchers[-1]['cashier_username']}
+
+
+def irregular_voucher_preview(term):
+    """Read-only report (Accounting): irregular Garciano students whose voucher, returned before the
+    rule, also covered back-subject tuition - current voucher, the rule's amount, the difference.
+    Nothing is changed; Accounting decides per student (adjust_irregular_voucher)."""
+    if term is None:
+        return []
+    out = []
+    rows = _q("SELECT DISTINCT a.student_user_id, a.applicant_id, a.first_name, a.last_name, a.old_student_id, a.control_number "
+              "FROM voucher_returns v JOIN applicants a ON a.applicant_id = v.student_id "
+              "WHERE v.school_year = :y AND v.semester = :m AND a.student_user_id IS NOT NULL",
+              y=term.year_name, m=term.semester).mappings()
+    for r in rows:
+        chk = irregular_voucher_check(r['student_user_id'], term)
+        if chk:
+            out.append(dict(chk, student_user_id=r['student_user_id'], applicant_id=r['applicant_id'],
+                            name='%s, %s' % (r['last_name'] or '', r['first_name'] or ''),
+                            student_number=r['old_student_id'] or r['control_number'] or ''))
+    out.sort(key=lambda x: x['name'].lower())
+    return out
+
+
+def adjust_irregular_voucher(actor, student_user_id, term_id, reason, token=None):
+    """Accounting's decision for ONE already-returned voucher: the voucher credit is reversed (kept)
+    and a new voucher credit of the rule's amount is recorded (PaymentRevision) - never an edit.
+    When the rule gives 0 (only back subjects) the voucher is only reversed. Returns the new amount."""
+    if (actor.role or '').strip().lower() != 'accounting':
+        raise FinanceError('Only Accounting can adjust a voucher that was already returned.')
+    reason = (reason or '').strip()
+    if len(reason) < 5:
+        raise FinanceError('Give the reason for the voucher adjustment.')
+    if token is not None:
+        if not re.fullmatch(r'[0-9a-f]{32}', str(token)):
+            raise FinanceError('This form has expired. Reload the page and try again.')
+        try:
+            with db.session.begin_nested():
+                db.session.add(PaymentSubmission(token=token, submitted_by=actor.name, created_at=now_ph()))
+                db.session.flush()
+        except IntegrityError:
+            return None
+    term = db.session.get(AcademicTerm, int(term_id)) if term_id else None
+    aids = _student_applicant_ids(student_user_id)
+    if term is None or not aids:
+        raise FinanceError('Student or term not found.')
+    _q("SELECT applicant_id FROM applicants WHERE applicant_id = :a FOR UPDATE", a=aids[-1])
+    chk = irregular_voucher_check(student_user_id, term, locking=True)     # 2026-12-G (BUG-G04): latest rows
+    if chk is None:
+        raise FinanceError('Nothing to adjust: the voucher already follows the rule (or was changed meanwhile).')
+    if len(chk['payment_ids']) != 1:
+        raise FinanceError('This student has more than one voucher credit for the term; correct it in the payment history.')
+    p = _payment(chk['payment_id'])
+    text_reason = 'CR-3b back subjects not covered: ' + reason
+    if chk['rule_amount'] <= 0:
+        reverse_payment(actor, chk['payment_id'], text_reason)
+    else:
+        _revise_credit(actor, chk['payment_id'], p, chk['rule_amount'], text_reason)
+    _audit('voucher_adjust_irregular', actor, applicant_id=p['student_id'], payment_id=chk['payment_id'],
+           details={'term_id': term.id, 'previous_amount': chk['current'], 'new_amount': chk['rule_amount'],
+                    'difference': chk['difference'], 'back_units': chk['coverage']['back_units'],
+                    'back_subjects': chk['coverage']['back_codes'], 'reason': reason})
+    return chk['rule_amount']
 
 
 def _payment(payment_id, lock=True):
@@ -2476,6 +2702,48 @@ def down_payment_checklist_state(student_user_id, term_id):
         out['detail'] = ('Waiting for the down payment (minimum %s).' % peso(out['required']) if out['required']
                          else 'Waiting for the down payment.')
     return out
+
+
+def valid_down_payments(student_user_id, term_id):
+    """2026-12-E (CR-2): EVERY down payment of the term that still counts (not reversed / voided),
+    oldest first, with its O.R. number and date. [{'payment_id', 'amount', 'receipt_number', 'payment_date'}]"""
+    rows = _q("""SELECT d.payment_id, d.amount, p.receipt_number, p.payment_date
+                 FROM down_payments d
+                 JOIN payments p ON p.id = d.payment_id
+                 LEFT JOIN payment_reversals r ON r.payment_id = d.payment_id
+                 WHERE d.student_user_id = :s AND d.academic_term_id = :t AND d.status <> 'reversed' AND r.id IS NULL
+                 ORDER BY d.id""", s=student_user_id, t=term_id).mappings()
+    return [{'payment_id': r['payment_id'], 'amount': money(r['amount']), 'receipt_number': r['receipt_number'],
+             'payment_date': r['payment_date']} for r in rows]
+
+
+SA_NO_DOWN_PAYMENT = 'SA \u2013 no down payment required'
+
+
+def regform_accounting_block(student_user_id, term_id):
+    """2026-12-E (CR-2): what the "Assessed by: Accounting Dept." arm of the printed REG. FORM shows.
+
+    Only for a student checked in (enrolled) for the term, and only when a valid down payment
+    exists or the student is a Student Assistant of the term; otherwise None (the arm stays
+    blank, as before). Read-only, computed on every print, so a reprint shows current figures.
+    The balance is summary()['remaining'] - the very number the Statement of Account shows
+    (total assessment - valid payments - credits, plus any previous balance, never negative).
+    Returns {'down_payments': [...], 'sa': bool, 'sa_text', 'balance', 'previous_balance'} or None."""
+    from website import feature_flags
+    if not student_user_id or not term_id or not feature_flags.enabled('cr2_regform_accounting_block'):
+        return None
+    from website.checkin.service import is_checked_in
+    if not is_checked_in(student_user_id, term_id):
+        return None
+    from website.finance.student_assistants import is_student_assistant
+    sa = is_student_assistant(student_user_id, term_id)
+    dps = valid_down_payments(student_user_id, term_id)
+    if not dps and not sa:
+        return None
+    s = summary(student_user_id, term_id)
+    return {'down_payments': dps, 'sa': sa, 'sa_text': SA_NO_DOWN_PAYMENT if sa else None,
+            'balance': money(s['remaining']), 'previous_balance': money(s['previous_balance']),
+            'assessment_generated': s['assessment_generated']}
 
 
 def held_down_payments(student_user_id, term_id):

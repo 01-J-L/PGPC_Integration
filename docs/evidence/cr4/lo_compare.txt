@@ -1,0 +1,14 @@
+field            dx (mm)   dy (mm)  result
+Place              -1.79     -0.32  OUT OF TOLERANCE
+Date               +0.05     -0.05  OK
+Payor              +0.05     +0.23  OK
+Nature             +0.05     +0.08  OK
+Amount             -5.07     -0.25  OUT OF TOLERANCE
+Words              +0.05     -0.02  OK
+Payment type       +0.05     -0.13  OK
+Issued by          -1.96     +0.09  OUT OF TOLERANCE
+Officer            -3.54     +0.09  OUT OF TOLERANCE
+Treasurer          -3.49     -0.02  OUT OF TOLERANCE
+Title              -1.95     -0.11  OUT OF TOLERANCE
+largest difference: 5.07 mm
+overlay written to overlay_libreoffice.png

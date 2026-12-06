@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Official Receipt{% if not test_print %} - {{ v.payor }}{% else %} - test print{% endif %}</title>
+    {#- 2026-12-E (CR-4): the PGPC_RECEIPT_WRITER.xlsm "cath" sheet, variable data only, in points/inches -#}
+    <style>
+        @page { size: {{ page_w }}in {{ page_h }}in; margin: 0; }
+        html, body { margin: 0; padding: 0; }
+        body { background: #475569; font-family: 'Century Gothic', CenturyGothic, 'URW Gothic', 'URW Gothic L', AppleGothic, Futura, sans-serif; }
+        .paper { position: relative; width: {{ page_w }}in; height: {{ page_h }}in; margin: 24px auto; background: #fff;
+                 box-shadow: 0 10px 30px rgba(0,0,0,.45); overflow: hidden; }
+        .sheet { position: absolute; left: {{ margin_l }}in; top: {{ margin_t }}in; width: {{ grid_w }}pt; height: {{ grid_h }}pt;
+                 transform: translate({{ offset_x }}mm, {{ offset_y }}mm); }
+        .f { position: absolute; display: flex; box-sizing: border-box; padding: 0 {{ pad }}pt; overflow: hidden; color: #000;
+             white-space: pre; line-height: 1.2; }
+        .f.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .f.vt { align-items: flex-start; } .f.vc { align-items: center; padding-bottom: 1.2pt; }
+        .f.vb { align-items: flex-end; padding-bottom: 1.8pt; }   /* Excel keeps the descent above the cell's bottom edge */
+        .f.spill { overflow: visible; }                         /* a single, non-merged cell spills into the empty cells beside it, as in Excel */
+        .f.hl { justify-content: flex-start; text-align: left; } .f.hc { justify-content: center; text-align: center; }
+        .f.hr { justify-content: flex-end; text-align: right; }
+        .f.money { padding-right: calc({{ pad }}pt + 0.33em); }   /* the "_-" of the accounting format */
+        .f > span { display: block; }
+        .guide .f { outline: 1px dashed rgba(220,38,38,.5); }
+        .bar { position: sticky; top: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+               padding: 10px; background: #1e293b; color: #e2e8f0; font: 13px/1.3 system-ui, sans-serif; z-index: 5; }
+        .bar a, .bar button { padding: 8px 14px; border-radius: 6px; border: 1px solid #94a3b8; background: #f8fafc; color: #0f172a;
+                              text-decoration: none; font-weight: 600; cursor: pointer; font-size: 13px; }
+        .bar .primary { background: #4f46e5; color: #fff; border-color: #4f46e5; }
+        .bar .note { opacity: .85; }
+        @media print {
+            body { background: #fff; }
+            .bar { display: none; }
+            .paper { margin: 0; box-shadow: none; }
+            .guide .f { outline: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="bar">
+        {% if back_url %}<a href="{{ back_url }}">&larr; Back</a>{% endif %}
+        <button class="primary" onclick="window.print()">Print on official receipt</button>
+        <button type="button" onclick="document.body.classList.toggle('guide')">Show/hide field boxes</button>
+        {% if settings_url %}<a href="{{ settings_url }}">Receipt settings &amp; calibration</a>{% endif %}
+        <span class="note">Print at 100% scale (Scale: Default/100%, Margins: None).{% if test_print %} TEST PRINT &middot; sample data.{% endif %}
+            {% if offset_x or offset_y %}Offset {{ offset_x }} / {{ offset_y }} mm.{% endif %}</span>
+    </div>
+    <div class="paper">
+        <div class="sheet" id="receipt-sheet" data-test-print="{{ 1 if test_print else 0 }}">
+            {% for f in fields %}
+            <div class="f h{{ f.halign[0] }} v{{ f.valign[0] }}{% if f.wrap %} wrap{% endif %}{% if f.key in ('amount', 'total') %} money{% endif %}{% if ':' not in f.range %} spill{% endif %}"
+                 data-field="{{ f.key }}" data-range="{{ f.range }}"
+                 style="left:{{ f.left }}pt;top:{{ f.top }}pt;width:{{ f.width }}pt;height:{{ f.height }}pt;font-size:{{ f.size }}pt;font-weight:{{ 'bold' if f.bold else 'normal' }}{% if f.italic %};font-style:italic{% endif %}">
+                <span>{{ f.prefix }}{{ v[f.key] }}</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</body>
+</html>

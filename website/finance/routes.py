@@ -665,11 +665,13 @@ def student_assistants():
         try:
             if request.form.get('action') == 'untag':
                 row = sa.untag(_actor(), request.form.get('sa_id'), request.form.get('reason'))
-                msg = 'Student Assistant tag removed. Normal down payment rules apply again; payments are unchanged.'
+                msg = ('Student Assistant tag removed. Normal down payment rules apply again and the miscellaneous-fee waiver '
+                       'was reversed (contra entries); payments are unchanged.')
             else:
                 app = sa.tag(_actor(), request.form.get('student_id'), request.form.get('term_id', type=int) or term_id,
                              request.form.get('remarks'))
-                msg = '%s %s is now a Student Assistant: no enrollment down payment this term.' % (app.first_name, app.last_name)
+                msg = ('%s %s is now a Student Assistant: no enrollment down payment and no miscellaneous fees this term '
+                       '(an assessment made before this rule is listed under Existing data).' % (app.first_name, app.last_name))
             db.session.commit()
             flash(msg, 'success')
         except sa.StudentAssistantError as e:
@@ -683,3 +685,74 @@ def student_assistants():
                                                  ('last_name', 'first_name', 'old_student_id', 'control_number')).lower()]
     return render_template('finance/student_assistants.html', rows=rows, terms=_terms(), term_id=term_id, q=q,
                            can_edit=role in sa.SA_ROLES, base_template=_base(), active_page='student_assistants')
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-E (CR-3): existing data - read-only preview + Accounting-triggered apply (rule 2.4)
+# ---------------------------------------------------------------------------
+
+CR3_VIEW_ROLES = ('accounting', 'admin')
+
+
+@finance.route('/existing-data', methods=['GET'])
+def cr3_existing_data():
+    """Students whose assessment or voucher came BEFORE the CR-3 rules: what would change, by how much.
+    Nothing changes from this page unless Accounting presses Apply / Adjust for chosen students."""
+    role = session.get('user_role')
+    if role not in CR3_VIEW_ROLES:
+        return redirect(url_for('auth.admin_login'))
+    from website.finance import sa_waivers
+    term_id = _term_id_arg()
+    term = db.session.get(AcademicTerm, term_id) if term_id else None
+    sa_rows = sa_waivers.preview(term_id) if (term and sa_waivers.ready()) else []
+    voucher_rows = service.irregular_voucher_preview(term) if term else []
+    from website import feature_flags
+    return render_template('finance/cr3_existing_data.html', term=term, terms=_terms(), term_id=term_id,
+                           sa_rows=sa_rows, voucher_rows=voucher_rows, can_apply=role == 'accounting',
+                           sa_ready=sa_waivers.ready(), effective_from=sa_waivers.effective_from(),
+                           flags={k: feature_flags.enabled(k) for k in ('cr3a_sa_misc_waiver', 'cr3b_irregular_voucher')},
+                           new_token=service.new_submission_token, base_template=_base(), active_page='student_assistants')
+
+
+@finance.route('/existing-data/sa-apply', methods=['POST'])
+def cr3_sa_apply():
+    if session.get('user_role') != 'accounting':
+        flash('Only Accounting can apply the Student Assistant waiver.', 'danger')
+        return redirect(url_for('finance.cr3_existing_data'))
+    from website.finance import sa_waivers
+    term_id = request.form.get('term_id', type=int)
+    ids = [int(x) for x in request.form.getlist('student_user_id') if str(x).isdigit()]
+    if not ids:
+        flash('Tick at least one student.', 'warning')
+        return redirect(url_for('finance.cr3_existing_data', term_id=term_id))
+    try:
+        done = sa_waivers.apply_for_students(_actor(), term_id, ids)
+        db.session.commit()
+        total = sum(done.values(), service.money(0))
+        flash('Miscellaneous fees waived for %d student(s): %s in Waiver credits (audited). A second press adds nothing.'
+              % (len([v for v in done.values() if v > 0]), service.peso(total)), 'success')
+    except (sa_waivers.SaWaiverError, FinanceError) as e:
+        db.session.rollback()
+        flash(' '.join(getattr(e, 'messages', [str(e)])), 'danger')
+    return redirect(url_for('finance.cr3_existing_data', term_id=term_id))
+
+
+@finance.route('/existing-data/voucher-adjust', methods=['POST'])
+def cr3_voucher_adjust():
+    if session.get('user_role') != 'accounting':
+        flash('Only Accounting can adjust a returned voucher.', 'danger')
+        return redirect(url_for('finance.cr3_existing_data'))
+    term_id = request.form.get('term_id', type=int)
+    try:
+        new_amount = service.adjust_irregular_voucher(_actor(), request.form.get('student_user_id', type=int), term_id,
+                                                      request.form.get('reason'), token=request.form.get('token'))
+        db.session.commit()
+        if new_amount is None:
+            flash('This adjustment was already submitted.', 'info')
+        else:
+            flash('Voucher adjusted to %s (the old voucher credit is reversed and kept; audited).' % service.peso(new_amount),
+                  'success')
+    except FinanceError as e:
+        db.session.rollback()
+        flash(str(e), 'danger')
+    return redirect(url_for('finance.cr3_existing_data', term_id=term_id))

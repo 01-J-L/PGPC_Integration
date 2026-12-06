@@ -674,6 +674,39 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM regform_post_checkin_changes",
         'rollback': ["DROP TABLE IF EXISTS `regform_post_checkin_changes`"],
     },
+    # 2026-12-E. Numbered 0030 on purpose: tests_unit/test_perf_indexes_migration.py refers to a
+    # '0029_perf_indexes' migration that is not in this code base; 0029 is left free for it.
+    {
+        'id': '0030_sa_fee_waivers_and_cr_effective_date',
+        'description': ("2026-12-E (CR-3): sa_fee_waivers - the Waiver credits that keep a Student Assistant from paying "
+                        "the miscellaneous fees of a term (new table), and system_settings cr3_effective_from = the time "
+                        "this migration runs: the new SA / voucher rules apply automatically only to assessments "
+                        "generated after it (older ones: preview + Accounting apply). New table + INSERT IGNORE only."),
+        'build': lambda cur: _create_model_tables(['sa_fee_waivers'])(cur) + [
+            "INSERT IGNORE INTO system_settings (setting_key, setting_value) "
+            "VALUES ('cr3_effective_from', DATE_FORMAT(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s'))"],
+        'adds_rows': ['system_settings'],
+        'rollback_guard': "SELECT COUNT(*) FROM sa_fee_waivers",
+        'rollback': ["DROP TABLE IF EXISTS `sa_fee_waivers`",
+                     "DELETE FROM system_settings WHERE setting_key = 'cr3_effective_from'"],
+    },
+    {
+        'id': '0031_archived_students',
+        'description': ("2026-12-E (delete fix): archived_students - a student with payments is archived (hidden, "
+                        "cannot log in) instead of hard-deleted, so past collections never change. New table only."),
+        'build': _create_model_tables(['archived_students']),
+        'rollback_guard': "SELECT COUNT(*) FROM archived_students",
+        'rollback': ["DROP TABLE IF EXISTS `archived_students`"],
+    },
+    {
+        'id': '0032_receipt_number_guards',
+        'description': ("2026-12-E (BUG-E01): receipt_number_guards - one row per O.R. number recorded from now on "
+                        "(primary key), so two cashiers can no longer save the same O.R. number at the same moment. "
+                        "Existing payments are not changed. New table only."),
+        'build': _create_model_tables(['receipt_number_guards']),
+        'rollback_guard': "SELECT 0",
+        'rollback': ["DROP TABLE IF EXISTS `receipt_number_guards`"],
+    },
 ]
 
 _LEDGER_DDL = """

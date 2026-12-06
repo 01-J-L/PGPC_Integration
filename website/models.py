@@ -2232,6 +2232,33 @@ class StudentAssistant(db.Model):
     __table_args__ = (db.UniqueConstraint('student_user_id', 'academic_term_id', name='uq_sa_student_term'), _INNODB)
 
 
+class SaFeeWaiver(db.Model):
+    """2026-12-E (CR-3a): one 'Waiver' credit that keeps a Student Assistant from paying one
+    miscellaneous (non-tuition) charge of a term. The charge itself is never changed or deleted;
+    the credit is a normal payments row (payment_method 'Waiver', remark 'SA - Misc Fee waived').
+    Untagging the SA reverses it with a contra entry (status 'reversed'). No foreign keys on the
+    ledger tables, so this table never blocks a correction or an archive."""
+    __tablename__ = 'sa_fee_waivers'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_user_id = db.Column(db.Integer, nullable=False, index=True)
+    academic_term_id = db.Column(db.Integer, nullable=False, index=True)
+    student_assistant_id = db.Column(db.Integer)
+    assessment_id = db.Column(db.Integer, nullable=False, index=True)
+    payment_id = db.Column(db.Integer, nullable=False, unique=True)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default='active', server_default='active')
+    source = db.Column(db.String(30), nullable=False, default='auto', server_default='auto')   # auto | accounting_apply
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+    reversal_payment_id = db.Column(db.Integer)
+    reversed_by = db.Column(db.String(150))
+    reversed_at = db.Column(db.DateTime)
+    reverse_reason = db.Column(db.String(255))
+
+    __table_args__ = (_INNODB,)
+
+
 class ApplicantAddress(db.Model):
     """F9: the permanent address picked from the PSGC lists (region / province / city or
     municipality / barangay, names and codes). The text columns of `applicants`
@@ -2252,6 +2279,42 @@ class ApplicantAddress(db.Model):
     psgc_edition = db.Column(db.String(40))
     updated_by = db.Column(db.String(150))
     updated_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class ReceiptNumberGuard(db.Model):
+    """2026-12-E (BUG-E01): one row per O.R. number taken from now on. The PRIMARY KEY makes a second
+    cashier entering the same O.R. number at the same moment wait for the first transaction and then
+    fail, which the old SELECT-then-INSERT check could not do. Existing payments are not touched (a
+    UNIQUE index on payments.receipt_number needs the duplicate audit to be clean first)."""
+    __tablename__ = 'receipt_number_guards'
+
+    receipt_number = db.Column(db.String(50), primary_key=True)
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class ArchivedStudent(db.Model):
+    """2026-12-E (delete fix): a student who cannot be hard-deleted because money was received is
+    ARCHIVED instead: hidden from the applications lists and unable to log in, while every payment,
+    receipt, O.R. number and report stays exactly as it was. Restoring sets restored_at."""
+    __tablename__ = 'archived_students'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_user_id = db.Column(db.Integer, nullable=False, index=True)
+    applicant_ids = db.Column(db.String(255))
+    student_number = db.Column(db.String(255))
+    student_name = db.Column(db.String(255))
+    reason = db.Column(db.Text, nullable=False)
+    archived_by = db.Column(db.String(150))
+    archived_role = db.Column(db.String(30))
+    archived_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+    restored_by = db.Column(db.String(150))
+    restored_at = db.Column(db.DateTime)
+    restore_reason = db.Column(db.String(1000))
 
     __table_args__ = (_INNODB,)
 

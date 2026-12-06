@@ -126,6 +126,7 @@
                         {% if q and (q.ok or q.returned) %}
                         <span class="font-semibold text-gray-900 tabular-nums whitespace-nowrap">{{ (q.returned.amount if q.returned else q.amount)|peso }}</span>
                         {% if q.units is not none and q.rate is not none %}<div class="text-[11px] text-gray-500">{{ q.units|units }} units &times; {{ q.rate|peso }}{% if q.credits %} &minus; {{ q.credits|peso }} credits{% endif %}</div>{% endif %}
+                        {% if q.coverage and q.coverage.rule == 'normal_subjects_only' and not q.returned %}<div class="text-[11px] text-orange-700" data-voucher-back="{{ q.coverage.back_units }}">Normal subjects only: {{ q.coverage.normal_units|units }} units. Back subjects ({{ q.coverage.back_units|units }} units, {{ q.coverage.back_tuition|peso }}) stay payable.</div>{% elif q.coverage and q.coverage.rule == 'full_tuition_legacy_rate' %}<div class="text-[11px] text-red-700">Back subjects found, but this tuition has no rate per unit, so the voucher covers all of it. Check with Accounting.</div>{% endif %}
                         {% elif q %}<span class="text-xs text-orange-700">{{ q.message }}</span>{% endif %}
                     </td>
                     <td class="px-3 lg:px-6 py-4 text-right">

@@ -229,7 +229,12 @@ def for_student(student_user_id, term):
     aid = (service._student_applicant_ids(student_user_id) or [None])[-1]
     dps = service.down_payment_status(student_user_id, aid, term)
     if is_checked_in(student_user_id, term.id):
-        return enrolled_view(s, service.valid_down_payment(student_user_id, term.id),
+        view = enrolled_view(s, service.valid_down_payment(student_user_id, term.id),
                              _term_payments(student_user_id, term.id, s, True), label.strip(), dps)
+        try:        # 2026-12-E (CR-3b): tuition of regular vs back subjects (display only)
+            view['tuition_split'] = service.tuition_split(student_user_id, term.id)
+        except Exception as e:
+            print('[WARN] tuition split unavailable: %s' % e)
+        return view
     req = service.enrollment_requirement(student_user_id, term.id, s)
     return enrolling_view(s, req, _term_payments(student_user_id, term.id, s, False), label.strip(), dps)

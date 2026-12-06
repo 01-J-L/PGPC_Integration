@@ -240,7 +240,17 @@ def delete_student(applicant_id):
     from website.admin_tools import delete_student as ds
     if not role_ok(common.ADMIN_ROLES):
         return _deny('Only an administrator can delete a student.')
-    if request.method == 'POST':
+    if request.method == 'POST' and request.form.get('action') == 'archive':
+        # 2026-12-E (delete fix): hide the student; nothing is deleted
+        try:
+            row = ds.archive(current_actor(), applicant_id, request.form.get('confirm_text'), request.form.get('reason'))
+            db.session.commit()
+            flash('Student %s archived: hidden from the application lists and unable to log in. Payments, receipts and '
+                  'reports are unchanged.' % row.student_name, 'success')
+            return redirect(url_for('auth.admin_all_applications'))
+        except AdminToolError as e:
+            _fail(e)
+    elif request.method == 'POST':
         try:
             res = ds.delete(current_actor(), applicant_id, request.form.get('confirm_text'), request.form.get('reason'),
                             money_confirmed=request.form.get('confirm_money') == '1')
@@ -258,3 +268,46 @@ def delete_student(applicant_id):
     except AdminToolError:
         abort(404)
     return render_template('admin_tools/delete_student.html', info=info, stats=_stats(), active_page='all_applications')
+
+
+@admin_tools.route('/archived-students', methods=['GET', 'POST'])
+def archived_students():
+    """2026-12-E (delete fix): archived students (admin) with Restore."""
+    from website.admin_tools import delete_student as ds
+    if not role_ok(common.ADMIN_ROLES):
+        return _deny('Only an administrator can see archived students.')
+    if request.method == 'POST':
+        try:
+            ds.restore(current_actor(), request.form.get('archive_id'), request.form.get('reason'))
+            db.session.commit()
+            flash('Student restored: visible again and able to log in.', 'success')
+        except AdminToolError as e:
+            _fail(e)
+        return redirect(url_for('admin_tools.archived_students'))
+    rows = []
+    if ds._archive_ready():
+        from website.models import ArchivedStudent
+        rows = ArchivedStudent.query.order_by(ArchivedStudent.restored_at.isnot(None), ArchivedStudent.archived_at.desc()).all()
+    return render_template('admin_tools/archived_students.html', rows=rows, ready=ds._archive_ready(), stats=_stats(),
+                           active_page='all_applications')
+
+
+@admin_tools.route('/feature-flags', methods=['GET', 'POST'])
+def feature_flags_page():
+    """2026-12-E: switch a change request off (or on) without a deploy (admin, audited)."""
+    from website import feature_flags as ff
+    if not role_ok(common.ADMIN_ROLES):
+        return _deny('Only an administrator can change feature flags.')
+    if request.method == 'POST':
+        key = request.form.get('flag')
+        if key not in ff.FLAGS:
+            flash('Unknown flag.', 'danger')
+            return redirect(url_for('admin_tools.feature_flags_page'))
+        value = '1' if request.form.get('value') == '1' else '0'
+        before = '1' if ff.enabled(key) else '0'
+        ff.save(key, value)
+        common.audit('feature_flag', current_actor(), {'flag': key, 'before': before, 'after': value})
+        db.session.commit()
+        flash('%s is now %s.' % (key, 'ON' if value == '1' else 'OFF'), 'success')
+        return redirect(url_for('admin_tools.feature_flags_page'))
+    return render_template('admin_tools/feature_flags.html', flags=ff.all_flags(), stats=_stats(), active_page='settings')

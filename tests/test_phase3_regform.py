@@ -40,7 +40,8 @@ def world(app, dbx):
     code = _uniq('RF').upper()
     pid = code.lower()
     title = 'Regform Program ' + code
-    dbx.x("INSERT INTO programs (program_id, title, program_code, program_name) VALUES (%s,%s,%s,%s)", (pid, title, code, title))
+    # 2026-12-E (CR-1): no program limit, so the term's Max Units applies (program -> term -> 26)
+    dbx.x("INSERT INTO programs (program_id, title, program_code, program_name, max_units) VALUES (%s,%s,%s,%s,NULL)", (pid, title, code, title))
     sections = {}
     for yl, name in (('1st Year', '1A'), ('1st Year', '1B'), ('2nd Year', '2A')):
         sections[name] = dbx.x("INSERT INTO sections (program_id, year_level, section_name, section_letter, max_students, is_active, semester, school_year) "

@@ -39,10 +39,10 @@
             <!-- NEW: Max Units Input -->
             <div class="sm:col-span-2">
                 <label for="max_units" class="block text-sm font-medium leading-6 text-gray-900">Max Units per Semester</label>
-                <input type="number" name="max_units" id="max_units" value="{{ program.max_units if program else '26' }}" 
-                       min="1" max="50"
-                       class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm" required>
-                <p class="text-xs text-gray-500 mt-1">Limit for regular enrollment.</p>
+                <input type="number" name="max_units" id="max_units" value="{{ (program.max_units if program.max_units is not none else '') if program else '26' }}" 
+                       min="1" max="60" step="1" placeholder="Use the academic term's limit"
+                       class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm">
+                <p class="text-xs text-gray-500 mt-1">Used for <strong>new</strong> registration forms of this program (a Registrar override on one form comes first). Leave blank to use the academic term's limit. Existing forms keep their limit.</p>
             </div>
 
             <div class="sm:col-span-6">

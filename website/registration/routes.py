@@ -212,7 +212,11 @@ def form(form_id):
     curricula = [v for v in CurriculumVersion.query.filter_by(program_id=f.program_id)
                  .order_by(CurriculumVersion.effective_academic_year.desc(), CurriculumVersion.id.desc()).all()
                  if v.status == 'active' or v.id == f.curriculum_version_id]
+    from website import feature_flags
+    max_units_editable = feature_flags.enabled('cr1_regform_max_units_override')
     return render_template('registration/form.html', tuition_preview=tuition_preview, f=f,
+                           max_units_editable=max_units_editable,
+                           max_units_upper_bound=service.fmt_units(service.max_units_upper_bound()),
                            post_checkin_flag=post_checkin_flag, curricula=curricula,
                            checked_in=is_checked_in(f.student_user_id, f.academic_term_id),
                            is_sa=is_student_assistant(f.student_user_id, f.academic_term_id), ctx=ctx, ctx_error=ctx_error, available=available,
@@ -320,6 +324,20 @@ def finalize(form_id):
     return _back(form_id)
 
 
+@registration.route('/forms/<int:form_id>/max-units', methods=['POST'])
+@registrar_required
+def max_units(form_id):
+    """2026-12-E (CR-1): override the unit limit of this one form (logged with the reason)."""
+    try:
+        f, before = service.set_max_units(form_id, _actor(), request.form.get('max_units'), request.form.get('reason'))
+        db.session.commit()
+        flash(f'Unit limit changed from {fmt_units(before)} to {fmt_units(f.max_units)} for this form. The change is recorded.',
+              'success')
+    except RegformError as e:
+        _fail(e)
+    return _back(form_id)
+
+
 @registration.route('/forms/<int:form_id>/reopen', methods=['POST'])
 @registrar_required
 def reopen(form_id):
@@ -391,10 +409,23 @@ def _render_print(f):
         down_payment = finance.down_payment_checklist_state(f.student_user_id, f.academic_term_id)
     except Exception:
         down_payment = None
+    # 2026-12-E (CR-2): O.R. no.(s), down payment(s) and the SOA balance for an enrolled student
+    try:
+        accounting_block = finance.regform_accounting_block(f.student_user_id, f.academic_term_id)
+    except Exception as e:          # printing the form never fails because of this block
+        print('[WARN] regform accounting block unavailable: %s' % e)
+        accounting_block = None
+    try:
+        tuition_split = finance.tuition_split(f.student_user_id, f.academic_term_id)      # 2026-12-E (CR-3b)
+    except Exception:
+        tuition_split = None
+    from website import feature_flags
+    if feature_flags.enabled('cr2_regform_accounting_block'):
+        down_payment = None         # CR-2 replaces the 2026-12-D arm: shown only once the student is enrolled
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
                            section_label=service.section_label, printed_at=datetime.now(), official=official,
                            fees=fees, fee_total=fee_total, breakdown=breakdown, fees_provisional=provisional, copies=copies,
-                           tuition_missing=tuition_missing, down_payment=down_payment,
+                           tuition_missing=tuition_missing, down_payment=down_payment, accounting_block=accounting_block, tuition_split=tuition_split,
                            residency=official.residency_label(finance.residency_of(f.applicant)),
                            with_permit=request.args.get('permit', '1') != '0')
 

@@ -54,6 +54,7 @@
         table.fee td.amt { text-align: right; border-left: 1px solid #000; }
         /* 2026-12: Tuition, then each other assessment fee, then the Other Charges subtotal */
         table.fee tr.tuition td { font-weight: bold; }
+        table.fee tr.tsplit td { font-size: 6.5pt; font-style: italic; }
         table.fee tr.grp td { font-weight: bold; font-style: italic; }
         table.fee tr.oth td.d { padding-left: 5px; padding-right: 1px; letter-spacing: -0.2px; }
         table.fee tr.sub td { font-weight: bold; border-top: 1px solid #000; }
@@ -66,6 +67,7 @@
         .sig.assessed .lbl { margin-bottom: 1px; }
         .sig .dp { font-size: 7pt; font-weight: bold; line-height: 1.15; white-space: nowrap; text-align: center; }
         .sig .dp .k { font-weight: normal; }
+        .sig .acct .dp { font-size: 6.5pt; line-height: 1.1; }
         .note { font-size: 7.5pt; font-style: italic; margin-top: 4px; }
         .note b { color: #e00000; }
         .prov { font-size: 6.5pt; color: #b45309; font-style: italic; text-align: right; }
@@ -148,6 +150,7 @@
                         `breakdown` = official_form.fee_breakdown(the official assessment items). -#}
                     {% set bd = breakdown if breakdown is defined and breakdown else official.fee_breakdown(fees) %}
                     {% for desc, amt in bd.tuition_rows %}<tr class="tuition" data-fee="tuition"><td>{{ desc.split('(', 1)[0]|trim }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% else %}<tr class="tuition" data-fee="tuition"><td>Tuition Fee</td><td class="amt">{{ '—' if tuition_missing else '0.00' }}</td></tr>{% endfor %}
+                    {% if tuition_split %}{# 2026-12-E (CR-3b): display only, the charge is one Tuition Fee #}<tr class="tsplit" data-fee="tuition-regular"><td>&nbsp;&ndash; regular subj. ({{ tuition_split.regular_units|fmt_units }} u)</td><td class="amt">{{ "{:,.2f}".format(tuition_split.regular_amount) }}</td></tr><tr class="tsplit" data-fee="tuition-back"><td>&nbsp;&ndash; back subj. ({{ tuition_split.back_units|fmt_units }} u)</td><td class="amt">{{ "{:,.2f}".format(tuition_split.back_amount) }}</td></tr>{% endif %}
                     {% if bd.other_rows %}
                     <tr class="grp"><td>Other Assessment Fees:</td><td class="amt"></td></tr>
                     {% for desc, amt in bd.other_rows %}<tr class="oth" data-fee="other"><td class="d">{{ desc }}</td><td class="amt">{{ "{:,.2f}".format(amt) }}</td></tr>{% endfor %}
@@ -161,9 +164,20 @@
         </table>
         <div class="sigcol">
             {% for label, who in official.SIGNATURES %}
-            <div class="sig{% if who == 'Accounting Dept.' and down_payment and down_payment.payment_id %} assessed{% endif %}">
+            {% set acct_here = who == 'Accounting Dept.' and accounting_block %}
+            {% set dp_here = who == 'Accounting Dept.' and not accounting_block and down_payment and down_payment.payment_id %}
+            <div class="sig{% if acct_here or dp_here %} assessed{% endif %}">
                 {% if who %}<div class="lbl">{{ label }}</div>{% endif %}
-                {% if who == 'Accounting Dept.' and down_payment and down_payment.payment_id %}
+                {% if acct_here %}
+                {# 2026-12-E (CR-2): current figures on every print; balance = Statement of Account #}
+                <div class="acct" id="regform-accounting-block">
+                {% if accounting_block.sa %}<div class="dp" data-acct="sa">{{ accounting_block.sa_text }}</div>{% endif %}
+                {% for d in accounting_block.down_payments %}
+                <div class="dp" data-acct="dp"><span class="k">O.R.</span> {{ d.receipt_number or '—' }} &middot; {{ "{:,.2f}".format(d.amount) }}{% if d.payment_date %} &middot; {{ d.payment_date.strftime('%m/%d/%y') }}{% endif %}</div>
+                {% endfor %}
+                <div class="dp" data-acct="balance"><span class="k">Balance</span> {{ "{:,.2f}".format(accounting_block.balance) }}{% if accounting_block.previous_balance > 0 %} <span class="k">(incl. prev. {{ "{:,.2f}".format(accounting_block.previous_balance) }})</span>{% endif %}</div>
+                </div>
+                {% elif dp_here %}
                 <div class="dp"><span class="k">O.R. No.</span> {{ down_payment.receipt_number or '—' }}</div>
                 <div class="dp"><span class="k">Down Payment</span> {{ "{:,.2f}".format(down_payment.amount) }}</div>
                 {% endif %}

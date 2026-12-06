@@ -62,6 +62,7 @@
 
     <div class="sidebar">
         <h2><i class="ri-layout-masonry-line"></i> Layout Editor</h2>
+        <p style="margin:4px 0 8px;font-size:12px"><a href="{{ url_for('auth.receipt_cath_settings') }}">Official receipt (PGPC_RECEIPT_WRITER format): settings, calibration, test print &rarr;</a></p>
         
         {% with messages = get_flashed_messages(with_categories=true) %}{% for c, m in messages %}
         <div style="font-size:12px;padding:8px;border-radius:6px;background:{{ '#ecfdf5' if c == 'success' else '#fef2f2' }};color:{{ '#065f46' if c == 'success' else '#991b1b' }}">{{ m }}</div>

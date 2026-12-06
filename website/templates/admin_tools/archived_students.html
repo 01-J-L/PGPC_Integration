@@ -1,0 +1,29 @@
+{% extends 'admin_base.html' %}
+{% block title %}Archived Students{% endblock %}
+{% block breadcrumb %}Archived Students{% endblock %}
+{% block page_title %}Archived Students{% endblock %}
+{% block content %}
+{#- 2026-12-E (delete fix): students archived instead of deleted (payments and reports untouched). -#}
+{% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white' %}
+<p class="text-sm text-gray-600 mb-4 max-w-3xl">An archived student is hidden from the application lists and cannot log in. Nothing is deleted:
+    payments, receipts, O.R. and control numbers, statements and collection reports stay exactly as they were.</p>
+{% if not ready %}<p class="text-sm text-red-700">Migration 0031 has not been applied yet.</p>
+{% elif not rows %}<p class="text-sm text-gray-500">No archived students.</p>
+{% else %}
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto"><table class="min-w-full text-sm">
+    <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th class="px-3 py-2 text-left">Student</th><th class="px-3 py-2 text-left">Archived</th><th class="px-3 py-2 text-left">Reason</th><th class="px-3 py-2"></th></tr></thead>
+    <tbody class="divide-y divide-gray-100">
+    {% for r in rows %}
+    <tr>
+        <td class="px-3 py-2"><div class="font-medium">{{ r.student_name }}</div><div class="text-xs text-gray-500">{{ r.student_number }}</div></td>
+        <td class="px-3 py-2 text-xs">{{ r.archived_at.strftime('%m/%d/%Y %I:%M %p') if r.archived_at }} by {{ r.archived_by }}{% if r.restored_at %}<div class="text-green-700">Restored {{ r.restored_at.strftime('%m/%d/%Y') }} by {{ r.restored_by }}</div>{% endif %}</td>
+        <td class="px-3 py-2 text-xs">{{ r.reason }}</td>
+        <td class="px-3 py-2">{% if not r.restored_at %}
+            <form method="POST" class="flex gap-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="archive_id" value="{{ r.id }}">
+                <input name="reason" required minlength="5" maxlength="500" placeholder="Reason" class="{{ ic }} w-40" aria-label="Reason for restoring">
+                <button class="px-3 py-2 bg-green-600 text-white text-xs font-medium rounded-md hover:bg-green-700">Restore</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+{% endif %}
+{% endblock %}

@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request, flash, redirect, session, url_for, jsonify, current_app, Response, send_file
+from flask import Blueprint, render_template, request, flash, redirect, session, url_for, jsonify, current_app, Response, send_file, g
 import mysql.connector
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -1029,13 +1029,29 @@ def admin_section_progression_mode():
     return redirect(url_for('auth.admin_manage_academic_term') + '#section-progression')
 
 
+def _unit_limit_from_form(raw, allow_blank=False):
+    """2026-12-E (CR-1): (value, error) for the Max Units of a program or an academic term.
+    Both columns are INTEGER, so whole units only; 1 .. the configured upper bound (default 60).
+    Blank -> (None, None) when allowed (a program without its own limit uses the term's)."""
+    from website.registration.service import RegformError, max_units_upper_bound, validate_max_units
+    if allow_blank and not (raw or '').strip():
+        return None, None
+    try:
+        return int(validate_max_units(raw, max_units_upper_bound(), allow_half=False)), None
+    except RegformError as e:
+        return None, ' '.join(e.messages)
+
+
 @auth.route('/admin/academic-term/add', methods=['POST'])
 def admin_add_academic_term():
     if session.get('user_role') not in ['admin', 'registrar']: return redirect(url_for('auth.admin'))
     
     year_name = request.form.get('year_name')
     semester = request.form.get('semester')
-    max_units = request.form.get('max_units', 26) # Default 26
+    max_units, units_error = _unit_limit_from_form(request.form.get('max_units') or '26')   # 2026-12-E (CR-1)
+    if units_error:
+        flash(units_error, "danger")
+        return redirect(url_for('auth.admin_manage_academic_term'))
 
     if not year_name or not year_name.strip() or not semester:
         flash("Academic year and semester cannot be empty.", "danger")
@@ -1067,7 +1083,10 @@ def admin_add_academic_term():
 def admin_update_term_units(term_id):
     if session.get('user_role') not in ['admin', 'registrar']: return redirect(url_for('auth.admin'))
     
-    new_max = request.form.get('max_units')
+    new_max, units_error = _unit_limit_from_form(request.form.get('max_units'))   # 2026-12-E (CR-1)
+    if units_error:
+        flash(units_error, "danger")
+        return redirect(url_for('auth.admin_manage_academic_term'))
     conn = None; cursor = None
     try:
         conn = get_db_connection()
@@ -1082,6 +1101,30 @@ def admin_update_term_units(term_id):
         if conn: conn.close()
     return redirect(url_for('auth.admin_manage_academic_term'))
 
+def term_toggle_refusal(action, term_id, active_by_id):
+    """2026-12-G (BUG-G01), pure. Why an open/close request must NOT run, or None.
+    active_by_id: {term_id: is_active} read under a row lock in the same transaction."""
+    if term_id not in active_by_id:
+        return 'That academic term no longer exists. Reload the page.'
+    if action not in ('open', 'close'):
+        return 'Unknown action. Nothing was changed.'
+    if action == 'open' and active_by_id[term_id]:
+        return 'That term is already the active term, so nothing was changed (the page was out of date).'
+    if action == 'close' and not active_by_id[term_id]:
+        return ('That term is not the active term any more, so nothing was changed. Reload the page: closing it now '
+                'would revert the students of the term that is open.')
+    return None
+
+
+def term_delete_refusal(term):
+    """2026-12-G (BUG-G02), pure. term: {'is_active', ...} or None."""
+    if term is None:
+        return 'That academic term no longer exists.'
+    if term.get('is_active'):
+        return 'The active term cannot be deleted. Open another term first.'
+    return None
+
+
 @auth.route('/admin/academic-term/toggle/<int:term_id>', methods=['POST'])
 def admin_toggle_academic_term(term_id):
     if session.get('user_role') not in ['admin', 'registrar']: return redirect(url_for('auth.admin'))
@@ -1092,6 +1135,16 @@ def admin_toggle_academic_term(term_id):
         conn = get_db_connection()
         if conn:
             cursor = conn.cursor(dictionary=True, buffered=True)
+
+            # 2026-12-G (BUG-G01): lock the term rows and check the state NOW, not the state of the page.
+            # A stale tab (or a second admin) could otherwise 'close' a term that is no longer active and
+            # revert every student the newly opened term had moved, or 'open' the active term again.
+            cursor.execute("SELECT id, is_active FROM academic_terms ORDER BY id FOR UPDATE")
+            refusal = term_toggle_refusal(action, term_id, {r['id']: bool(r['is_active']) for r in cursor.fetchall()})
+            if refusal:
+                conn.rollback()
+                flash(refusal, 'warning')
+                return redirect(url_for('auth.admin_manage_academic_term'))
 
             if action == 'open':
                 # 1. OPENING A NEW TERM
@@ -1214,8 +1267,13 @@ def admin_delete_academic_term(term_id):
             cursor = conn.cursor(dictionary=True)
             
             # Check if any applications are associated with this term
-            cursor.execute("SELECT year_name, semester FROM academic_terms WHERE id = %s", (term_id,))
+            cursor.execute("SELECT year_name, semester, is_active FROM academic_terms WHERE id = %s FOR UPDATE", (term_id,))
             term_to_delete = cursor.fetchone()
+            refusal = term_delete_refusal(term_to_delete)          # 2026-12-G (BUG-G02)
+            if refusal:
+                conn.rollback()
+                flash(refusal, "danger")
+                return redirect(url_for('auth.admin_manage_academic_term'))
             if term_to_delete:
                 cursor.execute("SELECT COUNT(*) as count FROM applicants WHERE academic_year = %s", (term_to_delete['year_name'],))
                 app_count = cursor.fetchone()['count']
@@ -1230,6 +1288,14 @@ def admin_delete_academic_term(term_id):
             flash("Academic term deleted successfully.", "success")
         else:
             flash("Database connection failed.", "danger")
+    except mysql.connector.Error as e:
+        if conn: conn.rollback()
+        if e.errno == 1451:     # 2026-12-G (BUG-G02): a registration form, assessment, check-in... still uses the term
+            flash("This term cannot be deleted because registration forms, assessments, payments or other records "
+                  "still belong to it. Nothing was deleted.", "danger")
+        else:
+            flash(f"An error occurred while deleting the term: {e}", "danger")
+            traceback.print_exc()
     except Exception as e:
         flash(f"An error occurred while deleting the term: {e}", "danger")
         traceback.print_exc()
@@ -2172,9 +2238,16 @@ def _get_all_applications_and_stats(school_year=None):
             LEFT JOIN sections s ON a.section_id = s.id
         """
         params = []
+        where = []
         if school_year:
-            base_query += " WHERE a.academic_year = %s"
+            where.append("a.academic_year = %s")
             params.append(school_year)
+        # 2026-12-E (delete fix): archived students are hidden from the application lists
+        from website.admin_tools.delete_student import archived_filter_sql
+        if archived_filter_sql('a'):
+            where.append(archived_filter_sql('a'))
+        if where:
+            base_query += " WHERE " + " AND ".join(where)
         
         base_query += " ORDER BY a.submitted_at DESC"
         
@@ -2697,8 +2770,20 @@ def print_receipt(payment_id):
             payment['fee_description'] = rd['print_label']
             payment['full_description'] = rd['description']
             payment['remark'] = None
-        _fin.log_receipt_print(_Actor(session.get('user_name'), session.get('user_role')), payment_id, 'preprinted form')
+        # 2026-12-E (CR-4): the PGPC_RECEIPT_WRITER (cath) format, unless switched off or ?layout=movable
+        from website import feature_flags as _ff
+        cath = rd is not None and _ff.enabled('cr4_receipt_cath_format') and request.args.get('layout') != 'movable'
+        _fin.log_receipt_print(_Actor(session.get('user_name'), session.get('user_role')), payment_id,
+                               'official receipt (cath)' if cath else 'preprinted form')
         _db.session.commit()
+        if cath:
+            from website.models import Applicant as _Applicant
+            from website.finance import receipt_cath as _rc
+            _app = _db.session.get(_Applicant, payment['student_id'])
+            _garciano = _app is not None and _fin.residency_of(_app) == 'resident'
+            _settings = _rc.load_settings()
+            return _render_cath_receipt(_rc.values(rd, _garciano, _settings), _settings, test_print=False,
+                                        back_url=url_for('auth.update_payment', student_id_db=payment['student_id']))
 
         # 2. Fetch Layout Settings (defaults for fields never positioned)
         layout = _receipt_layout(cursor)
@@ -2712,6 +2797,82 @@ def print_receipt(payment_id):
 
     return render_template('print_receipt_movable.html', payment=payment, layout=layout, bg_file=rs['bg_file'],
                            receipt_settings=rs)
+
+
+def _render_cath_receipt(values, settings, test_print, back_url=None):
+    """2026-12-E (CR-4): render finance/receipt_cath.html (geometry from website/finance/receipt_cath.py)."""
+    from website.finance import receipt_cath as rc
+    return render_template('finance/receipt_cath.html', v=values, fields=rc.layout(), test_print=test_print,
+                           page_w=rc.PAGE_WIDTH_IN, page_h=rc.PAGE_HEIGHT_IN, grid_w=rc.GRID_WIDTH_PT, grid_h=rc.GRID_HEIGHT_PT,
+                           margin_l=round(rc.MARGINS_IN['left'], 4), margin_t=round(rc.MARGINS_IN['top'], 4),
+                           pad=rc.CELL_PAD_PT, offset_x=settings['receipt_offset_x_mm'], offset_y=settings['receipt_offset_y_mm'],
+                           back_url=back_url, settings_url=url_for('auth.receipt_cath_settings'))
+
+
+@auth.route('/cashier/print-receipt/test')
+def print_receipt_test():
+    """2026-12-E (CR-4): test print with the workbook's sample data (no payment involved)."""
+    if session.get('user_role') not in ['cashier', 'accounting', 'admin']:
+        return redirect(url_for('auth.admin_login'))
+    from website.finance import receipt_cath as rc
+    settings = rc.load_settings()
+    return _render_cath_receipt(rc.sample_values(settings), settings, test_print=True,
+                                back_url=url_for('auth.receipt_cath_settings'))
+
+
+_RECEIPT_CATH_ADMIN_KEYS = ('receipt_place', 'receipt_treasurer_name', 'receipt_treasurer_title')
+_RECEIPT_CATH_STAFF_KEYS = ('receipt_date_format', 'receipt_offset_x_mm', 'receipt_offset_y_mm')
+
+
+@auth.route('/cashier/receipt-settings', methods=['GET', 'POST'])
+def receipt_cath_settings():
+    """2026-12-E (CR-4): treasurer name/title and place (admin), date format and the printer
+    calibration offset in mm (admin, accounting, cashier)."""
+    role = session.get('user_role')
+    if role not in ['cashier', 'accounting', 'admin']:
+        return redirect(url_for('auth.admin_login'))
+    from website import feature_flags as ff
+    from website import db as _db
+    from website.finance import receipt_cath as rc
+    if request.method == 'POST':
+        changes, errors = {}, []
+        for key in _RECEIPT_CATH_STAFF_KEYS + (_RECEIPT_CATH_ADMIN_KEYS if role == 'admin' else ()):
+            if key not in request.form:
+                continue
+            raw = (request.form.get(key) or '').strip()
+            if key == 'receipt_date_format' and raw not in ff.RECEIPT_DATE_FORMATS:
+                errors.append('Choose a date format from the list.')
+                continue
+            if key.startswith('receipt_offset_'):
+                try:
+                    num = float(raw or 0)
+                except ValueError:
+                    errors.append('The offset must be a number of millimetres.')
+                    continue
+                if not -20 <= num <= 20:
+                    errors.append('The offset must be between -20 and 20 mm.')
+                    continue
+                raw = ('%.1f' % num)
+            if key in _RECEIPT_CATH_ADMIN_KEYS:
+                raw = raw.upper()[:80]
+                if not raw:
+                    errors.append('The place, treasurer name and title cannot be empty.')
+                    continue
+            if raw != ff.setting(key):
+                changes[key] = {'before': ff.setting(key), 'after': raw}
+                ff.save(key, raw)
+        if errors:
+            _db.session.rollback()
+            flash(' '.join(errors), 'danger')
+        else:
+            _db.session.commit()
+            if changes:
+                _receipt_audit('receipt_cath_settings', changes)
+            flash('Receipt settings saved.' if changes else 'Nothing changed.', 'success')
+        return redirect(url_for('auth.receipt_cath_settings'))
+    return render_template('finance/receipt_cath_settings.html', settings=rc.load_settings(),
+                           date_formats=ff.RECEIPT_DATE_FORMATS, can_edit_names=(role == 'admin'),
+                           enabled=ff.enabled('cr4_receipt_cath_format'), page_w=rc.PAGE_WIDTH_IN, page_h=rc.PAGE_HEIGHT_IN)
 
 
 @auth.route('/cashier/receipt-layout-tool', methods=['GET'])
@@ -3727,7 +3888,9 @@ def revise_payment(student_id_db, payment_id):
         if prior is not None:
             flash("This revision was already submitted; it was processed only once.", "info")
             return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
-        new_id = finance.revise_payment(actor, payment_id, request.form.get('amount'), request.form.get('reason'), token)
+        # 2026-12-F: the corrected cash payment gets its own O.R. number (was dropped: saved without one)
+        new_id = finance.revise_payment(actor, payment_id, request.form.get('amount'), request.form.get('reason'), token,
+                                        receipt_number=request.form.get('receipt_number'))
         _db.session.commit()
         flash(f"Payment #{payment_id} revised from {finance.peso(p['amount_paid'])} to "
               f"{finance.peso(request.form.get('amount'))} (new payment #{new_id}). The original is kept in the history.", "success")
@@ -6876,8 +7039,18 @@ def admin_program_form(program_id):
             title = request.form.get('title')
             description = request.form.get('description')
             
-            # NEW: Get Max Units
-            max_units = request.form.get('max_units')
+            # 2026-12-E (CR-1): validated; blank = no program limit (the term's applies)
+            max_units, units_error = _unit_limit_from_form(request.form.get('max_units'), allow_blank=True)
+            if units_error:
+                flash(units_error, "danger")
+                return redirect(request.url)
+            if program_id:
+                cursor.execute("SELECT max_units FROM programs WHERE program_id = %s", (program_id,))
+                _row = cursor.fetchone()
+                _old_max_units = _row[0] if _row else None
+                if _old_max_units != max_units:
+                    g._program_max_units_audit = {'program_id': program_id, 'before': _old_max_units, 'after': max_units,
+                                                  'note': 'applies to registration forms created from now on'}
             
             objectives = request.form.getlist('objectives[]')
             careers = request.form.getlist('careers[]')
@@ -6938,6 +7111,8 @@ def admin_program_form(program_id):
                 cursor.executemany("INSERT INTO program_courses (program_id, course_code, course_name, course_description) VALUES (%s, %s, %s, %s)", courses_data)
 
             conn.commit()
+            if getattr(g, '_program_max_units_audit', None):
+                _receipt_audit('program_max_units', g._program_max_units_audit)      # 2026-12-E (CR-1)
             flash(f"Program '{title}' saved successfully!", "success")
             return redirect(url_for('auth.admin_manage_programs'))
 
@@ -9838,6 +10013,11 @@ def create_student_account_page():
             
     return render_template('create_account.html')
 
+def _old_sid_lock_name(old_student_id):
+    """2026-12-G (BUG-G03): MySQL named lock for one Old Student ID (GET_LOCK names are max 64 chars)."""
+    return 'pgpc_old_sid:' + hashlib.sha1(old_student_id.strip().upper().encode('utf-8')).hexdigest()[:40]
+
+
 def _render_verify_otp(email, **context):
     """Render the OTP page with the server's real resend cooldown for this address."""
     return render_template(
@@ -9879,7 +10059,7 @@ def verify_otp_page():
                 return _render_verify_otp(email_to_verify)
             
             cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT id, otp_code, otp_expiry, is_verified FROM student_users WHERE email = %s", (email_to_verify,))
+            cursor.execute("SELECT id, otp_code, otp_expiry, is_verified, old_student_id FROM student_users WHERE email = %s", (email_to_verify,))
             user = cursor.fetchone()
 
             if not user:
@@ -9909,12 +10089,39 @@ def verify_otp_page():
 
             otp_key = security.throttle_key('otp-student', email_to_verify)
             if hmac.compare_digest(str(user['otp_code']), str(otp_entered).strip()):
-                cursor.execute("""
-                    UPDATE student_users
-                    SET is_verified = TRUE, otp_code = NULL, otp_expiry = NULL, updated_at = NOW()
-                    WHERE id = %s
-                """, (user['id'],))
-                conn.commit()
+                # 2026-12-G (BUG-G03): the Old Student ID is checked at sign-up only, without a lock, so two
+                # accounts (two e-mails, two tabs) could both be verified for the SAME student number.
+                # Re-check under a named lock at the moment of verification.
+                old_sid = (user.get('old_student_id') or '').strip()
+                if old_sid:
+                    cursor.execute("SELECT GET_LOCK(%s, 10) AS got", (_old_sid_lock_name(old_sid),))
+                    if not ((cursor.fetchall() or [{}])[0]).get('got'):
+                        flash("The system is busy. Please try again in a moment.", "warning")
+                        return _render_verify_otp(email_to_verify)
+                    try:
+                        cursor.execute("SELECT id FROM student_users WHERE old_student_id = %s AND is_verified = TRUE "
+                                       "AND id <> %s LIMIT 1", (old_sid, user['id']))
+                        if cursor.fetchall():
+                            conn.rollback()
+                            flash("This Old Student ID is already registered to another verified account. "
+                                  "Please log in with that account or ask the Registrar for help.", "danger")
+                            return _render_verify_otp(email_to_verify)
+                        cursor.execute("""
+                            UPDATE student_users
+                            SET is_verified = TRUE, otp_code = NULL, otp_expiry = NULL, updated_at = NOW()
+                            WHERE id = %s
+                        """, (user['id'],))
+                        conn.commit()
+                    finally:
+                        cursor.execute("SELECT RELEASE_LOCK(%s)", (_old_sid_lock_name(old_sid),))
+                        cursor.fetchall()
+                else:
+                    cursor.execute("""
+                        UPDATE student_users
+                        SET is_verified = TRUE, otp_code = NULL, otp_expiry = NULL, updated_at = NOW()
+                        WHERE id = %s
+                    """, (user['id'],))
+                    conn.commit()
                 security.Throttle.reset(otp_key)
                 flash("✅ Account verified successfully! You can now log in.", "success")
                 session.pop('pending_verification_email', None)
@@ -10046,6 +10253,11 @@ def student_login_page():
                     session['pending_verification_email'] = email
                     return redirect(url_for('auth.verify_otp_page'))
 
+                from website.admin_tools.delete_student import is_archived as _is_archived
+                if check_password_hash(user['password'], password) and _is_archived(user['id']):
+                    # 2026-12-E (delete fix): an archived student cannot log in
+                    flash('This student account is archived. Please contact the Registrar.', 'danger')
+                    return redirect(url_for('auth.student_login_page'))
                 if check_password_hash(user['password'], password):
                     security.login_succeeded('student', email)
                     # Round 4: no identity (e.g. a staff role) survives from the previous visitor
@@ -10430,6 +10642,11 @@ def submit_application():
         if mother_contact and not re.match(r'^09\d{9}$', mother_contact):
             flash("⚠️ Mother's contact number must be exactly 11 digits and start with 09 (e.g., 09123456789).", "danger")
             return redirect(url_for('views.new_student'))
+
+        # 2026-12-E (BUG-E02): serialise submissions of ONE student account. Without this lock a double
+        # click / two tabs both pass the two duplicate SELECTs below and insert two applications.
+        cursor.execute("SELECT id FROM student_users WHERE id = %s FOR UPDATE", (student_user_id,))
+        cursor.fetchall()
 
         # Check for duplicate full name
         first_name = form_data.get('first_name', '').strip().lower()

@@ -103,6 +103,111 @@ def _fmt_time(t):
 # context: student, term, curriculum, history
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# 2026-12-E (CR-1): unit limit
+# ---------------------------------------------------------------------------
+#
+# Precedence (also in docs/REPORT_2026-12_E_CHANGE_REQUESTS_QA.md):
+#     1. the Registrar's override on ONE registration form   (registration_forms.max_units, logged)
+#     2. the program's Max Units                              (programs.max_units)
+#     3. the academic term's Max Units                         (academic_terms.max_units)
+#     4. DEFAULT_MAX_UNITS (26)
+# and never below the student's regular curriculum load for the term. A form stores its limit
+# when it is created, so changing a program or a term never rewrites an existing form.
+
+MAX_UNITS_STEP = Decimal('0.5')
+
+
+def _positive_decimal(value):
+    try:
+        d = Decimal(str(value))
+    except Exception:
+        return None
+    return d if d.is_finite() and d > 0 else None
+
+
+def configured_max_units(program, term):
+    """(limit, source) from the program, else the term, else 26. Pure apart from the flag read.
+    source is 'program' | 'term' | 'default'."""
+    from website import feature_flags
+    prog = _positive_decimal(getattr(program, 'max_units', None)) if program is not None else None
+    if prog is not None and feature_flags.enabled('cr1_program_max_units'):
+        return prog, 'program'
+    t = _positive_decimal(getattr(term, 'max_units', None)) if term is not None else None
+    if t is not None:
+        return t, 'term'
+    return DEFAULT_MAX_UNITS, 'default'
+
+
+def max_units_upper_bound():
+    from website import feature_flags
+    return _positive_decimal(feature_flags.setting('regform_max_units_upper_bound')) or Decimal('60')
+
+
+def validate_max_units(value, upper_bound, at_least=Decimal('0'), at_least_label=None, allow_half=True):
+    """Pure. A unit limit typed by staff -> Decimal, or RegformError with a clear message.
+    numeric, > 0, <= upper_bound, a multiple of 0.5 (or whole when allow_half is False),
+    and not below `at_least` (the units already on the form / the regular load)."""
+    raw = ('' if value is None else str(value)).strip()
+    if not raw:
+        raise RegformError('Enter the maximum number of units.')
+    try:
+        d = Decimal(raw)
+    except Exception:
+        raise RegformError(f'"{raw[:20]}" is not a number. Enter the maximum units, for example 26 or 27.5.')
+    if not d.is_finite() or d <= 0:
+        raise RegformError('The maximum units must be greater than 0.')
+    if d > upper_bound:
+        raise RegformError(f'The maximum units cannot be more than {fmt_units(upper_bound)}.')
+    step = MAX_UNITS_STEP if allow_half else Decimal('1')
+    if d % step != 0:
+        raise RegformError('Use whole or half units (for example 26 or 26.5).' if allow_half
+                           else 'Use whole units (for example 26 or 40).')
+    if d < at_least:
+        raise RegformError(f'The maximum units cannot be below {fmt_units(at_least)}'
+                           + (f' ({at_least_label}).' if at_least_label else '.'))
+    return d.quantize(Decimal('0.1'))
+
+
+def has_max_units_override(form):
+    return RegistrationFormChange.query.filter_by(registration_form_id=form.id, action='max_units').first() is not None
+
+
+MAX_UNITS_ROLES = ('registrar', 'admin', 'superadmin')
+
+
+def set_max_units(form_id, actor, value, reason):
+    """Override the unit limit of ONE registration form (Registrar / Admin), with a reason.
+
+    Allowed while the form is a draft, including a finalized form reopened for changes (also
+    after check-in, under the existing reopen rules). Logged in registration_form_changes with
+    who, when, the old and new value and the reason. Never touches money: the limit only
+    decides which subjects may still be added."""
+    from website import feature_flags
+    if (actor.role or '').strip().lower() not in MAX_UNITS_ROLES:
+        raise RegformError('Only the Registrar or an administrator can change the unit limit.')
+    if not feature_flags.enabled('cr1_regform_max_units_override'):
+        raise RegformError('Changing the unit limit of one form is switched off (System Settings).')
+    form = _lock_form(form_id)
+    _require_draft(form)
+    reason = (reason or '').strip()
+    if len(reason) < 3:
+        raise RegformError('Give the reason for changing the unit limit.')
+    ctx = context_for(form)
+    total = Decimal(str(form.total_units or 0))
+    floor, label = (total, 'the units already on this form') if total >= ctx.regular_load else \
+        (ctx.regular_load, "the student's regular curriculum load")
+    new = validate_max_units(value, max_units_upper_bound(), at_least=floor, at_least_label=label)
+    before = Decimal(str(form.max_units or 0))
+    if new == before:
+        raise RegformError(f'The unit limit is already {fmt_units(before)}.')
+    form.max_units = new
+    _log(form.id, 'max_units', actor, details={'before': before, 'after': new, 'reason': reason,
+                                               'computed_limit': ctx.max_units, 'computed_source': ctx.max_units_source})
+    db.session.flush()
+    return form, before
+
+
 class Context:
     """Everything needed to build or validate one student's REGFORM for a term."""
 
@@ -136,7 +241,9 @@ class Context:
         own_term = [s for s in self.subjects if (s.year_level, s.semester) == (self.year_level, self.semester)]
         self.regular_subjects = own_term
         regular_load = sum((Decimal(s.units) for s in own_term), Decimal('0'))
-        configured = Decimal(str(self.term.max_units)) if self.term.max_units else DEFAULT_MAX_UNITS
+        self.regular_load = regular_load
+        # 2026-12-E (CR-1): program -> term -> 26; never below the regular curriculum load
+        configured, self.max_units_source = configured_max_units(self.program, self.term)
         self.max_units = max(configured, regular_load)
 
     # --- classification -------------------------------------------------
@@ -531,7 +638,8 @@ def create_form(applicant_id, term_id, actor):
     _recalc(form)
     _log(form.id, 'create', actor, details={'classification': classification, 'reason': reason,
                                             'curriculum': ctx.curriculum.name, 'curriculum_source': ctx.curriculum_source,
-                                            'subjects': added, 'max_units': ctx.max_units})
+                                            'subjects': added, 'max_units': ctx.max_units,
+                                            'max_units_source': ctx.max_units_source})
     return form, ctx, True
 
 
@@ -622,8 +730,10 @@ def _remap_lines_to_curriculum(form, ctx):
                 ln.section_id, ln.schedule_text = None, None
         kept.append(cs.subject_code)
     _recalc(form)
-    if Decimal(form.max_units or 0) < ctx.max_units:
-        form.max_units = ctx.max_units
+    # 2026-12-E (CR-1): a Registrar override is kept (only the regular-load floor applies to it)
+    floor = ctx.regular_load if has_max_units_override(form) else ctx.max_units
+    if Decimal(form.max_units or 0) < floor:
+        form.max_units = floor
     return kept, removed
 
 

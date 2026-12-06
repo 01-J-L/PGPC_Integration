@@ -10,7 +10,8 @@ from decimal import Decimal
 from sqlalchemy import text
 
 from website import db
-from website.curriculum.service import term_order
+from website.curriculum.service import term_order  # noqa: F401
+from website.registration.back_subjects import line_kind
 
 STATUSES = (('', 'Draft and finalized'), ('finalized', 'Finalized'), ('draft', 'Draft'))
 YEAR_LABELS = {1: '1st Year', 2: '2nd Year', 3: '3rd Year', 4: '4th Year', 5: '5th Year'}
@@ -68,11 +69,10 @@ def rows(term_id, program_id='', year_level='', section_id='', status='', search
         lines.setdefault(ln['registration_form_id'], []).append(dict(ln))
     out = []
     for f in forms:
-        mine = term_order(f['year_level'], f['semester'])
         subs = []
         for ln in lines.get(f['form_id'], []):
-            order = term_order(ln['year_level'], ln['semester'])
-            kind = 'back' if (ln['source'] == 'back_subject' or order < mine) else ('advanced' if order > mine else '')
+            # 2026-12-E (CR-3b): the shared definition (also used by the voucher and the SOA)
+            kind = line_kind(ln['source'], ln['year_level'], ln['semester'], f['year_level'], f['semester'])
             sec = ('%s %s' % (ln['program_code'] or '', ln['section_name'])).strip() if ln['section_name'] else 'No section'
             subs.append({'code': ln['subject_code'], 'units': ln['units'], 'section': sec, 'kind': kind,
                          'description': ln['description']})
