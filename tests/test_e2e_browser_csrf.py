@@ -129,6 +129,7 @@ def test_cashier_payment_form(server, browser, dbx, program):
     page.goto(server + '/cashier/payment/%d' % s['applicant_id'])
     page.select_option('#assessment_id', str(aid))
     page.fill('#amount', '1000')
+    page.fill('#receipt_number', 'E2E-OR-1')
     with page.expect_navigation():
         page.click('#paymentForm [type="submit"]')
     row = dbx.one("SELECT amount_paid, balance FROM assessments WHERE id=%s", (aid,))
@@ -190,6 +191,7 @@ def test_cashier_down_payment_in_the_browser(server, browser, dbx, program, acti
     page.goto(server + '/cashier/payment/%d' % s['applicant_id'])
     page.select_option('#assessment_id', 'down')
     page.fill('#amount', '1500')
+    page.fill('#receipt_number', 'E2E-OR-DP-1')
     with page.expect_navigation():
         page.click('#paymentForm [type="submit"]')
     assert not any('exceeds' in m for m in alerts), alerts

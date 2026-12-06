@@ -163,7 +163,8 @@ def test_new_student_flow_one_down_payment_assessment_at_enrollment(app, client,
     assert 'value="down"' not in page
     t = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
     client.post('/cashier/payment/%d' % s['applicant_id'], data={'assessment_id': 'down', 'amount': '500', 'payment_date': '2026-06-01',
-                                                                  'payment_method': 'Cash', 'submission_token': t})
+                                                                  'payment_method': 'Cash', 'submission_token': t,
+                                                                  'receipt_number': _uniq('DPDUP')[:30]})
     assert 'already recorded' in flashes(client)
     assert dbx.one("SELECT COUNT(*) n FROM payments WHERE student_id=%s", (s['applicant_id'],))['n'] == 1
     with pytest.raises(fin().FinanceError, match='already recorded'):

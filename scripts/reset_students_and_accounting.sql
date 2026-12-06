@@ -40,13 +40,17 @@ INSERT INTO _pgpc_reset_tables (table_name) VALUES
     -- student accounts and applications
     ('student_users'),
     ('applicants'),
+    ('applicant_addresses'),
     ('application_messages'),
     ('document_history'),
     ('form_drafts'),
+    ('archived_students'),
+    ('deleted_student_archive'),
     -- registration / enrollment
     ('registration_forms'),
     ('registration_form_subjects'),
     ('registration_form_changes'),
+    ('regform_post_checkin_changes'),
     ('enrollment_assessments'),
     ('enrollment_assessment_items'),
     ('enrollment_checklist_items'),
@@ -58,6 +62,7 @@ INSERT INTO _pgpc_reset_tables (table_name) VALUES
     ('student_curricula'),
     ('student_assessments'),
     ('student_payments'),
+    ('student_assistants'),
     ('section_assignment_batches'),
     ('section_assignment_batch_items'),
     -- grades
@@ -67,6 +72,7 @@ INSERT INTO _pgpc_reset_tables (table_name) VALUES
     -- control numbers
     ('control_numbers'),
     ('control_number_sequences'),
+    ('receipt_number_guards'),
     -- accounting transactions
     ('assessments'),
     ('payments'),
@@ -79,6 +85,7 @@ INSERT INTO _pgpc_reset_tables (table_name) VALUES
     ('down_payment_guards'),
     ('financial_exceptions'),
     ('student_discounts_applied'),
+    ('sa_fee_waivers'),
     ('voucher_returns'),
     ('journal_entries'),
     ('journal_lines'),

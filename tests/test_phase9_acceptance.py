@@ -155,7 +155,7 @@ def test_full_enrollment_flow(app, client, dbx, world, fees):
     assert 'data-remaining="0.00"' in page and 'id="held-down-payment-row"' in page and '-₱' not in page
     tok = re.search(r'name="submission_token" value="([0-9a-f]{32})"', page).group(1)
     client.post('/cashier/payment/%d' % aid, data={'assessment_id': 'down', 'amount': '500', 'payment_date': '2026-06-10',
-                                                  'payment_method': 'Cash', 'submission_token': tok})
+                                                  'payment_method': 'Cash', 'submission_token': tok, 'receipt_number': _uniq('OR')[:30]})
     assert 'already recorded' in flashes(client)
     pids = [r['id'] for r in dbx.q("SELECT id FROM payments WHERE student_id=%s ORDER BY id", (aid,))]
     assert len(pids) == 1

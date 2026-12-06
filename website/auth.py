@@ -3711,8 +3711,12 @@ def update_payment(student_id_db):
 
     # --- HANDLE POST (Record Payment) ---
     # Phase 4: Decimal amounts, balance recomputed from the payment rows, a
-    # one-time form token (no double recording), optional unique O.R. number.
+    # one-time form token (no double recording), required unique O.R. number.
     if request.method == 'POST':
+        receipt_number = (request.form.get('receipt_number') or '').strip()
+        if not receipt_number:
+            flash("Official Receipt No. is required.", "warning")
+            return redirect(url_for('auth.update_payment', student_id_db=student_id_db))
         try:
             if request.form.get('assessment_id') == 'down':
                 # enrollment down payment: before the fees exist; applied to the Tuition Fee later
@@ -3720,12 +3724,12 @@ def update_payment(student_id_db):
                 payment_id, duplicate = finance.record_down_payment(
                     actor, student_id_db, _term['id'] if _term else None, request.form.get('amount'),
                     request.form.get('payment_date'), request.form.get('payment_method'), request.form.get('remark'),
-                    request.form.get('receipt_number'), request.form.get('submission_token'))
+                    receipt_number, request.form.get('submission_token'))
             else:
                 payment_id, duplicate = finance.record_payment(
                     actor, student_id_db, request.form.get('assessment_id', type=int), request.form.get('amount'),
                     request.form.get('payment_date'), request.form.get('payment_method'), request.form.get('remark'),
-                    request.form.get('receipt_number'), request.form.get('submission_token'))
+                    receipt_number, request.form.get('submission_token'))
             _db.session.commit()
         except finance.FinanceError as e:
             _db.session.rollback()
