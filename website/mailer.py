@@ -1,8 +1,9 @@
 """Central e-mail sending for the PGPC system.
 
-When SENDLIBERTY_API_KEY is configured, messages are sent through the
-Sendliberty HTTP API. Otherwise the existing Flask-Mail SMTP configuration is
-used, so the system keeps working during migration.
+When HOSTINGER_MAIL_API_TOKEN is configured, messages are sent through the
+Hostinger Mail API (https://api.mail.hostinger.com). Otherwise the existing
+Flask-Mail SMTP configuration is used, so the system keeps working without the
+API.
 """
 
 import html as _html
@@ -11,6 +12,7 @@ import os
 import re
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from email.utils import formataddr, parseaddr
@@ -18,16 +20,15 @@ from email.utils import formataddr, parseaddr
 from flask import current_app, has_request_context, url_for
 from flask_mail import Message
 
-DEFAULT_API_URL = 'https://sendliberty.com'
+DEFAULT_API_URL = 'https://api.mail.hostinger.com'
 LOG_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     'email_debug.log',
 )
 
 # RFC 2606 / RFC 6761 reserved domains. Mail sent here always bounces, and
-# hard bounces hurt the connected Sendliberty sender's reputation. Test data
-# (the test suite, add_test_students.py, add_sample_students.py) uses these
-# addresses.
+# hard bounces hurt the sending mailbox's reputation. Test data (the test
+# suite, add_test_students.py, add_sample_students.py) uses these addresses.
 RESERVED_EMAIL_DOMAINS = (
     'example.com', 'example.net', 'example.org',
     'test', 'example', 'invalid', 'localhost', 'local',
@@ -65,9 +66,9 @@ def public_url(endpoint, **values):
         return url_for(endpoint, _external=True, **values)
 
 
-def sendliberty_enabled():
-    """True when a Sendliberty API key is present in the app config."""
-    return bool(_config('SENDLIBERTY_API_KEY'))
+def hostinger_mail_enabled():
+    """True when a Hostinger Mail API token is present in the app config."""
+    return bool(_config('HOSTINGER_MAIL_API_TOKEN'))
 
 
 def _normalize_sender(sender):
@@ -134,84 +135,124 @@ def _html_to_text(html_body):
     return re.sub(r'[ \t]+', ' ', text).strip()
 
 
-def _format_mailbox(name, email):
-    """Format a name/address pair the way Sendliberty expects."""
-    return formataddr((name, email)) if name else email
-
-
-def _post_to_sendliberty(payload):
-    api_key = _config('SENDLIBERTY_API_KEY')
-    base_url = (_config('SENDLIBERTY_API_URL', DEFAULT_API_URL) or DEFAULT_API_URL).rstrip('/')
-    url = f"{base_url}/api/send"
-    log_message(
-        "Sendliberty request: from=%s to=%s"
-        % (payload.get('from'), payload.get('to'))
-    )
+def _hostinger_request(method, path, payload=None):
+    """Call the Hostinger Mail API. Returns parsed JSON, {} for empty responses,
+    or None on failure."""
+    token = _config('HOSTINGER_MAIL_API_TOKEN')
+    base_url = (_config('HOSTINGER_MAIL_API_URL', DEFAULT_API_URL) or DEFAULT_API_URL).rstrip('/')
+    url = f"{base_url}{path}"
+    data = json.dumps(payload).encode('utf-8') if payload is not None else None
 
     request = urllib.request.Request(
         url,
-        data=json.dumps(payload).encode('utf-8'),
+        data=data,
         headers={
-            'Authorization': f'Bearer {api_key}',
+            'Authorization': f'Bearer {token}',
             'Content-Type': 'application/json',
             'Accept': 'application/json',
+            'User-Agent': 'PGPC-Mailer/1.0 (+https://pgpc.college)',
         },
-        method='POST',
+        method=method,
     )
 
     try:
-        timeout = int(_config('SENDLIBERTY_TIMEOUT', 15))
+        timeout = int(_config('HOSTINGER_MAIL_TIMEOUT', 15))
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode('utf-8', 'replace')
-        log_message(f"CRITICAL SENDLIBERTY ERROR ({exc.code}): {detail}")
-        return False
+        log_message(f"CRITICAL HOSTINGER MAIL ERROR ({exc.code}): {detail}")
+        return None
     except Exception as exc:
-        log_message(f"CRITICAL SENDLIBERTY CONNECTION ERROR: {exc}")
+        log_message(f"CRITICAL HOSTINGER MAIL CONNECTION ERROR: {exc}")
         traceback.print_exc()
-        return False
+        return None
+
+    if not body:
+        return {}
 
     try:
-        data = json.loads(body)
+        return json.loads(body)
     except ValueError:
-        log_message(f"CRITICAL SENDLIBERTY RESPONSE ERROR: {body}")
+        log_message(f"CRITICAL HOSTINGER MAIL RESPONSE ERROR: {body}")
+        return None
+
+
+def _hostinger_mailbox_resource_id():
+    """Return the mailbox resource ID, discovering it from the token if needed."""
+    resource_id = _config('HOSTINGER_MAILBOX_RESOURCE_ID')
+    if resource_id:
+        return resource_id
+
+    cached = current_app.config.get('_HOSTINGER_MAILBOX_RESOURCE_ID')
+    if cached:
+        return cached
+
+    data = _hostinger_request('GET', '/api/v1/me')
+    mailboxes = ((data or {}).get('data') or {}).get('mailboxes') or []
+    if not mailboxes:
+        log_message("CRITICAL HOSTINGER MAIL ERROR: No mailboxes available to this API token.")
+        return None
+
+    wanted = (
+        _config('MAIL_DEFAULT_SENDER_EMAIL') or _config('MAIL_USERNAME') or ''
+    ).strip().lower()
+    chosen = None
+    for mailbox in mailboxes:
+        if wanted and (mailbox.get('address') or '').strip().lower() == wanted:
+            chosen = mailbox
+            break
+    if not chosen and len(mailboxes) == 1:
+        chosen = mailboxes[0]
+    if not chosen and not wanted:
+        chosen = mailboxes[0]
+    if not chosen:
+        log_message(
+            f"CRITICAL HOSTINGER MAIL ERROR: Mailbox {wanted} not found for this API token."
+        )
+        return None
+
+    resource_id = chosen.get('resourceId')
+    if not resource_id:
+        log_message("CRITICAL HOSTINGER MAIL ERROR: Mailbox resource ID missing from API response.")
+        return None
+
+    current_app.config['_HOSTINGER_MAILBOX_RESOURCE_ID'] = resource_id
+    return resource_id
+
+
+def _send_via_hostinger_mail(subject, recipient, html_body, text_body, sender):
+    resource_id = _hostinger_mailbox_resource_id()
+    if not resource_id:
         return False
 
-    if data.get('success') is False:
-        error = data.get('error') or data.get('message') or body
-        log_message(f"CRITICAL SENDLIBERTY REJECTED {payload.get('to')}: {error}")
-        return False
-
-    for issue in (data.get('debug') or {}).get('issues') or []:
-        log_message(f"SENDLIBERTY WARNING: {issue}")
-
-    return True
-
-
-def _send_via_sendliberty(subject, recipient, html_body, text_body, sender, reply_to):
-    name, email = _normalize_sender(sender)
-    if not email:
-        log_message("CRITICAL ERROR: No sender e-mail address configured for Sendliberty.")
-        return False
-
+    name, _email = _normalize_sender(sender)
     payload = {
-        'from': _format_mailbox(name, email),
-        'to': recipient,
+        'to': [recipient],
         'subject': subject or '',
     }
+    if name:
+        payload['displayName'] = name
     if html_body:
         payload['html'] = html_body
     if text_body:
         payload['text'] = text_body
     elif html_body:
         payload['text'] = _html_to_text(html_body)
-    if reply_to:
-        reply_name, reply_email = _normalize_sender(reply_to)
-        if reply_email:
-            payload['replyTo'] = _format_mailbox(reply_name, reply_email)
 
-    return _post_to_sendliberty(payload)
+    log_message(f"Hostinger Mail request: to={recipient}")
+
+    path = f"/api/v1/mailboxes/{urllib.parse.quote(resource_id, safe='')}/send"
+    result = _hostinger_request('POST', path, payload)
+    if result is None:
+        return False
+
+    error = result.get('error')
+    if error:
+        log_message(f"CRITICAL HOSTINGER MAIL REJECTED {recipient}: {error}")
+        return False
+
+    return True
 
 
 def _send_via_smtp(subject, recipients, html_body, text_body, sender):
@@ -238,11 +279,11 @@ def _send_via_smtp(subject, recipients, html_body, text_body, sender):
 
 def send_email(subject, recipients, html_body=None, text_body=None,
                sender=None, sender_name_override=None, reply_to=None):
-    """Send one e-mail through Sendliberty (preferred) or Flask-Mail SMTP.
+    """Send one e-mail through the Hostinger Mail API (preferred) or Flask-Mail SMTP.
 
-    ``recipients`` may be a single address or a list. When Sendliberty is used,
-    each recipient receives an individual copy, so no address is exposed to
-    the others.
+    ``recipients`` may be a single address or a list. When the Hostinger Mail API
+    is used, each recipient receives an individual copy, so no address is exposed
+    to the others.
     """
     if isinstance(recipients, str):
         recipients = [recipients]
@@ -261,13 +302,15 @@ def send_email(subject, recipients, html_body=None, text_body=None,
         name = sender_name_override
     sender = (name, email) if email else None
 
-    if sendliberty_enabled():
+    if hostinger_mail_enabled():
+        if reply_to:
+            log_message("HOSTINGER MAIL WARNING: Reply-To is not supported by the API and was ignored.")
         sent = True
         for recipient in recipients:
-            if not _send_via_sendliberty(subject, recipient, html_body, text_body, sender, reply_to):
+            if not _send_via_hostinger_mail(subject, recipient, html_body, text_body, sender):
                 sent = False
         if sent:
-            log_message(f"SUCCESS: Email sent via Sendliberty to {recipients}.")
+            log_message(f"SUCCESS: Email sent via Hostinger Mail API to {recipients}.")
         return sent
 
     sent = _send_via_smtp(subject, recipients, html_body, text_body, sender)
@@ -278,7 +321,7 @@ def send_email(subject, recipients, html_body=None, text_body=None,
 
 def send_message(msg):
     """Send a pre-built flask_mail.Message through the configured provider."""
-    if sendliberty_enabled():
+    if hostinger_mail_enabled():
         recipients = list(msg.recipients or []) + list(msg.bcc or []) + list(msg.cc or [])
         return send_email(
             subject=msg.subject or '',

@@ -17,7 +17,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ.update(FLASK_SECRET_KEY='authz-sweep', SENDLIBERTY_API_KEY='', MAIL_SERVER='127.0.0.1', MAIL_PORT='1',
+os.environ.update(FLASK_SECRET_KEY='authz-sweep', HOSTINGER_MAIL_API_TOKEN='', MAIL_SERVER='127.0.0.1', MAIL_PORT='1',
                   DB_HOST='127.0.0.1', DB_PORT='1', DB_NAME='authz_sweep_nodb')
 logging.disable(logging.CRITICAL)
 

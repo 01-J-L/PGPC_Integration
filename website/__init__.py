@@ -66,10 +66,11 @@ def create_app():
     app.config['MAIL_SENDER_NAME'] = os.getenv('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     app.config['ADMIN_EMAIL'] = os.getenv('ADMIN_EMAIL')
 
-    # --- 3b. Sendliberty HTTP API (used instead of SMTP when the key is set) ---
-    app.config['SENDLIBERTY_API_KEY'] = os.getenv('SENDLIBERTY_API_KEY')
-    app.config['SENDLIBERTY_API_URL'] = os.getenv('SENDLIBERTY_API_URL', 'https://sendliberty.com')
-    app.config['SENDLIBERTY_TIMEOUT'] = int(os.getenv('SENDLIBERTY_TIMEOUT', 15))
+    # --- 3b. Hostinger Mail API (used instead of SMTP when the token is set) ---
+    app.config['HOSTINGER_MAIL_API_TOKEN'] = os.getenv('HOSTINGER_MAIL_API_TOKEN')
+    app.config['HOSTINGER_MAIL_API_URL'] = os.getenv('HOSTINGER_MAIL_API_URL', 'https://api.mail.hostinger.com')
+    app.config['HOSTINGER_MAILBOX_RESOURCE_ID'] = os.getenv('HOSTINGER_MAILBOX_RESOURCE_ID')
+    app.config['HOSTINGER_MAIL_TIMEOUT'] = int(os.getenv('HOSTINGER_MAIL_TIMEOUT', 15))
     # Test data uses example.com; those addresses always bounce. Skip them
     # unless this is explicitly turned on (e.g. a local MailHog catch-all).
     app.config['MAIL_ALLOW_RESERVED_DOMAINS'] = (
@@ -78,9 +79,9 @@ def create_app():
 
     from .mailer import log_message
     log_message(
-        "startup: Sendliberty enabled=%s sender=%s"
+        "startup: Hostinger Mail API enabled=%s sender=%s"
         % (
-            bool(app.config.get('SENDLIBERTY_API_KEY')),
+            bool(app.config.get('HOSTINGER_MAIL_API_TOKEN')),
             app.config.get('MAIL_DEFAULT_SENDER'),
         )
     )

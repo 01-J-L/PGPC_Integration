@@ -5,7 +5,7 @@ SAFETY
     prints the database password.
   * Sets a known password on a few existing accounts in the clone so virtual users can
     log in. Nothing here should ever point at the production database.
-  * E-mail is switched off for this process; Sendliberty keys are cleared.
+  * E-mail is switched off for this process; Hostinger Mail API tokens are cleared.
 
 WHY A SEPARATE SERVER
   * The app runs in a child process (Waitress, the Windows WSGI server) and the load
@@ -50,7 +50,7 @@ os.environ['MAIL_SERVER'] = '127.0.0.1'
 os.environ['MAIL_PORT'] = '2525'
 os.environ['MAIL_USE_TLS'] = 'False'
 os.environ['MAIL_USE_SSL'] = 'False'
-os.environ['SENDLIBERTY_API_KEY'] = ''
+os.environ['HOSTINGER_MAIL_API_TOKEN'] = ''
 os.environ['FLASK_PREFERRED_URL_SCHEME'] = 'http'
 os.environ['FLASK_DEBUG'] = 'False'
 

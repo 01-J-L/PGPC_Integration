@@ -38,7 +38,7 @@ from flask import abort
 from . import messaging
 from . import security
 from . import perf_cache as _perf_cache
-from .mailer import send_email as send_via_provider, sendliberty_enabled, public_url
+from .mailer import send_email as send_via_provider, hostinger_mail_enabled, public_url
 from .passwords import password_error, RULE_TEXT as PASSWORD_RULE_TEXT
 from .timeutil import DB_TIME_ZONE as _DB_TIME_ZONE, today_ph as _today_ph, today_input as _today_input
 
@@ -1341,10 +1341,10 @@ def _is_email_trigger_enabled(trigger_name):
 def _send_email(subject, recipients, html_body, sender_name_override=None):
     """
     Base function to send emails.
-    Uses the Sendliberty HTTP API when configured, otherwise Flask-Mail SMTP.
+    Uses the Hostinger Mail API when configured, otherwise Flask-Mail SMTP.
     """
-    # 1. Check Credentials (Sendliberty needs its API key; SMTP needs username/password)
-    if not sendliberty_enabled():
+    # 1. Check Credentials (Hostinger Mail API needs its token; SMTP needs username/password)
+    if not hostinger_mail_enabled():
         username = current_app.config.get('MAIL_USERNAME')
         password = current_app.config.get('MAIL_PASSWORD')
         if not username or not password:

@@ -26,10 +26,10 @@ os.environ.setdefault('MAIL_SERVER', '127.0.0.1')
 os.environ.setdefault('MAIL_PORT', '2525')
 os.environ['MAIL_USE_TLS'] = 'False'
 os.environ['MAIL_USE_SSL'] = 'False'
-# The Sendliberty HTTP API ignores MAIL_SUPPRESS_SEND, so a test run with the
+# The Hostinger Mail API ignores MAIL_SUPPRESS_SEND, so a test run with the
 # production .env would really deliver to studentN@example.com, bounce, and hurt
-# the connected sender's reputation. Blank the credentials before create_app() reads them.
-os.environ['SENDLIBERTY_API_KEY'] = ''
+# the connected mailbox's reputation. Blank the token before create_app() reads it.
+os.environ['HOSTINGER_MAIL_API_TOKEN'] = ''
 os.environ.setdefault('FLASK_SECRET_KEY', 'pgpc-test-secret')
 os.environ.setdefault('ADMIN_INITIAL_PASSWORD', 'AdminPass123')
 # Round 4: the test client talks plain http. A production .env with
