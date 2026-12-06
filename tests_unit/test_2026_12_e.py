@@ -26,6 +26,7 @@ def test_flags_default_on_when_the_database_cannot_be_read(app):
     from website import feature_flags as ff
     with app.app_context():
         assert all(ff.enabled(k) for k in ff.FLAGS)
+        assert ff.setting('receipt_officer_name') == 'NICKY JANE A. SOLIS'
         assert ff.setting('receipt_treasurer_name') == 'RONNIE J. BOLAÑOS'
         assert ff.setting('receipt_treasurer_title') == 'MUNICIPAL TREASURER'
         assert ff.setting('regform_max_units_upper_bound') == '60'
@@ -212,10 +213,11 @@ def test_cr4_labels_payor_method_and_dates():
 
 def test_cr4_values_use_the_original_payment_data():
     from website.finance import receipt_cath as rc
-    rd = {'payment': {'payment_date': dt.date(2026, 12, 1), 'payment_method': 'Cash', 'cashier_username': 'Nicky Jane A. Solis'},
+    rd = {'payment': {'payment_date': dt.date(2026, 12, 1), 'payment_method': 'Cash', 'cashier_username': 'Cash One'},
           'student': {'last_name': 'Leyesa', 'first_name': 'Althea Jade', 'middle_name': None},
           'amount': D('1000.00'), 'fee_category': 'Tuition Fee', 'print_label': 'Tuition Fee'}
-    st = {'receipt_place': 'PADRE GARCIA', 'receipt_date_format': 'mm/dd/yy', 'receipt_treasurer_name': 'RONNIE J. BOLAÑOS',
+    st = {'receipt_place': 'PADRE GARCIA', 'receipt_date_format': 'mm/dd/yy',
+          'receipt_officer_name': 'NICKY JANE A. SOLIS', 'receipt_treasurer_name': 'RONNIE J. BOLAÑOS',
           'receipt_treasurer_title': 'MUNICIPAL TREASURER'}
     v = rc.values(rd, True, st)
     assert v['nature'] == 'MISC FEE' and v['officer'] == 'NICKY JANE A. SOLIS' and v['date'] == '12/01/26'
@@ -238,7 +240,8 @@ def test_cr4_receipt_page_prints_only_variable_data_in_points(cashier_ctx):
     assert '@page { size: 3.8in 8.611in; margin: 0; }' in html
     assert "font-family: 'Century Gothic'" in html
     assert 'data-field="payor"' in html and 'LEYESA ALTHEA JADE' in html and 'MISC FEE' in html
-    assert 'One Thousand  Pesos Only' in html and 'RONNIE J. BOLAÑOS' in html and 'MUNICIPAL TREASURER' in html
+    assert 'One Thousand  Pesos Only' in html and 'NICKY JANE A. SOLIS' in html
+    assert 'RONNIE J. BOLAÑOS' in html and 'MUNICIPAL TREASURER' in html
     assert 'left:6.0pt;top:120.75pt;width:188.25pt;height:38.25pt' in html
     assert '<img' not in html and 'border:' not in html.split('<body>')[1].split('class="paper"')[1]   # no logos / borders
     assert 'translate(0.0mm, 0.0mm)' in html
@@ -250,6 +253,7 @@ def test_cr4_settings_page_renders(cashier_ctx):
     html = render_template('finance/receipt_cath_settings.html', settings=rc.load_settings(), date_formats=ff.RECEIPT_DATE_FORMATS,
                            can_edit_names=False, enabled=True, page_w=rc.PAGE_WIDTH_IN, page_h=rc.PAGE_HEIGHT_IN)
     assert 'Offset X (mm)' in html and 'Test print (sample data)' in html and 'name="receipt_treasurer_name"' not in html
+    assert 'name="receipt_officer_name"' not in html and 'Officer (issued by)' in html
 
 
 # =============================================================================== CR-3 / delete pages

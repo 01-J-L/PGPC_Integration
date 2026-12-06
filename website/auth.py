@@ -2820,14 +2820,14 @@ def print_receipt_test():
                                 back_url=url_for('auth.receipt_cath_settings'))
 
 
-_RECEIPT_CATH_ADMIN_KEYS = ('receipt_place', 'receipt_treasurer_name', 'receipt_treasurer_title')
+_RECEIPT_CATH_ADMIN_KEYS = ('receipt_place', 'receipt_officer_name', 'receipt_treasurer_name', 'receipt_treasurer_title')
 _RECEIPT_CATH_STAFF_KEYS = ('receipt_date_format', 'receipt_offset_x_mm', 'receipt_offset_y_mm')
 
 
 @auth.route('/cashier/receipt-settings', methods=['GET', 'POST'])
 def receipt_cath_settings():
-    """2026-12-E (CR-4): treasurer name/title and place (admin), date format and the printer
-    calibration offset in mm (admin, accounting, cashier)."""
+    """2026-12-E (CR-4): place, officer and treasurer name/title (admin), date format and the
+    printer calibration offset in mm (admin, accounting, cashier)."""
     role = session.get('user_role')
     if role not in ['cashier', 'accounting', 'admin']:
         return redirect(url_for('auth.admin_login'))
@@ -2856,7 +2856,7 @@ def receipt_cath_settings():
             if key in _RECEIPT_CATH_ADMIN_KEYS:
                 raw = raw.upper()[:80]
                 if not raw:
-                    errors.append('The place, treasurer name and title cannot be empty.')
+                    errors.append('The place, officer, treasurer name and title cannot be empty.')
                     continue
             if raw != ff.setting(key):
                 changes[key] = {'before': ff.setting(key), 'after': raw}

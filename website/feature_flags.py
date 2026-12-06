@@ -30,6 +30,7 @@ FLAGS = {
 SETTINGS = {
     'regform_max_units_upper_bound': '60',
     'receipt_place': 'PADRE GARCIA',
+    'receipt_officer_name': 'NICKY JANE A. SOLIS',
     'receipt_treasurer_name': 'RONNIE J. BOLAÑOS',
     'receipt_treasurer_title': 'MUNICIPAL TREASURER',
     'receipt_date_format': 'mm/dd/yy',          # the format of cell B8 of the cath sheet

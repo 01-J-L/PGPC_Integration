@@ -30,9 +30,11 @@
             {% for key, (label, _) in date_formats.items() %}<option value="{{ key }}" {% if key == settings.receipt_date_format %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select></div>
     <h2 class="font-semibold text-gray-800 pt-2">Signatory {% if not can_edit_names %}<span class="text-xs font-normal text-gray-500">(an administrator can change these)</span>{% endif %}</h2>
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div><label for="pl" class="block text-sm font-medium text-gray-700 mb-1">Place</label>
             <input id="pl" {% if can_edit_names %}name="receipt_place"{% else %}disabled{% endif %} value="{{ settings.receipt_place }}" maxlength="80" class="{{ ic }}"></div>
+        <div><label for="on" class="block text-sm font-medium text-gray-700 mb-1">Officer (issued by)</label>
+            <input id="on" {% if can_edit_names %}name="receipt_officer_name"{% else %}disabled{% endif %} value="{{ settings.receipt_officer_name }}" maxlength="80" class="{{ ic }}"></div>
         <div><label for="tn" class="block text-sm font-medium text-gray-700 mb-1">Treasurer</label>
             <input id="tn" {% if can_edit_names %}name="receipt_treasurer_name"{% else %}disabled{% endif %} value="{{ settings.receipt_treasurer_name }}" maxlength="80" class="{{ ic }}"></div>
         <div><label for="tt" class="block text-sm font-medium text-gray-700 mb-1">Title</label>

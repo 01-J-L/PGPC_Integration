@@ -235,7 +235,7 @@ def values(rd, is_garciano, settings):
         'words': spell_number(amount),
         'method': method_text(p.get('payment_method')),
         'issued_label': 'ISSUED BY:',
-        'officer': (p.get('cashier_username') or '').strip().upper(),
+        'officer': settings['receipt_officer_name'],
         'treasurer': settings['receipt_treasurer_name'],
         'treasurer_title': settings['receipt_treasurer_title'],
     }
@@ -249,15 +249,15 @@ def sample_values(settings):
         'date': receipt_date_text(date(2025, 8, 5), settings['receipt_date_format']),
         'payor': 'LEYESA ALTHEA JADE', 'nature': MISC_FEE, 'amount': amount_text(1000), 'total': amount_text(1000),
         'words': spell_number(1000), 'method': 'CASH', 'issued_label': 'ISSUED BY:',
-        'officer': 'NICKY JANE A. SOLIS', 'treasurer': settings['receipt_treasurer_name'],
+        'officer': settings['receipt_officer_name'], 'treasurer': settings['receipt_treasurer_name'],
         'treasurer_title': settings['receipt_treasurer_title'],
     }
 
 
 def load_settings():
     from website import feature_flags
-    keys = ('receipt_place', 'receipt_treasurer_name', 'receipt_treasurer_title', 'receipt_date_format',
-            'receipt_offset_x_mm', 'receipt_offset_y_mm')
+    keys = ('receipt_place', 'receipt_officer_name', 'receipt_treasurer_name', 'receipt_treasurer_title',
+            'receipt_date_format', 'receipt_offset_x_mm', 'receipt_offset_y_mm')
     out = {k: feature_flags.setting(k) for k in keys}
     for k in ('receipt_offset_x_mm', 'receipt_offset_y_mm'):
         try:

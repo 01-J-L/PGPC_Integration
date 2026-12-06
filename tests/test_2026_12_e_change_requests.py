@@ -329,7 +329,7 @@ def test_cr4_receipt_prints_in_cath_format_with_label_rule(app, client, dbx, wor
     login_as(client, 'cashier', name='Cash One')
     html = client.get('/cashier/print-receipt/%d' % pg).get_data(as_text=True)
     assert 'data-field="nature"' in html and 'MISC FEE' in html and 'One Thousand  Pesos Only' in html
-    assert 'CASH ONE' in html and '3.8in 8.611in' in html
+    assert 'NICKY JANE A. SOLIS' in html and '3.8in 8.611in' in html
     assert 'TUITION FEE' in client.get('/cashier/print-receipt/%d' % png).get_data(as_text=True)
     assert dbx.one("SELECT payment_method FROM payments WHERE id=%s", (pg,))['payment_method'] == 'Cash'   # ledger unchanged
     # reprint: same original data
