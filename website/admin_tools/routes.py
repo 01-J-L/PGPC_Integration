@@ -44,9 +44,9 @@ def _stats():
 def _form_settings_scope():
     """Which forms/sections the signed-in user may change: None = not allowed."""
     if role_ok(FORM_SETTINGS_ADMIN):
-        return {'forms': ('admission', 'enrollment', 'uploads'), 'upload_sections': None}
+        return {'forms': ('admission', 'enrollment', 'uploads', 'documents'), 'upload_sections': None}
     if role_ok(FORM_SETTINGS_REGISTRAR):
-        return {'forms': ('enrollment', 'uploads'), 'upload_sections': ('enrollment_docs',)}
+        return {'forms': ('enrollment', 'uploads', 'documents'), 'upload_sections': ('enrollment_docs',)}
     return None
 
 
@@ -60,6 +60,22 @@ def form_settings():
     if tab not in scope['forms']:
         tab = scope['forms'][0]
     if request.method == 'POST':
+        if tab == fs.DOCUMENTS_TAB:
+            try:
+                # The form posts a hidden "0" and, when ticked, a checkbox "1" under the
+                # same name; .get() would always return the hidden "0".
+                wanted = '1' in request.form.getlist('documents_upload')
+                change = fs.set_enrolled_uploads(current_actor(), wanted)
+                db.session.commit()
+                if change:
+                    flash('%s saved: students can %s upload documents.' % (
+                        fs.DOCUMENTS_TAB_LABEL, 'now' if wanted else 'no longer'), 'success')
+                else:
+                    flash('No change to save.', 'info')
+            except (ValueError, AdminToolError) as e:
+                db.session.rollback()
+                flash(str(e), 'danger')
+            return redirect(url_for('admin_tools.form_settings', tab=tab))
         posted = {}
         allowed_sections = scope['upload_sections']
         keys = [f.key for f in fs.fields(tab)] + [fs.SECTION_PREFIX + s for s, _ in fs.SECTIONS[tab]]
@@ -87,6 +103,16 @@ def form_settings():
             db.session.rollback()
             flash(str(e), 'danger')
         return redirect(url_for('admin_tools.form_settings', tab=tab))
+    from sqlalchemy import text
+    toggles = {r[0]: r[1] for r in db.session.execute(text(
+        "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN "
+        "('admission_open_new', 'admission_open_old')"))}
+    if tab == fs.DOCUMENTS_TAB:
+        return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=[], fs=fs,
+                               form_editable=None, documents_upload_allowed=fs.enrolled_uploads_allowed(),
+                               admission_open_new=toggles.get('admission_open_new', 'true') != 'false',
+                               admission_open_old=toggles.get('admission_open_old', 'true') != 'false',
+                               stats=_stats(), active_page='form_settings')
     eff = fs.effective(tab)
     rows = fs._rows(tab)
     sections = []
@@ -97,10 +123,6 @@ def form_settings():
                          'locked': locked,
                          'fields': [(f, eff[f.key], (rows.get(f.key) or {}).get('is_visible', True))
                                     for f in fs.fields(tab) if f.section == sec]})
-    from sqlalchemy import text
-    toggles = {r[0]: r[1] for r in db.session.execute(text(
-        "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN "
-        "('admission_open_new', 'admission_open_old')"))}
     return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=sections, fs=fs,
                            form_editable=fs.form_editable(tab) if tab in fs.EDITABLE_KEYS else None,
                            admission_open_new=toggles.get('admission_open_new', 'true') != 'false',

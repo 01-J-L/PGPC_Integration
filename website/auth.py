@@ -1312,7 +1312,8 @@ def _is_email_trigger_enabled(trigger_name):
     """
     Checks if a specific email trigger is enabled in system_settings.
     Defaults to True if setting is missing to ensure critical emails (like OTP) go out unless explicitly disabled.
-    trigger_name: 'email_trigger_student' or 'email_trigger_admin'
+    trigger_name: an email trigger key, e.g. 'email_trigger_student', 'email_trigger_admin'
+                  or 'email_trigger_forgot_password'.
     """
     conn = None
     cursor = None
@@ -1534,9 +1535,12 @@ def send_enrollment_rejection_email(applicant_email, applicant_name, application
 
 
 def send_password_reset_email(user_email, token):
-    # Password resets are user-initiated critical actions, so they always send.
-    # The bulk "student email notifications" toggle must not lock users out of
-    # their own accounts; abuse is handled by the per-address send throttle.
+    # Password resets are user-initiated critical actions, so they ignore the bulk
+    # "student email notifications" toggle. They do respect their own, separate
+    # admin switch so the admin can turn reset links off without disabling the rest.
+    if not _is_email_trigger_enabled('email_trigger_forgot_password'):
+        print("Forgot-password e-mail trigger disabled. Skipping reset e-mail.")
+        return False, None
     sender_name_from_config = current_app.config.get('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     try:
         reset_url = public_url('auth.reset_password_page', token=token)
@@ -7828,7 +7832,7 @@ def admin_manage_contact_content():
 
             # 2. Handle Toggles (Email Triggers & Finance)
             # Checkboxes return 'true' if checked, nothing if unchecked. We map this to 'true'/'false' strings.
-            toggle_fields = ['email_trigger_student', 'email_trigger_admin', 'email_trigger_notes', 'email_trigger_announcements', 'issuance_of_receipt']
+            toggle_fields = ['email_trigger_student', 'email_trigger_admin', 'email_trigger_notes', 'email_trigger_announcements', 'email_trigger_forgot_password', 'issuance_of_receipt']
             for tf in toggle_fields:
                 val = 'true' if tf in request.form else 'false'
                 cursor.execute("""
@@ -7871,6 +7875,7 @@ def admin_manage_contact_content():
         content.setdefault('email_trigger_admin', 'true')
         content.setdefault('email_trigger_notes', 'true')
         content.setdefault('email_trigger_announcements', 'true')
+        content.setdefault('email_trigger_forgot_password', 'true')
         content.setdefault('issuance_of_receipt', 'true')
 
         # 3. Fetch Social Media Links & Requirements & Uploads (Existing logic)
@@ -10316,6 +10321,12 @@ def forgot_password_request_page():
     if request.method == 'POST':
         email = (request.form.get('email') or '').strip()
         if not email: flash("Please enter your email.", "warning"); return redirect(url_for('auth.forgot_password_request_page'))
+        # Separate admin switch (Manage Content -> System Notifications). Turning it off
+        # stops reset links without affecting the other student e-mails, and the message
+        # below is the same whether or not the address exists.
+        if not _is_email_trigger_enabled('email_trigger_forgot_password'):
+            flash("Password reset by email is currently unavailable. Please contact the registrar's office for help.", "warning")
+            return redirect(url_for('auth.forgot_password_request_page'))
         # Round 4: one answer for registered and unknown addresses (no account discovery),
         # and a cap on reset e-mails per address.
         generic = "If that email address is registered, a password reset link has been sent to it."
@@ -12572,6 +12583,7 @@ def student_documents():
     if 'student_id' not in session:
         return redirect(url_for('auth.student_login_page'))
     from website import documents as docs
+    from website import form_settings as fs
     from website.enrollment_status import is_existing_student
     student_user_id = session['student_id']
     conn = get_db_connection()
@@ -12586,7 +12598,7 @@ def student_documents():
             return redirect(url_for('views.application_status_page'))
         existing = is_existing_student(app.get('enrollment_student_type'), app.get('account_student_type'),
                                        app.get('old_student_id'), app.get('original_enrollment_status'))
-        can_upload = app['application_status'] in docs.STUDENT_UPLOAD_STATUSES
+        can_upload = fs.student_upload_allowed(app['application_status'])
         if request.method == 'POST':
             key = request.form.get('doc_key')
             if not can_upload:

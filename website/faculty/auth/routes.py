@@ -211,6 +211,11 @@ def reset_password_request():
         return redirect(url_for('faculty_main.dashboard'))
     form = PasswordResetRequestForm()
     if form.validate_on_submit():
+        # The separate "Forgot Password Emails" switch also covers the faculty portal.
+        from website.auth import _is_email_trigger_enabled
+        if not _is_email_trigger_enabled('email_trigger_forgot_password'):
+            flash("Password reset by email is currently unavailable. Please contact the administrator.", 'error')
+            return render_template('faculty/reset_password_request.html', title='Reset Password', form=form)
         wait = security.send_wait('reset-faculty', form.email.data)
         if wait:
             flash(security.send_wait_message(wait), 'error')

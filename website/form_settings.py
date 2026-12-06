@@ -16,6 +16,8 @@ Rules
   of a hidden field, and staff screens keep showing stored values and files.
 * `admission_form_editable` / `enrollment_form_editable` (system_settings, '1' = on): when off,
   a student sees an already-submitted form read-only and the server refuses the POST.
+* `enrolled_documents_upload` (system_settings, '1' = on, default on): when off, a student whose
+  application is already 'Enrolled' can no longer add or replace documents on My Documents.
 
 The settings are read per request (no cache), so a change takes effect immediately.
 """
@@ -27,7 +29,10 @@ from sqlalchemy import text
 
 FORM_KEYS = ('admission', 'enrollment', 'uploads')
 FORM_LABELS = {'admission': 'Admission Form', 'enrollment': 'Enrollment Form', 'uploads': 'File Uploads'}
+DOCUMENTS_TAB = 'documents'
+DOCUMENTS_TAB_LABEL = 'Document Uploads'
 EDITABLE_KEYS = {'admission': 'admission_form_editable', 'enrollment': 'enrollment_form_editable'}
+ENROLLED_UPLOAD_KEY = 'enrolled_documents_upload'
 NA = 'N/A'
 
 
@@ -243,6 +248,22 @@ def form_editable(form_key):
     return row is None or str(row[0]).strip() != '0'
 
 
+def enrolled_uploads_allowed():
+    """May a student whose application is already 'Enrolled' still upload documents?
+    Default: yes (the switch is on until an administrator turns it off)."""
+    row = _session().execute(text("SELECT setting_value FROM system_settings WHERE setting_key = :k"),
+                             {'k': ENROLLED_UPLOAD_KEY}).fetchone()
+    return row is None or str(row[0]).strip() != '0'
+
+
+def student_upload_allowed(application_status):
+    """May a student at this application status add/replace a document on My Documents?"""
+    from website import documents as docs
+    if application_status in docs.STUDENT_UPLOAD_STATUSES:
+        return True
+    return application_status == 'Enrolled' and enrolled_uploads_allowed()
+
+
 NEW_STUDENT_ONLY_UPLOADS = ('shs_diploma_file_input', 'shs_card_file_input', 'birth_certificate_file_input',
                             'pwd_id_file_input')
 
@@ -363,3 +384,22 @@ def save(actor, form_key, posted, editable=None):
             performed_by=actor.name, performed_role=actor.role, performed_at=datetime.now()))
     db.session.flush()
     return changes, edit_change
+
+
+def set_enrolled_uploads(actor, allowed):
+    """Save the 'enrolled students may upload documents' switch. Returns the before/after
+    change, or None when nothing changed. Audited like the other form settings; caller commits."""
+    from website import db
+    from website.models import EnrollmentAuditLog
+    was = enrolled_uploads_allowed()
+    allowed = bool(allowed)
+    if allowed == was:
+        return None
+    db.session.execute(text("INSERT INTO system_settings (setting_key, setting_value) VALUES (:k, :v) "
+                            "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"),
+                       {'k': ENROLLED_UPLOAD_KEY, 'v': '1' if allowed else '0'})
+    db.session.add(EnrollmentAuditLog(action='form_settings', details=json.dumps(
+        {'form': DOCUMENTS_TAB, 'enrolled_uploads': {'before': was, 'after': allowed}}, ensure_ascii=False),
+        performed_by=actor.name, performed_role=actor.role, performed_at=datetime.now()))
+    db.session.flush()
+    return {'before': was, 'after': allowed}
