@@ -24,5 +24,6 @@ uploads/
 
 # --- Local database dumps / archives (never commit) ---
 backup*.sql
+scripts/backups/
 *.zip
 /text.txt
