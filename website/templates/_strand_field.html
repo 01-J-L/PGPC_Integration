@@ -16,7 +16,7 @@
     <div class="strand-other-wrap mt-2 {{ '' if _choice[0] == 'OTHERS' else 'hidden' }}">
         <label class="block text-xs text-gray-600 mb-1">Type your strand <span class="text-red-500">*</span></label>
         <input type="text" name="senior_high_school_track_strand_other" maxlength="100" value="{{ _choice[1] }}"
-               placeholder="e.g. Home Economics" class="{{ _cls }} strand-other" {% if _choice[0] == 'OTHERS' %}required{% endif %}>
+               placeholder="e.g. Home Economics" class="{{ _cls }} strand-other" data-ff-conditional="strand-other" {% if _choice[0] == 'OTHERS' %}required{% endif %}>
     </div>
 </div>
 <script>

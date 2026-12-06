@@ -59,7 +59,13 @@
             if (!s.r) els.forEach(function (el) { el.setAttribute('data-ff-optional', '1'); });
             if (s.keep) return;                       // the template already knows (new / existing student)
             var isRadio = els[0].type === 'radio' || els[0].type === 'checkbox';
-            els.forEach(function (el) { el.required = !!s.r && !el.hasAttribute('data-has-file'); });
+            els.forEach(function (el) {
+                // 2026-12 (fix): the "Others" strand text box is required only when the
+                // student picks "Others"; its own script owns that switch. Forcing it here
+                // made a hidden input required and blocked the whole form from submitting.
+                if (el.hasAttribute('data-ff-conditional')) return;
+                el.required = !!s.r && !el.hasAttribute('data-has-file');
+            });
             if (isRadio && !s.r) els.forEach(function (el) { el.required = false; });
             if (!done[g + ':star']) {
                 done[g + ':star'] = 1;

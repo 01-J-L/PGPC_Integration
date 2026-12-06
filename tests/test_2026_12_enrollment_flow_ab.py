@@ -2,10 +2,11 @@
 locked after the evaluation) and B (the "Others" SHS strand)."""
 
 import json
+import os
 
 import pytest
 
-from conftest import login_as, login_student, make_student, _uniq
+from conftest import login_as, login_student, make_student, _uniq, ROOT
 from test_phase3_regform import world, flashes                              # noqa: F401  (fixtures)
 from test_phase9_acceptance import application_form, new_account, student_login
 
@@ -152,6 +153,24 @@ def test_edit_form_switches_strand_and_validates(client, dbx, world):
     client.post('/edit-application/%d' % s['applicant_id'], data=edit_data(
         s, world, senior_high_school_track_strand='OTHERS', senior_high_school_track_strand_other='Maritime'))
     assert row(dbx, s)['senior_high_school_track_strand'] == 'Maritime'
+
+
+def test_edit_form_is_not_blocked_by_the_conditional_strand_box(client, dbx, world):
+    """Regression (2026-12): after the admission form was passed, "Update Application" did
+    nothing. Form Settings forced the hidden "Type your strand" box to be required, so the
+    browser refused to submit with an unfocusable field; the wizard's own submit handler was
+    never attached (its selector looked for the route name, not the form id)."""
+    s = make_student(dbx, {'title': world['title']}, status='Passed')       # stored strand: STEM
+    login_student(client, s['student_user_id'])
+    html = client.get('/edit-application/%d' % s['applicant_id']).get_data(as_text=True)
+    assert '<form id="editApplicationForm"' in html and ' novalidate' in html
+    assert 'id="edit-addr-region"' in html
+    # the "Others" box is flagged as conditionally required, and the form script owns validation
+    assert 'data-ff-conditional="strand-other"' in html
+    assert "document.getElementById('editApplicationForm')" in html
+    assert 'edit_application_page"]' not in html
+    js = open(os.path.join(ROOT, 'website', 'static', 'js', 'form_settings.js'), encoding='utf-8').read()
+    assert 'data-ff-conditional' in js
 
 
 def test_admin_new_applicant_strand_others(client, dbx, world):

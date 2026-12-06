@@ -295,7 +295,7 @@
           contact the Registrar's Office if something must be corrected.</div>
         {% endif %}
         <form id="editApplicationForm" data-float-labels action="{{ url_for('auth.edit_application_page', applicant_id=application.applicant_id) }}" method="POST"
-          enctype="multipart/form-data" {% if form_locked %}data-locked{% endif %}>
+          enctype="multipart/form-data" {% if form_locked %}data-locked{% endif %} novalidate>
           {% if form_locked %}<fieldset disabled class="contents">{% endif %}
           <div class="p-6">
             <!-- STEP 1: PERSONAL INFORMATION -->            
@@ -605,16 +605,17 @@
   function findFirstInvalidField(stepElement) {
     const fields = stepElement.querySelectorAll('input[required], select[required], textarea[required]');
     for (const field of fields) {
-      if (!field.offsetParent && field.type !== 'hidden') continue;
-      let isInvalid = false;
+      // Hidden steps still count: the submit handler below reveals the step instead of
+      // leaving the student on a button that silently does nothing. Disabled controls
+      // are skipped because the server never receives them.
+      if (field.disabled || field.readOnly || field.type === 'hidden') continue;
       if (field.type === 'radio') {
-        if (field.required && !stepElement.querySelector(`input[name="${field.name}"]:checked`)) return field;
-      } else if (field.tagName.toLowerCase() === 'select') {
-        if (field.required && field.value === '') isInvalid = true;
-      } else if (field.type !== 'file') {
-        if (field.required && !field.value.trim()) isInvalid = true;
+        if (!stepElement.querySelector(`input[name="${field.name}"]:checked`)) return field;
+      } else if (field.type === 'file') {
+        if (field.required && !field.files.length) return field;
+      } else if (!field.checkValidity()) {
+        return field;
       }
-      if (isInvalid) return field;
     }
     return null;
   }
@@ -652,7 +653,7 @@
     const backToStep1 = document.getElementById("backToStep1");
     const nextToStep3 = document.getElementById("nextToStep3");
     const backToStep2 = document.getElementById("backToStep2");
-    const form = document.querySelector('form[action*="edit_application_page"]');
+    const form = document.getElementById('editApplicationForm');
     const applicantId = "{{ application.applicant_id }}";
 
     if (nextToStep2) nextToStep2.addEventListener("click", function (e) {
@@ -682,13 +683,14 @@
           const invalidField = findFirstInvalidField(stepInfo.el);
           if (invalidField) {
             event.preventDefault();
-            const currentVisibleStep = document.querySelector('#step1.block, #step2.block, #step3.block');
+            const currentVisibleStep = [step1, step2, step3].find(el => el && !el.classList.contains('hidden'));
             if (currentVisibleStep !== stepInfo.el) {
               if (currentVisibleStep) currentVisibleStep.classList.add('hidden');
               stepInfo.el.classList.remove('hidden');
               updateStepperUI(stepInfo.num);
             }
-            showValidationError(invalidField, `Please complete this required field in the "${stepInfo.name}" section.`);
+            showValidationError(invalidField, invalidField.validationMessage ||
+              `Please complete this required field in the "${stepInfo.name}" section.`);
             return;
           }
         }
