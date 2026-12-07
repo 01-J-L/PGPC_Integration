@@ -188,6 +188,7 @@ def test_check_in_happy_path(app, client, dbx, world, fees):
     assert row['old_student_id'].startswith('P')                                   # permanent ID for a new student
     assert row['section_id'] == world['sections']['1A']                            # block section of the registration form
     assert 'New ID: %s' % row['old_student_id'] in r.get_json()['message']
+    assert r.get_json().get('redirect', '').endswith('/admin/registration/forms/%d/print' % s['form_id'])
     rec = dbx.one("SELECT enrollment_status FROM student_enrollment_records WHERE student_user_id=%s AND academic_term_id=%s",
                   (s['student_user_id'], world['t1']))
     assert rec['enrollment_status'] == 'Enrolled'

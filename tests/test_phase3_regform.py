@@ -169,6 +169,22 @@ def test_finalize_requires_sections_and_sets_home_section(client, dbx, world):
     assert dbx.one("SELECT section_id FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['section_id'] == world['sections']['1B']
 
 
+def test_finalize_keeps_the_curriculum_stored_on_the_form(client, dbx, world):
+    """A prepared form is validated against its OWN curriculum, even after the student's
+    current assignment is gone and the program has no default (regression: Finalize used
+    to ask for a curriculum that was already on the form)."""
+    s = student_in(dbx, world, section='1A')
+    login_as(client, 'registrar')
+    fid = create(client, s, world['t1'])
+    dbx.x("UPDATE student_curricula SET ended_at=NOW() WHERE student_user_id=%s AND ended_at IS NULL",
+          (s['student_user_id'],))
+    dbx.x("UPDATE curriculum_versions SET is_default_for_new=0 WHERE program_id=%s", (world['pid'],))
+    page = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'No curriculum applies' not in page
+    client.post('/admin/registration/forms/%d/finalize' % fid)
+    assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (fid,))['status'] == 'finalized'
+
+
 def test_schedule_snapshot_and_print(client, dbx, world):
     s = student_in(dbx, world, section='1A')
     schedule(dbx, world, 'A 101', '1A', 'Monday', '08:00:00', '11:00:00')
@@ -531,6 +547,20 @@ def test_enrollment_review_links_to_regform(client, dbx, world):
     assert '/admin/registration/forms/%d' % fid in html
     lst = client.get('/admin/registration/?term_id=%d&program=%s' % (world['t1'], world['pid'])).get_data(as_text=True)
     assert s['email'] not in lst and 'Dela Cruz' in lst
+
+
+def test_enrollment_review_explains_a_missing_year_level(client, dbx, world):
+    """The review must not send the registrar to the curriculum page when the real
+    blocker is the application's missing year level (2026-12 regression)."""
+    from conftest import make_student
+    s = make_student(dbx, {'title': world['title']})
+    dbx.x("UPDATE applicants SET enrollment_year_level=NULL, enrollment_semester=NULL WHERE applicant_id=%s",
+          (s['applicant_id'],))                                  # no year level set
+    login_as(client, 'registrar')
+    html = client.get('/admin/enrollment-review/%d?term_id=%d' % (s['applicant_id'], world['t1'])).get_data(as_text=True)
+    assert 'year level is not set' in html
+    assert 'Open the application to set the year level' in html
+    assert 'Prepare registration form' not in html
 
 
 def test_retaking_a_subject_whose_grade_is_not_recorded_needs_confirmation(client, dbx, world):

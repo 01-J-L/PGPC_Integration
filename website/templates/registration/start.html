@@ -19,7 +19,14 @@
 {% if ctx_error %}
 <div class="p-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800 mb-6" role="alert">
     <p class="font-semibold mb-1">A registration form cannot be prepared yet</p><p>{{ ctx_error }}</p>
-    <p class="mt-2 text-xs">Curricula and student assignments are managed under <a class="underline" href="{{ url_for('curriculum.index') }}">Curriculum</a>.</p>
+    <p class="mt-2 text-xs">
+        {% if ctx_error_kind == 'curriculum' %}
+        Curricula and student assignments are managed under <a class="underline" href="{{ url_for('curriculum.index') }}">Curriculum</a>.
+        {% else %}
+        <a class="underline" href="{{ url_for('auth.admin_view_application_page', applicant_id=applicant.applicant_id) }}">Open the student's application</a>
+        to set the year level and section, then come back here.
+        {% endif %}
+    </p>
 </div>
 {% elif ctx %}
 <section class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-6 space-y-3">

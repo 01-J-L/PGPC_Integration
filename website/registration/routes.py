@@ -150,16 +150,20 @@ def student(applicant_id):
         if form is not None:
             return redirect(url_for('registration.form', form_id=form.id))
     ctx, ctx_error, suggestion = None, None, None
+    ctx_error_kind = None
     if term_id:
         try:
             ctx = service.Context(applicant_id, term_id)
             suggestion = ctx.suggested_classification()
         except RegformError as e:
             ctx_error = ' '.join(e.messages)
+            low = ctx_error.lower()
+            ctx_error_kind = 'year_level' if 'year level' in low else ('curriculum' if 'curriculum' in low else 'other')
     history_forms = RegistrationForm.query.filter_by(student_user_id=applicant.student_user_id) \
                                           .order_by(RegistrationForm.academic_term_id.desc()).all()
     return render_template('registration/start.html', applicant=applicant, terms=terms, term_id=term_id, ctx=ctx,
-                           ctx_error=ctx_error, suggestion=suggestion, history_forms=history_forms,
+                           ctx_error=ctx_error, ctx_error_kind=ctx_error_kind, suggestion=suggestion,
+                           history_forms=history_forms,
                            years=YEAR_LABELS, semesters=SEMESTER_LABELS, active_page='registration_forms')
 
 

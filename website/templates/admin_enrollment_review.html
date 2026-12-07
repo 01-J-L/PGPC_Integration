@@ -187,7 +187,20 @@
                 <a href="{{ url_for('registration.form', form_id=regform.id) }}" class="inline-flex items-center mt-2 text-sm font-medium text-primary hover:underline"><i class="ri-file-list-3-line mr-1"></i>Open registration form</a>
                 {% else %}
                 <p class="text-sm text-indigo-900">No registration form for this term yet.</p>
+                {% if assigned_curriculum %}
+                <p class="text-xs text-indigo-800 mt-1"><i class="ri-check-line mr-1"></i>Curriculum assigned: {{ assigned_curriculum.name }}
+                    <span class="font-normal">({{ 'assigned' if assigned_curriculum.source == 'assigned' else 'program default' }})</span></p>
+                {% endif %}
+                {% if regform_ready and not regform_ready.ok %}
+                <p class="text-sm text-red-700 mt-2">{{ regform_ready.message }}</p>
+                {% if regform_ready.kind == 'curriculum' %}
+                <a href="{{ url_for('curriculum.index') }}" class="inline-flex items-center mt-2 text-sm font-medium text-primary hover:underline"><i class="ri-book-open-line mr-1"></i>Assign a curriculum</a>
+                {% else %}
+                <a href="{{ url_for('auth.admin_view_application_page', applicant_id=application.applicant_id) }}" class="inline-flex items-center mt-2 text-sm font-medium text-primary hover:underline"><i class="ri-edit-line mr-1"></i>Open the application to set the year level &amp; section</a>
+                {% endif %}
+                {% else %}
                 <a href="{{ url_for('registration.student', applicant_id=application.applicant_id, term_id=selected_term_id) }}" class="inline-flex items-center mt-2 text-sm font-medium text-primary hover:underline"><i class="ri-file-add-line mr-1"></i>Prepare registration form</a>
+                {% endif %}
                 {% endif %}
             </div>
             <!-- END: Registration Form -->
@@ -661,7 +674,7 @@
                         const data = await response.json();
                         if (data.success) {
                             await Swal.fire('Success!', data.message, 'success');
-                            window.location.href = redirectUrl;
+                            window.location.href = data.redirect || redirectUrl;
                         } else {
                             throw new Error(data.message);
                         }

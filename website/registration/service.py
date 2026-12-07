@@ -211,7 +211,8 @@ def set_max_units(form_id, actor, value, reason):
 class Context:
     """Everything needed to build or validate one student's REGFORM for a term."""
 
-    def __init__(self, applicant_id, term_id):
+    def __init__(self, applicant_id, term_id, curriculum_version_id=None, year_level=None,
+                 semester=None, program_id=None):
         self.applicant = db.session.get(Applicant, applicant_id)
         if self.applicant is None:
             raise RegformError('Student application not found.')
@@ -220,17 +221,38 @@ class Context:
             raise RegformError('Academic term not found.')
         self.student_user_id = self.applicant.student_user_id
         title = (self.applicant.program_choice or '').strip()
-        self.program = Program.query.filter(db.func.trim(Program.title) == title).first() if title else None
+        # An existing form keeps the program/level it was created with, even when the
+        # application was later edited or a newer application picked another program.
+        self.program = db.session.get(Program, program_id) if program_id else None
+        if self.program is None and title:
+            self.program = Program.query.filter(db.func.trim(Program.title) == title).first()
         if self.program is None:
             raise RegformError(f"The student's program '{title or '(none)'}' does not match any program.")
-        self.semester = semester_to_int(self.term.semester)
+        self.semester = semester if semester is not None else semester_to_int(self.term.semester)
         if self.semester is None:
             raise RegformError(f"Cannot tell the semester of term '{self.term.semester}'.")
-        self.year_level = year_level_to_int(self.applicant.enrollment_year_level)
+        self.year_level = year_level if year_level is not None \
+            else year_level_to_int(self.applicant.enrollment_year_level)
+        if self.year_level is None:
+            # Older applications sometimes only carry the level on the term record.
+            row = db.session.execute(text(
+                "SELECT year_level FROM student_enrollment_records "
+                "WHERE student_user_id = :s AND academic_term_id = :t ORDER BY id DESC LIMIT 1"),
+                {'s': self.student_user_id, 't': term_id}).first()
+            if row:
+                self.year_level = year_level_to_int(row[0])
         if self.year_level is None:
             raise RegformError("The student's year level is not set. Set it on the application first.")
-        self.curriculum, self.curriculum_source = curriculum_service.resolve_student_curriculum(
-            self.student_user_id, self.program.program_id)
+        self.curriculum, self.curriculum_source = None, None
+        if curriculum_version_id:
+            # An existing form keeps the curriculum it was built from (or last moved to
+            # through change_curriculum), independent of later assignment changes.
+            version = db.session.get(CurriculumVersion, curriculum_version_id)
+            if version is not None:
+                self.curriculum, self.curriculum_source = version, 'assigned'
+        if self.curriculum is None:
+            self.curriculum, self.curriculum_source = curriculum_service.resolve_student_curriculum(
+                self.student_user_id, self.program.program_id)
         if self.curriculum is None:
             raise RegformError(f"No curriculum applies to this student: assign one, or set a default curriculum for "
                                f"{self.program.program_code or self.program.program_id}.")
@@ -644,7 +666,12 @@ def create_form(applicant_id, term_id, actor):
 
 
 def context_for(form):
-    return Context(form.applicant_id, form.academic_term_id)
+    """Context for an EXISTING form. The form's own program, level, semester and curriculum
+    win over whatever the application/assignment says today: a prepared form must stay
+    editable/finalizable even after the student's records changed."""
+    return Context(form.applicant_id, form.academic_term_id,
+                   curriculum_version_id=form.curriculum_version_id, year_level=form.year_level,
+                   semester=form.semester, program_id=form.program_id)
 
 
 def set_classification(form_id, actor, classification, reason):

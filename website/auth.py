@@ -5162,7 +5162,7 @@ def admin_enrollment_review_page(applicant_id):
         cursor.execute("""
             SELECT a.*, p.program_id
             FROM applicants a
-            LEFT JOIN programs p ON a.program_choice = p.title
+            LEFT JOIN programs p ON TRIM(a.program_choice) = TRIM(p.title)
             WHERE a.applicant_id = %s
         """, (applicant_id,))
         application = cursor.fetchone()
@@ -5219,6 +5219,7 @@ def admin_enrollment_review_page(applicant_id):
 
         # Phase 3: this term's registration form (REGFORM), if any
         regform = None
+        regform_ready, assigned_curriculum = None, None
         if selected_term_id and application.get('student_user_id'):
             cursor.execute("""
                 SELECT id, status, classification, total_units, max_units,
@@ -5226,6 +5227,30 @@ def admin_enrollment_review_page(applicant_id):
                 FROM registration_forms WHERE student_user_id = %s AND academic_term_id = %s
             """, (application['student_user_id'], selected_term_id))
             regform = cursor.fetchone()
+            if regform is None:
+                # 2026-12: say exactly WHY the form cannot be prepared yet instead of
+                # always sending the registrar to the curriculum page.
+                try:
+                    from website.registration import service as reg_service
+                    _rctx = reg_service.Context(application['applicant_id'], selected_term_id)
+                    regform_ready = {'ok': True, 'curriculum': _rctx.curriculum.name,
+                                     'curriculum_source': _rctx.curriculum_source}
+                except Exception as reg_err:
+                    msg = ' '.join(getattr(reg_err, 'messages', []) or [str(reg_err)])
+                    low = msg.lower()
+                    kind = 'year_level' if 'year level' in low else ('curriculum' if 'curriculum' in low else 'other')
+                    regform_ready = {'ok': False, 'message': msg, 'kind': kind}
+                # Show the assignment the student already has, even when something else
+                # (e.g. a missing year level) blocks preparing the form.
+                if application.get('program_id'):
+                    try:
+                        from website.curriculum import service as curriculum_service
+                        _cv, _src = curriculum_service.resolve_student_curriculum(
+                            application['student_user_id'], application['program_id'])
+                        if _cv is not None:
+                            assigned_curriculum = {'name': _cv.name, 'source': _src}
+                    except Exception:
+                        pass
 
         # Phase 4: term balance and payment-policy status for the registrar
         term_summary, policy_ok, policy_why = None, None, None
@@ -5366,6 +5391,7 @@ def admin_enrollment_review_page(applicant_id):
                                enrollment_record=enrollment_record,
                                accounting_hint=accounting_hint,
                                regform=regform,
+                               regform_ready=regform_ready, assigned_curriculum=assigned_curriculum,
                                term_summary=term_summary, policy_ok=policy_ok, policy_why=policy_why,
                                cl=checklist_state, is_active_term=is_active_term, user_role=session.get('user_role'),
                                override=_override_view(checklist_state, is_active_term),
@@ -5445,7 +5471,10 @@ def _check_in_json(applicant_id, term_id, manual_section_id=None):
     msg = f"{res['name']} is checked in and officially enrolled. Control No. {res['control_number']}."
     if res['new_id']:
         msg += f" New ID: {res['new_id']} assigned."
-    return jsonify({"success": True, "message": msg + res['fee_note'], "reload": True})
+    out = {"success": True, "message": msg + res['fee_note'], "reload": True}
+    if res.get('form_id'):
+        out['redirect'] = url_for('registration.print_form', form_id=res['form_id'])
+    return jsonify(out)
 
 
 @auth.route('/admin/enrollment/<int:applicant_id>/action', methods=['POST'])

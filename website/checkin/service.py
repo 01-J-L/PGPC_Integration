@@ -630,6 +630,7 @@ def check_in(actor, applicant_id, term_id=None, manual_section_id=None, override
                                                         'at': datetime.now()})
     return {'checkin': ci, 'new_id': new_id, 'fee_note': fee_note, 'email': a.email_address, 'control_number': cn.number,
             'name': '%s %s' % (a.first_name, a.last_name), 'applicant_id': a.applicant_id,
+            'form_id': form.id if form is not None else None,
             'override': incomplete is not None}
 
 
