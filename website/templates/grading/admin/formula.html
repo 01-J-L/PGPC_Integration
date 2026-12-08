@@ -35,6 +35,12 @@
             <div class="overflow-x-auto"><table class="text-sm"><thead><tr><th class="p-2"></th>{% for _, l in F.PARTS %}<th class="p-2 text-left">{{ l }}</th>{% endfor %}<th class="p-2 text-left">Total</th></tr></thead>
             <tbody>{% for key, label, _ in F.PERIODS %}<tr data-group><th class="p-2 text-left">{{ label }}</th>
                 {% for part, pl in F.PARTS %}<td class="p-1"><input type="number" step="0.01" min="0" max="100" required name="{{ key }}_{{ part }}" aria-label="{{ label }} {{ pl }} percent" value="{{ '%g'|format(d.components[key][part]) }}" class="{{ inp }} w-20"></td>{% endfor %}<td class="p-2 font-semibold" data-total></td></tr>{% endfor %}</tbody></table></div>
+            <div class="mt-4 text-sm" id="bases"><h3 class="font-semibold">Base (what a score of 0 is worth)</h3>
+                <p class="text-xs text-gray-500 dark:text-slate-400 mb-1">40 = 40-based: score / perfect score x 60 + 40. 0 = the plain percentage. The sheet of the school uses 40 for quiz, activity and exam, and 0 for recitation.</p>
+                <div class="flex flex-wrap gap-3">{% for part, pl in F.PARTS %}<label>{{ pl }} <input type="number" step="0.01" min="0" max="90" required name="base_{{ part }}" value="{{ '%g'|format(F.base_of(d, part)) }}" class="{{ inp }} w-20"></label>{% endfor %}</div>
+                <label class="block mt-3">An exact half is rounded <select name="rounding" class="{{ inp }}">{% for k, l in F.ROUNDINGS %}<option value="{{ k }}" {{ 'selected' if (d.rounding or 'half_even') == k }}>{{ l }}</option>{% endfor %}</select></label>
+                {% if can_edit %}<button type="button" id="presetBtn" class="mt-3 min-h-[44px] px-4 border border-gray-300 dark:border-slate-600 rounded-lg">Fill in the school's default (40-based)</button>{% endif %}
+            </div>
             <div class="grid sm:grid-cols-2 gap-4 mt-4 text-sm">
                 <div data-group><h3 class="font-semibold">Midterm standing (%)</h3>
                     <label>Prelim <input type="number" step="0.01" min="0" max="100" required name="standing_prelim" value="{{ '%g'|format(d.standing.prelim) }}" class="{{ inp }} w-20"></label>
@@ -99,6 +105,16 @@
     form.addEventListener('input', changed);
     tbody.addEventListener('click', function (e) { if (e.target.closest('[data-del]')) { e.target.closest('tr').remove(); changed(); } });
     document.getElementById('addRow').addEventListener('click', function () { var r = tbody.rows[0].cloneNode(true); r.querySelectorAll('input').forEach(function (i) { i.value = ''; }); r.querySelector('[data-to]').textContent = ''; tbody.appendChild(r); r.querySelector('input').focus(); });
+    document.getElementById('presetBtn').addEventListener('click', function () {
+        var p = {{ preset|tojson }}, set = function (n, v) { form.elements[n].value = v; };
+        Object.keys(p.components).forEach(function (k) { Object.keys(p.components[k]).forEach(function (x) { set(k + '_' + x, p.components[k][x]); }); });
+        Object.keys(p.base).forEach(function (k) { set('base_' + k, p.base[k]); });
+        set('standing_prelim', p.standing.prelim); set('standing_midterm', p.standing.midterm); set('final_standing', p.final.standing); set('final_finals', p.final.finals); set('rounding', p.rounding);
+        while (tbody.rows.length > p.scale.length) tbody.deleteRow(-1);
+        while (tbody.rows.length < p.scale.length) tbody.appendChild(tbody.rows[0].cloneNode(true));
+        p.scale.forEach(function (r, i) { tbody.rows[i].querySelector('[name=scale_from]').value = r[0]; tbody.rows[i].querySelector('[name=scale_point]').value = r[1].toFixed(2); });
+        changed();
+    });
     document.getElementById('impactBtn').addEventListener('click', function () { ask(true); });
     changed();
 })();

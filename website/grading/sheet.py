@@ -5,7 +5,8 @@ Recitation, Activity 1-5), the exam and the results. `write()` draws it; the Tem
 or without scores. Every computed cell is a real Excel formula built from the formula VERSION of the class (weights and scale
 are data, website/grading/formula.py), so the file shows the result the server will store.
 
-Rounding. Python's round() sends an exact .5 to the even number (74.5 -> 74, 75.5 -> 76); Excel's ROUND() does not. The sheet
+Rounding. A formula says how an exact half is rounded. 'half_up' (the default since 2026-12-J) is Excel's own ROUND(). For older
+versions ('half_even'): Python's round() sends an exact .5 to the even number (74.5 -> 74, 75.5 -> 76); Excel's ROUND() does not. The sheet
 does not use ROUND(): `half_even()` writes the same rule with INT and MOD, and works on the same unrounded value (five hidden
 columns at the right), added in the same order as formula.period_grade(). tests/test_2026_12_i_excel.py recalculates the file
 with LibreOffice and compares it with the server over a grid that includes every exact half.
@@ -20,7 +21,9 @@ downloaded, and an older version of the program can read this file too.
 """
 
 import hashlib
+import io
 import json
+import re
 import zipfile
 
 from website.grading import classes as C, formula as F
@@ -105,6 +108,11 @@ def half_even(x):
     return 'INT(%s)+IF((2*(%s-INT(%s)))^64>1,1,IF((2*(%s-INT(%s)))^64<1,0,MOD(INT(%s),2)))' % ((x,) * 6)
 
 
+def rounding(definition, x):
+    """formula.rounded() in Excel."""
+    return 'ROUND(ROUND(%s,9),0)' % x if definition.get('rounding') == 'half_up' else half_even(x)
+
+
 def _scale(definition, ref):
     out = _num(definition['scale'][-1][1])
     for start, point in reversed(definition['scale'][:-1]):
@@ -118,15 +126,16 @@ def formulas(definition, row, first, last):
     top = lambda key: '%s$%d' % (BY_KEY[key].letter, ROW_MAX)
     out = {}
 
-    def pct(raw, perfect):
-        return 'IF(%s>0,N(%s)/%s*100,0)' % (top(perfect), at(raw), top(perfect))
+    def pct(part, raw, perfect):
+        b = F.base_of(definition, part)
+        base = '*(%s/100)+%s' % (_num(100 - b), _num(b)) if b else ''
+        return 'IF(%s>0,N(%s)/%s*100%s,0)' % (top(perfect), at(raw), top(perfect), base)
     for period, _, t in F.PERIODS:
         for kind, n in (('quiz', 'q'), ('act', 'act')):
             out['%s_%s_total' % (t, kind)] = '+'.join('N(%s)' % at('%s_%s%d' % (t, n, i)) for i in range(1, 6))
-        parts = {'quiz': pct(t + '_quiz_total', t + '_quiz_total'), 'recitation': pct(t + '_recit', t + '_recit'),
-                 'activity': pct(t + '_act_total', t + '_act_total'), 'exam': pct(t + '_exam', t + '_exam')}
+        parts = {p: pct(p, t + k, t + k) for p, k in (('quiz', '_quiz_total'), ('recitation', '_recit'), ('activity', '_act_total'), ('exam', '_exam'))}
         for part, key in (('quiz', 'quiz'), ('activity', 'act'), ('exam', 'exam')):
-            out['%s_%s_pct' % (t, key)] = half_even(parts[part])
+            out['%s_%s_pct' % (t, key)] = rounding(definition, parts[part])
         w = definition['components'][period]
         grade = {'p': 'prelim_grade', 'm': 'midterm_grade', 'f': 'final_term_grade'}[t]
         out['x_' + grade] = '+'.join('(%s*(%s/100))' % (parts[k], _num(w[k])) for k in ('quiz', 'recitation', 'activity', 'exam'))
@@ -135,7 +144,7 @@ def formulas(definition, row, first, last):
     out['x_final_grade'] = '(%s*(%s/100))+(%s*(%s/100))' % (at('midterm_standing'), _num(f['standing']), at('final_term_grade'), _num(f['finals']))
     for key, point in (('prelim_grade', 'prelim_point'), ('midterm_grade', 'midterm_point'), ('midterm_standing', 'standing_point'),
                        ('final_term_grade', 'finals_point'), ('final_grade', 'final_grade_point')):
-        out[key] = half_even(at('x_' + key))
+        out[key] = rounding(definition, at('x_' + key))
         out[point] = _scale(definition, at(key))
     c = BY_KEY['final_grade'].letter
     out['rank'] = 'IF(%s>0,RANK(%s,%s$%d:%s$%d),"")' % (at('final_grade'), at('final_grade'), c, first, c, last)
@@ -168,11 +177,112 @@ def headers(definition):
     return out
 
 
+SHOWN = 3                                                     # quizzes and activities the screen always shows
+
+
+def shown_columns(cls, recs, quizzes=None, activities=None):
+    """(quizzes, activities) to show, 3 to 5: what the teacher has on the screen, and never fewer than are in use."""
+    out = []
+    for kind, asked in (('q', quizzes), ('act', activities)):
+        n = max(SHOWN, min(5, asked or 0))
+        for i in range(n + 1, 6):
+            fields = ['%s_%s%d' % (t, kind, i) for _, _, t in F.PERIODS]
+            if any(cls.maxes.get(C.MAX_OF[f]) for f in fields) or any(getattr(g, f) for g in recs.values() for f in fields):
+                n = i
+        out.append(n)
+    return tuple(out)
+
+
+def unused(key, shown):
+    """Is this score column beyond the quizzes / activities shown?"""
+    m = re.fullmatch(r'[pmf]_(q|act)(\d)', key)
+    return bool(m) and int(m[2]) > shown[0 if m[1] == 'q' else 1]
+
+
+class _Blank:
+    """A student without a record: every score is empty."""
+
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        return 0 if name.endswith('_total') else None
+
+
+def row_values(definition, cls, grade):
+    """{column key: number} of every computed column except the rank: what the formulas give, for the file, the screen and print."""
+    g = grade if grade is not None else _Blank()
+    parts, out = F.parts_of(cls, g), {}
+    for period, _, t in F.PERIODS:
+        out[t + '_quiz_total'], out[t + '_act_total'] = getattr(g, t + '_quiz_total'), getattr(g, t + '_act_total')
+        eq = {k: F.transmute(definition, k, v) for (k, _), v in zip(F.PARTS, parts[period])}
+        out[t + '_quiz_pct'], out[t + '_act_pct'], out[t + '_exam_pct'] = (F.rounded(definition, eq[k]) for k in ('quiz', 'activity', 'exam'))
+        w = definition['components'][period]
+        out['x_' + {'p': 'prelim_grade', 'm': 'midterm_grade', 'f': 'final_term_grade'}[t]] = sum(eq[k] * (w[k] / 100) for k, _ in F.PARTS)
+    r = F.compute(definition, parts)
+    s, f = definition['standing'], definition['final']
+    out['x_midterm_standing'] = r['prelim_grade'] * (s['prelim'] / 100) + r['midterm_grade'] * (s['midterm'] / 100)
+    out['x_final_grade'] = r['midterm_standing'] * (f['standing'] / 100) + r['final_term_grade'] * (f['finals'] / 100)
+    out.update(r)
+    for key, point in (('prelim_grade', 'prelim_point'), ('midterm_grade', 'midterm_point'), ('midterm_standing', 'standing_point'),
+                       ('final_term_grade', 'finals_point')):
+        out[point] = F.grade_point(definition, r[key])
+    return out
+
+
+def screen_values(definition, cls, grade):
+    """row_values() for the screen and the printed record: a result that is stored is shown as it is stored."""
+    out = row_values(definition, cls, grade)
+    for key, point in (('prelim_grade', 'prelim_point'), ('midterm_grade', 'midterm_point'), ('midterm_standing', 'standing_point'),
+                       ('final_term_grade', 'finals_point'), ('final_grade', 'final_grade_point')):
+        stored = getattr(grade, key) if grade is not None else None
+        if stored is not None:
+            out[key], out[point] = int(stored), F.grade_point(definition, int(stored))
+    if grade is not None and grade.final_grade_point is not None:
+        out['final_grade_point'] = grade.final_grade_point
+    return out
+
+
+def printed_columns(definition, shown):
+    """(columns, heading rows) of the printed class record: the visible columns, and each heading with its width in columns."""
+    cols = [c for c in LAYOUT if c.kind in ('score', 'calc') and not unused(c.key, shown)]
+    heads = {ROW_GROUP: [], ROW_PART: [], ROW_PCT: []}
+    for row, a, b, text, style in headers(definition):
+        heads[row].append({'text': text, 'style': style or '', 'span': sum(1 for c in cols if BY_KEY[a].index <= c.index <= BY_KEY[b].index),
+                           'at': BY_KEY[a].index})
+    for c in cols:
+        if c.period is None:
+            heads[ROW_GROUP].append({'text': c.label, 'style': c.style or 'tall', 'span': 1, 'at': c.index, 'tall': True})
+    return cols, [sorted(heads[r], key=lambda h: h['at']) for r in (ROW_GROUP, ROW_PART, ROW_PCT)]
+
+
+def _rank(values):
+    """{key: rank} of {key: final grade}; equal grades share a rank, a grade of 0 has none (as RANK in the file)."""
+    order = sorted((v for v in values.values() if v > 0), reverse=True)
+    return {k: order.index(v) + 1 for k, v in values.items() if v > 0}
+
+
+def with_results(data, results):
+    """openpyxl writes a formula without its result, and a viewer that does not calculate (Protected View, a phone, a mail preview)
+    then shows empty cells. Put the result of each formula next to it. results: {cell: number or ''}."""
+    path, out = 'xl/worksheets/sheet1.xml', io.BytesIO()
+
+    def fill(m):
+        v = results.get(m[1])
+        if v is None:
+            return m[0]
+        return '<c r="%s"%s%s>%s<v>%s</v></c>' % (m[1], m[2], ' t="str"' if v == '' else '', m[3], v if v == '' else repr(v))
+    with zipfile.ZipFile(io.BytesIO(data)) as a, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as b:
+        for item in a.infolist():
+            raw = a.read(item)
+            if item.filename == path:
+                raw = re.sub(r'<c r="([A-Z]+\d+)"((?: s="\d+")?)>(<f>[^<]*</f>)<v ?/?>(?:</v>)?</c>', fill, raw.decode('utf-8')).encode('utf-8')
+            b.writestr(item, raw)
+    return out.getvalue()
+
+
 def ranks(recs, students):
     """{student id: rank} by the final grade; a student without a grade has none. Equal grades share a rank (as RANK does)."""
-    score = {s.applicant_id: (recs[s.applicant_id].final_grade or 0) for s in students if s.applicant_id in recs}
-    values = sorted((v for v in score.values() if v > 0), reverse=True)
-    return {k: values.index(v) + 1 for k, v in score.items() if v > 0}
+    return _rank({s.applicant_id: (recs[s.applicant_id].final_grade or 0) for s in students if s.applicant_id in recs})
 
 
 def expected(definition, plan):
@@ -226,11 +336,34 @@ _COLOURS = {'prelim': ('FCA5A5', '7F1D1D'), 'midterm': ('93C5FD', '1E3A8A'), 'fi
             'max_calc': ('E5E7EB', 'DC2626'), 'label': ('FEF3C7', '78350F')}
 
 
-def write(wb, cls, students, recs, version, include_scores):
+def write(cls, students, recs, version, include_scores, shown=(5, 5)):
+    """The .xlsx of the class record, as bytes. shown: how many quizzes and activities are visible; the others stay in the file as
+    hidden columns, so every file has the same cells for the import and the check."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    cells, rows = _draw(wb, cls, students, recs, version, include_scores, shown)
+    results, finals = {}, {}
+    for r, who in rows:
+        if who:
+            got = row_values(version.definition, cls, recs.get(who) if include_scores else None)
+            finals[r] = got['final_grade']
+            results.update({'%s%d' % (BY_KEY[k].letter, r): v for k, v in got.items()})
+    rank = _rank(finals)
+    results.update({'%s%d' % (BY_KEY['rank'].letter, r): rank.get(r, '') for r in finals})
+    for _, _, t in F.PERIODS:
+        for kind, total in (('quiz', '_total_max_q'), ('act', '_total_max_a')):
+            results['%s%d' % (BY_KEY['%s_%s_total' % (t, kind)].letter, ROW_MAX)] = getattr(cls, t + total)
+    out = io.BytesIO()
+    wb.save(out)
+    return with_results(out.getvalue(), results)
+
+
+def _draw(wb, cls, students, recs, version, include_scores, shown):
     """Draw the class record on wb.active and add the signed hidden sheet."""
     from copy import copy
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
     from openpyxl.worksheet.cell_range import CellRange
+    from openpyxl.worksheet.properties import PageSetupProperties
     from openpyxl.worksheet.datavalidation import DataValidation
     ws = wb.active
     ws.title = 'Grades'
@@ -292,6 +425,7 @@ def write(wb, cls, students, recs, version, include_scores):
             merge(ROW_GROUP, c.index, ROW_LABEL, c.index)
         else:
             styled(ws.cell(row=ROW_LABEL, column=c.index, value=c.label), None, True, vertical=len(c.label) > 3)
+        ws.column_dimensions[c.letter].hidden = unused(c.key, shown)
         ws.column_dimensions[c.letter].width = 16 if c.key == 'id' else 34 if c.key == 'name' else 9 if c.style else 6.5
     maxes = perfect_row()
     for c in LAYOUT:
@@ -338,6 +472,11 @@ def write(wb, cls, students, recs, version, include_scores):
         m.cell(row=i // 30000 + 1, column=1, value=raw[i:i + 30000])
     m.protection.sheet = True
     wb.calculation.fullCalcOnLoad = True
+    ws.page_setup.orientation, ws.page_setup.paperSize, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 'landscape', 5, 1, 0     # legal
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.print_title_rows = '%d:%d' % (ROW_GROUP, ROW_MAX)
+    ws.page_margins.left = ws.page_margins.right = 0.25
+    return cells, rows
 
 
 def _clean(text):

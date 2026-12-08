@@ -85,6 +85,11 @@ def _rebuild_database():
     from website.schema_migrations import apply_all
     conn = _raw_conn(DB_NAME)
     apply_all(conn, log=lambda *_: None)
+    # 2026-12-J: the default is the 40-based formula (migration 0041). The older tests state their numbers for version 1;
+    # tests/test_2026_12_j_default_formula.py brings the default back for its own tests.
+    c = conn.cursor()
+    c.execute("DELETE FROM grading_formulas WHERE created_by = 'migration 0041'")
+    conn.commit()
     conn.close()
 
 
@@ -162,7 +167,7 @@ def _no_tuition_rates_leak(request):
 def _close_round_h_students(request):
     """2026-12-H: the new test files create hundreds of students. They are closed at the end of their file, so older tests
     that look for "their" student on page 1 of a staff list still find it."""
-    if not request.module.__name__.startswith(('test_2026_12_h_', 'test_2026_12_i_')):
+    if not request.module.__name__.startswith(('test_2026_12_h_', 'test_2026_12_i_', 'test_2026_12_j_')):
         yield
         return
     d = DB()

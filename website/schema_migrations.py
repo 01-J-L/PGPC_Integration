@@ -20,6 +20,8 @@ a warning when migrations are pending.
 
 import datetime
 
+from website.grading import default_formula as _formula_40
+
 # A migration has either `steps`, a list of (check_sql, check_params, apply_sql)
 # where `check_sql` returns a row when the step is ALREADY done, or `build`, a
 # function that inspects the live schema and returns only the SQL still needed.
@@ -344,6 +346,11 @@ def formula_seed_sql():
 
 def _create_and_seed_formulas(cur):
     return _create_model_tables(['grading_formulas'])(cur) + [formula_seed_sql()]
+
+
+def _default_formula_40(cur):
+    """The table first: the recalculation reads the live data and needs it only when it is written."""
+    return _create_model_tables(['formula_default_changes'])(cur) + _formula_40.build(cur)
 
 
 MIGRATIONS = [
@@ -797,6 +804,16 @@ MIGRATIONS = [
         'build': _create_model_tables(['grading_formula_overrides', 'submission_formula_overrides']),
         'rollback_guard': "SELECT (SELECT COUNT(*) FROM grading_formula_overrides) + (SELECT COUNT(*) FROM submission_formula_overrides)",
         'rollback': ["DROP TABLE IF EXISTS `submission_formula_overrides`", "DROP TABLE IF EXISTS `grading_formula_overrides`"],
+    },
+    {
+        'id': '0041_default_formula_40_based',
+        'description': ("2026-12-J: the school's 40-based grading sheet becomes the default formula from the current term (a new version). "
+                        "Results of draft classes of that term are recalculated, old values kept in formula_default_changes. Scores, "
+                        "submitted classes, earlier terms and own formulas are not changed."),
+        'build': _default_formula_40,
+        'adds_rows': ['grading_formulas'],
+        'rollback_guard': _formula_40.GUARD,
+        'rollback': _formula_40.ROLLBACK + ["DROP TABLE IF EXISTS `formula_default_changes`"],
     },
 ]
 

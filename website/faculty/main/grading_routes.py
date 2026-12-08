@@ -128,12 +128,14 @@ def grading_grade_management():
     may = W.decision(term.id, current_user.id, at) if use_window else {'ok': False, 'reason': None, 'until': None, 'extended': False}
     version = W.version_of(cls, sub) if cls is not None else F.for_term(term, grading_faculty_id())
     unlinked = C.unlinked_count(grading_faculty_id()) if not past else 0
+    values = {s.applicant_id: S.screen_values(version.definition, cls, recs.get(s.applicant_id)) for s in students}
+    shown = _shown(cls, recs) if cls is not None else (S.SHOWN, S.SHOWN)
     return render_template(
         'grading/faculty/grade_management.html', title='Grade Management', active_nav='grades', assignments=classes,
         selected_assignment=cls, students=students, grades_dict=recs, term=term, past=past, submission=sub, submitted=submitted,
         locked=past or submitted, use_window=use_window, may=may, left=W.time_left(may['until'], at) if may['ok'] else None,
         old_terms=[t for t in C.terms_with_records(grading_faculty_id()) if not C.has_id(term) or past or t.id != term.id],
-        rank=S.ranks(recs, students), unlinked=unlinked, score=_score_text, point_of=lambda s: '%.2f' % F.grade_point(version.definition, s),
+        rank=S.ranks(recs, students), values=values, shown=shown, version=version, base=F.base_text(version.definition), unlinked=unlinked, score=_score_text, point_of=lambda s: '%.2f' % F.grade_point(version.definition, s),
         pct=lambda period, part: F.percent_label(version.definition['components'][period][part]))
 
 
@@ -187,6 +189,9 @@ def _save_scores():
     if request.form.get('action') == 'review' and W.enabled():
         return redirect(url_for('faculty_main.grading_submit_class', assignment_id=cls.assignment.id))
     flash('Draft saved. You can still change it.' if W.enabled() else 'Grades updated successfully.', 'success')
+    if request.form.get('after') in ('export', 'template', 'print', 'prelim', 'midterm', 'finals'):          # "save first, then export": the page goes on by itself
+        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=cls.assignment.id, after=request.form['after'],
+                                q=_int(request.form.get('q')), a=_int(request.form.get('a'))))
     return _back(cls)
 
 
@@ -297,22 +302,26 @@ def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
     return header_row
 
 
+def _shown(cls, recs):
+    """How many quizzes and activities the teacher has on the screen (?q=3&a=4), never fewer than are in use."""
+    return S.shown_columns(cls, recs, _int(request.args.get('q')), _int(request.args.get('a')))
+
+
 def _send_sheet(assignment_id, include_scores, prefix):
-    from openpyxl import Workbook
     from website import feature_flags
     cls, past = _own_class(assignment_id)
     if cls is None:
         return _back()
     students, recs = _open_class(cls, past)
-    wb = Workbook()
     if feature_flags.enabled(S.FLAG):
-        S.write(wb, cls, students, recs, W.version_of(cls, W.submission(cls)), include_scores)
+        output = io.BytesIO(S.write(cls, students, recs, W.version_of(cls, W.submission(cls)), include_scores, _shown(cls, recs)))
     else:
+        from openpyxl import Workbook
+        wb, output = Workbook(), io.BytesIO()
         wb.active.title = 'Grades'
         _grading_write_sheet(wb.active, cls, students, recs, include_scores)
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
+        wb.save(output)
+        output.seek(0)
     return send_file(output, as_attachment=True,
                      download_name=f'{prefix}_{cls.subject.subject_code}_{cls.section.name}.xlsx'.replace(' ', ''),
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -462,6 +471,30 @@ def grading_import_grades(assignment_id):
     if len(errors) > 10:
         flash(f'...and {len(errors) - 10} more issues.', 'warning')
     return _back(cls)
+
+
+@main.route("/grades/print_class_record/<int:assignment_id>")
+@login_required
+def grading_print_class_record(assignment_id):
+    """The class record on paper: a page of its own, without the menu and the input boxes of the screen."""
+    cls, past = _own_class(assignment_id)
+    if cls is None:
+        return _back()
+    students, recs = _open_class(cls, past)
+    version = W.version_of(cls, W.submission(cls))
+    cols, heads = S.printed_columns(version.definition, _shown(cls, recs))
+    values = {s.applicant_id: S.screen_values(version.definition, cls, recs.get(s.applicant_id)) for s in students}
+    rank = S.ranks(recs, students)
+
+    def cell(student, col):
+        if col.kind == 'score':
+            return _score_text(recs.get(student.applicant_id), col.key)
+        v = rank.get(student.applicant_id, '') if col.key == 'rank' else values[student.applicant_id][col.key]
+        return '%.2f' % v if col.key.endswith('point') else '%g' % v if v != '' else ''
+    top = dict(S.perfect_row(), **{t + k: getattr(cls, t + m) for _, _, t in F.PERIODS for k, m in (('_quiz_total', '_total_max_q'), ('_act_total', '_total_max_a'))})
+    perfect = lambda col: cls.maxes.get(C.MAX_OF[col.key]) or 0 if col.kind == 'score' else '%.1f' % top[col.key] if col.key.endswith('point') else top[col.key]
+    return render_template('grading/faculty/print_class_record.html', cls=cls, students=students, cols=cols, heads=heads, cell=cell, perfect=perfect,
+                           version=version, base=F.base_text(version.definition), printed=W.now())
 
 
 @main.route("/grades/print_report/<int:assignment_id>/<report_type>")
@@ -651,7 +684,7 @@ def grading_formula():
     return render_template('grading/admin/formula.html', title='Grading Formula', current=current, F=F, term=term,
                            versions=F.overrides().get(teacher.id, []) if teacher is not None and (manage or current.override_id) else F.versions(),
                            teacher=teacher, people=people, with_own=with_own, manage=manage,
-                           starts=starts, can_edit=permissions.can('formula.manage') and feature_flags.enabled('h8_grading_formula')
+                           starts=starts, preset=F.PGPC40, can_edit=permissions.can('formula.manage') and feature_flags.enabled('h8_grading_formula')
                            and migration_applied('0036_grading_formulas') and C.tied())
 
 

@@ -261,6 +261,19 @@ Report and deployment steps: `docs/REPORT_2026-12_I.md`.
 | Do the copies of the academic term agree? | `python scripts/check_terms.py` (`--repair` copies the active term again; moves no student) |
 | Run every test | `DB_NAME=pgpc_test python scripts/run_all_tests.py` |
 
+## 10e. Round 2026-12-J - migration 0041
+
+Report and deployment steps: `docs/REPORT_2026-12_J.md`.
+
+| Migration | What it does |
+|---|---|
+| `0041_default_formula_40_based` | The school's 40-based formula becomes the default from the current term. Recalculates draft results of that term. |
+
+| Question | Where to look |
+|---|---|
+| What was a draft result before 0041? | `formula_default_changes` (old and new results per `grade_id`) |
+| Going back to older code? | Roll back 0041 first: older code ignores the base |
+
 ## 11. 2026-11 audit, round 3 (no migration)
 
 - Copy the new code and restart. No database change.

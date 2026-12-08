@@ -14,6 +14,7 @@ so every caller that knows the class passes the teacher.
 """
 
 import json
+import math
 from decimal import Decimal, InvalidOperation
 
 PERIODS = (('prelim', 'Prelim', 'p'), ('midterm', 'Midterm', 'm'), ('finals', 'Finals', 'f'))
@@ -30,6 +31,19 @@ V1 = {
 }
 
 
+# The school's grading sheet (GRADING_SHEET_LECTURE_revised.xlsx): a quiz, activity or exam score is transmuted on a base of 40,
+# score / perfect * 60 + 40; the recitation is a rating of its own. Excel's ROUND: an exact half goes up.
+PGPC40 = {
+    'components': {k: {'quiz': 20, 'recitation': 20, 'activity': 10, 'exam': 50} for k in ('prelim', 'midterm', 'finals')},
+    'standing': {'prelim': 50, 'midterm': 50},
+    'final': {'standing': 60, 'finals': 40},
+    'scale': [[98, 1.00], [95, 1.25], [92, 1.50], [89, 1.75], [86, 2.00], [83, 2.25], [80, 2.50], [77, 2.75], [75, 3.00], [0, 5.00]],
+    'base': {'quiz': 40, 'recitation': 0, 'activity': 40, 'exam': 40},
+    'rounding': 'half_up',
+}
+ROUNDINGS = (('half_up', 'up, as in Excel (74.5 = 75)'), ('half_even', 'to the even number, as in version 1 (74.5 = 74)'))
+
+
 class FormulaError(Exception):
     def __init__(self, messages):
         self.messages = list(messages)
@@ -41,10 +55,28 @@ class FormulaError(Exception):
 # ---------------------------------------------------------------------------
 
 def equivalent(raw, perfect):
-    """Score as a percentage of the perfect score; 0 when there is no perfect score."""
+    """Score as a percentage of the perfect score; None when there is no perfect score (the part does not exist)."""
     if not perfect or perfect <= 0:
-        return 0
+        return None
     return (raw or 0) / perfect * 100
+
+
+def base_of(formula, part):
+    """What a score of 0 is worth in this part. A formula from before 2026-12-J has no base: 0."""
+    return (formula.get('base') or {}).get(part, 0)
+
+
+def transmute(formula, part, pct):
+    """A percentage on the base of the formula: base 40 -> pct * 60% + 40. A part without a perfect score stays 0."""
+    if pct is None:
+        return 0
+    b = base_of(formula, part)
+    return pct * ((100 - b) / 100) + b if b else pct
+
+
+def rounded(formula, value):
+    """A whole grade. 'half_up' = Excel's ROUND (the 9th decimal only removes the noise of binary numbers)."""
+    return math.floor(round(value, 9) + 0.5) if formula.get('rounding') == 'half_up' else round(value)
 
 
 def grade_point(formula, score):
@@ -57,17 +89,19 @@ def grade_point(formula, score):
 
 
 def period_grade(formula, period, quiz, recitation, activity, exam):
-    """Percentages (0..100) of the four parts -> rounded period grade."""
+    """Percentages (0..100, None = no perfect score) of the four parts -> rounded period grade."""
     w = formula['components'][period]
-    return round((quiz * (w['quiz'] / 100)) + (recitation * (w['recitation'] / 100))
+    quiz, recitation, activity, exam = (transmute(formula, k, v) for k, v in (
+        ('quiz', quiz), ('recitation', recitation), ('activity', activity), ('exam', exam)))
+    return rounded(formula, (quiz * (w['quiz'] / 100)) + (recitation * (w['recitation'] / 100))
                  + (activity * (w['activity'] / 100)) + (exam * (w['exam'] / 100)))
 
 
 def compute(formula, parts):
     """parts: {'prelim': (quiz, recitation, activity, exam), 'midterm': ..., 'finals': ...} as percentages."""
     p, m, f = (period_grade(formula, k, *parts[k]) for k in ('prelim', 'midterm', 'finals'))
-    standing = round((p * (formula['standing']['prelim'] / 100)) + (m * (formula['standing']['midterm'] / 100)))
-    final = round((standing * (formula['final']['standing'] / 100)) + (f * (formula['final']['finals'] / 100)))
+    standing = rounded(formula, (p * (formula['standing']['prelim'] / 100)) + (m * (formula['standing']['midterm'] / 100)))
+    final = rounded(formula, (standing * (formula['final']['standing'] / 100)) + (f * (formula['final']['finals'] / 100)))
     return {'prelim_grade': p, 'midterm_grade': m, 'final_term_grade': f, 'midterm_standing': standing,
             'final_grade': final, 'final_grade_point': grade_point(formula, final)}
 
@@ -91,6 +125,15 @@ def apply(formula, cls, grade):
             setattr(grade, k, v)
             changed = True
     return changed
+
+
+def base_text(formula):
+    """'Quiz, Activity, Exam: score / perfect x 60 + 40' for the screens; '' when nothing is transmuted."""
+    groups = {}
+    for part, label in PARTS:
+        if base_of(formula, part):
+            groups.setdefault(base_of(formula, part), []).append(label)
+    return '; '.join('%s: score / perfect x %g + %g' % (', '.join(v), 100 - b, b) for b, v in groups.items())
 
 
 def percent_label(value):
@@ -145,6 +188,12 @@ def parse(form):
     out = {'components': {key: group(key, PARTS, label) for key, label, _ in PERIODS},
            'standing': group('standing', (('prelim', 'Prelim'), ('midterm', 'Midterm')), 'Midterm standing'),
            'final': group('final', (('standing', 'Midterm standing'), ('finals', 'Finals')), 'Final grade')}
+    # a form without these fields (an older page) means: no base, the rounding of version 1
+    base = {k: _number(form.get('base_' + k) or 0, 'Base of %s' % label, errors, 0, 90) for k, label in PARTS}
+    out['base'] = {k: _plain(v) for k, v in base.items() if v is not None}
+    out['rounding'] = form.get('rounding') or 'half_even'
+    if out['rounding'] not in dict(ROUNDINGS):
+        errors.append('Choose how an exact half is rounded.')
     get = form.getlist if hasattr(form, 'getlist') else (lambda k: form.get(k) or [])
     rows = [(a, b) for a, b in zip(get('scale_from'), get('scale_point')) if str(a).strip() or str(b).strip()]
     scale = []
@@ -176,9 +225,14 @@ def same(a, b):
 
 
 def normalized(f):
-    return {'components': {p: {k: float(v) for k, v in w.items()} for p, w in f['components'].items()},
+    out = {'components': {p: {k: float(v) for k, v in w.items()} for p, w in f['components'].items()},
             'standing': {k: float(v) for k, v in f['standing'].items()}, 'final': {k: float(v) for k, v in f['final'].items()},
             'scale': [[int(a), float(b)] for a, b in f['scale']]}
+    if any((f.get('base') or {}).values()):                  # left out when not used: older versions keep their fingerprint
+        out['base'] = {k: float(f['base'].get(k) or 0) for k, _ in PARTS}
+    if f.get('rounding') == 'half_up':
+        out['rounding'] = 'half_up'
+    return out
 
 
 # ---------------------------------------------------------------------------

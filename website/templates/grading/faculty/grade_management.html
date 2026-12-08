@@ -23,6 +23,7 @@
     .grade-table tr.irregular-label td { background-color: #fef3c7; color: #78350f; font-weight: 800; letter-spacing: .08em; text-align: left; }
     .grade-table tr.irregular-label span { position: sticky; left: 12px; }
     .dark .grade-table tr.irregular-label td { background-color: #78350f; color: #fef3c7; }
+    @media print { .no-print, aside, body > div > div > header { display: none !important; } .table-wrapper { overflow: visible; } }
     .grade-pass { color: #059669; }
     .grade-fail { color: #dc2626; font-weight: 800; }
     thead tr th { position: relative; z-index: 10; }
@@ -103,11 +104,11 @@
                     Print ▾
                 </button>
                 <div class="dropdown-content">
-                    <a href="#" onclick="window.print(); return false;"><strong>📄 Class Record (Full)</strong></a>
+                    <a data-after="print" href="{{ url_for('faculty_main.grading_print_class_record', assignment_id=selected_assignment.id, term_id=(term.id if past else None)) }}"><strong>📄 Class Record (Full)</strong></a>
                     <hr>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='prelim') }}" target="_blank">📊 Prelim Report</a>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='midterm') }}" target="_blank">📊 Midterm Report</a>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='finals') }}" target="_blank">📊 Final Report</a>
+                    <a data-after="prelim" href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='prelim') }}">📊 Prelim Report</a>
+                    <a data-after="midterm" href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='midterm') }}">📊 Midterm Report</a>
+                    <a data-after="finals" href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='finals') }}">📊 Final Report</a>
                 </div>
             </div>
 
@@ -117,8 +118,8 @@
                     Excel ▾
                 </button>
                 <div class="dropdown-content">
-                    <a href="{{ url_for('faculty_main.grading_export_grades', assignment_id=selected_assignment.id, term_id=(term.id if past else None)) }}"><strong>📥 Export Grades</strong></a>
-                    <a href="{{ url_for('faculty_main.grading_grades_template', assignment_id=selected_assignment.id) }}">📄 Download Blank Template</a>
+                    <a data-after="export" href="{{ url_for('faculty_main.grading_export_grades', assignment_id=selected_assignment.id, term_id=(term.id if past else None)) }}"><strong>📥 Export Grades</strong></a>
+                    <a data-after="template" href="{{ url_for('faculty_main.grading_grades_template', assignment_id=selected_assignment.id) }}">📄 Download Blank Template</a>
                     {% if not locked %}<hr>
                     <a href="#" onclick="openImportModal(); return false;">📤 Import Grades</a>{% endif %}
                 </div>
@@ -146,6 +147,7 @@
             {% else %}<span data-window="closed" class="text-red-700 dark:text-red-400">{{ may.reason }}</span>{% endif %}
             {% endif %}
         {% elif submitted %}<span class="text-green-700 dark:text-green-400 font-semibold" data-state="submitted">Submitted. This class is locked.</span>{% endif %}
+        {% if selected_assignment %}<span id="formula-note">{{ version.label|capitalize }}{{ ' — ' ~ base if base }}</span>{% endif %}
         {% if unlinked %}<span class="text-amber-700 dark:text-amber-400">{{ unlinked }} older score row(s) of yours have no term yet, so they are not shown. Ask the administrator to assign the term (Grade Submission).</span>{% endif %}
     </div>
 
@@ -153,6 +155,7 @@
     <form method="POST" id="gradeForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="assignment_id" value="{{ selected_assignment.id }}">
+        <input type="hidden" name="after" value=""><input type="hidden" name="q" value=""><input type="hidden" name="a" value="">
         <fieldset {{ 'disabled' if locked }} class="min-w-0">
         
         <div class="bg-white dark:bg-slate-800 table-wrapper">
@@ -321,24 +324,7 @@
                     {% for student in students %}
                     {% set g = grades_dict.get(student.id) %}
                     
-                    {% set p_max_e_val = selected_assignment.p_max_exam or 0 %}
-                    {% set m_max_e_val = selected_assignment.m_max_exam or 0 %}
-                    {% set f_max_e_val = selected_assignment.f_max_exam or 0 %}
-
-                    <!-- AVE CALCS -->
-                    {% set p_ave_q = ((g.p_quiz_total / selected_assignment.p_total_max_q * 100))|round|int if (g and selected_assignment.p_total_max_q > 0) else 0 %}
-                    {% set p_ave_a = ((g.p_act_total / selected_assignment.p_total_max_a * 100))|round|int if (g and selected_assignment.p_total_max_a > 0) else 0 %}
-                    {% set p_eq_e = (((g.p_exam or 0) / p_max_e_val * 100))|round|int if (g and p_max_e_val > 0) else 0 %}
-
-                    {% set m_ave_q = ((g.m_quiz_total / selected_assignment.m_total_max_q * 100))|round|int if (g and selected_assignment.m_total_max_q > 0) else 0 %}
-                    {% set m_ave_a = ((g.m_act_total / selected_assignment.m_total_max_a * 100))|round|int if (g and selected_assignment.m_total_max_a > 0) else 0 %}
-                    {% set m_eq_e = (((g.m_exam or 0) / m_max_e_val * 100))|round|int if (g and m_max_e_val > 0) else 0 %}
-
-                    {% set f_ave_q = ((g.f_quiz_total / selected_assignment.f_total_max_q * 100))|round|int if (g and selected_assignment.f_total_max_q > 0) else 0 %}
-                    {% set f_ave_a = ((g.f_act_total / selected_assignment.f_total_max_a * 100))|round|int if (g and selected_assignment.f_total_max_a > 0) else 0 %}
-                    {% set f_eq_e = (((g.f_exam or 0) / f_max_e_val * 100))|round|int if (g and f_max_e_val > 0) else 0 %}
-                    
-
+                    {% set v = values[student.id] %}
                     {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="64" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
                     <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
                         <input type="hidden" name="student_id" value="{{ student.id }}">
@@ -350,20 +336,20 @@
                         <td><input type="number" name="p_q3_{{student.id}}" value="{{ score(g, 'p_q3') }}"></td>
                         <td class="col-q4 hidden-col"><input type="number" name="p_q4_{{student.id}}" value="{{ score(g, 'p_q4') }}"></td>
                         <td class="col-q5 hidden-col"><input type="number" name="p_q5_{{student.id}}" value="{{ score(g, 'p_q5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_quiz_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_q }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.p_quiz_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.p_quiz_pct }}</td>
                         <td><input type="number" name="p_recit_{{student.id}}" value="{{ score(g, 'p_recit') }}"></td>
                         <td><input type="number" name="p_act1_{{student.id}}" value="{{ score(g, 'p_act1') }}"></td>
                         <td><input type="number" name="p_act2_{{student.id}}" value="{{ score(g, 'p_act2') }}"></td>
                         <td><input type="number" name="p_act3_{{student.id}}" value="{{ score(g, 'p_act3') }}"></td>
                         <td class="col-a4 hidden-col"><input type="number" name="p_act4_{{student.id}}" value="{{ score(g, 'p_act4') }}"></td>
                         <td class="col-a5 hidden-col"><input type="number" name="p_act5_{{student.id}}" value="{{ score(g, 'p_act5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_act_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_a }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.p_act_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.p_act_pct }}</td>
                         <td><input type="number" name="p_exam_{{student.id}}" value="{{ score(g, 'p_exam') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_eq_e }}</td>
-                        <td class="col-blue">{{ g.prelim_grade|int if g and g.prelim_grade else 0 }}</td>
-                        <td class="col-blue">{{ point_of((g.prelim_grade or 0)|int if g else 0) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.p_exam_pct }}</td>
+                        <td class="col-blue">{{ v.prelim_grade }}</td>
+                        <td class="col-blue">{{ '%.2f'|format(v.prelim_point) }}</td>
 
                         <!-- MIDTERM DATA -->
                         <td><input type="number" name="m_q1_{{student.id}}" value="{{ score(g, 'm_q1') }}"></td>
@@ -371,22 +357,22 @@
                         <td><input type="number" name="m_q3_{{student.id}}" value="{{ score(g, 'm_q3') }}"></td>
                         <td class="col-q4 hidden-col"><input type="number" name="m_q4_{{student.id}}" value="{{ score(g, 'm_q4') }}"></td>
                         <td class="col-q5 hidden-col"><input type="number" name="m_q5_{{student.id}}" value="{{ score(g, 'm_q5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_quiz_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_q }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.m_quiz_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.m_quiz_pct }}</td>
                         <td><input type="number" name="m_recit_{{student.id}}" value="{{ score(g, 'm_recit') }}"></td>
                         <td><input type="number" name="m_act1_{{student.id}}" value="{{ score(g, 'm_act1') }}"></td>
                         <td><input type="number" name="m_act2_{{student.id}}" value="{{ score(g, 'm_act2') }}"></td>
                         <td><input type="number" name="m_act3_{{student.id}}" value="{{ score(g, 'm_act3') }}"></td>
                         <td class="col-a4 hidden-col"><input type="number" name="m_act4_{{student.id}}" value="{{ score(g, 'm_act4') }}"></td>
                         <td class="col-a5 hidden-col"><input type="number" name="m_act5_{{student.id}}" value="{{ score(g, 'm_act5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_act_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_a }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.m_act_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.m_act_pct }}</td>
                         <td><input type="number" name="m_exam_{{student.id}}" value="{{ score(g, 'm_exam') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_eq_e }}</td>
-                        <td class="col-green">{{ g.midterm_grade|int if g and g.midterm_grade else 0 }}</td>
-                        <td class="col-green">{{ point_of((g.midterm_grade or 0)|int if g else 0) }}</td>
-                        <td class="col-blue">{{ g.midterm_standing|int if g and g.midterm_standing else 0 }}</td>
-                        <td class="col-green">{{ point_of((g.midterm_standing or 0)|int if g else 0) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.m_exam_pct }}</td>
+                        <td class="col-green">{{ v.midterm_grade }}</td>
+                        <td class="col-green">{{ '%.2f'|format(v.midterm_point) }}</td>
+                        <td class="col-blue">{{ v.midterm_standing }}</td>
+                        <td class="col-green">{{ '%.2f'|format(v.standing_point) }}</td>
 
                         <!-- FINAL DATA -->
                         <td><input type="number" name="f_q1_{{student.id}}" value="{{ score(g, 'f_q1') }}"></td>
@@ -394,24 +380,24 @@
                         <td><input type="number" name="f_q3_{{student.id}}" value="{{ score(g, 'f_q3') }}"></td>
                         <td class="col-q4 hidden-col"><input type="number" name="f_q4_{{student.id}}" value="{{ score(g, 'f_q4') }}"></td>
                         <td class="col-q5 hidden-col"><input type="number" name="f_q5_{{student.id}}" value="{{ score(g, 'f_q5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_quiz_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_q }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.f_quiz_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.f_quiz_pct }}</td>
                         <td><input type="number" name="f_recit_{{student.id}}" value="{{ score(g, 'f_recit') }}"></td>
                         <td><input type="number" name="f_act1_{{student.id}}" value="{{ score(g, 'f_act1') }}"></td>
                         <td><input type="number" name="f_act2_{{student.id}}" value="{{ score(g, 'f_act2') }}"></td>
                         <td><input type="number" name="f_act3_{{student.id}}" value="{{ score(g, 'f_act3') }}"></td>
                         <td class="col-a4 hidden-col"><input type="number" name="f_act4_{{student.id}}" value="{{ score(g, 'f_act4') }}"></td>
                         <td class="col-a5 hidden-col"><input type="number" name="f_act5_{{student.id}}" value="{{ score(g, 'f_act5') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_act_total|int if g else 0 }}</td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_a }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ '%g'|format(v.f_act_total) }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.f_act_pct }}</td>
                         <td><input type="number" name="f_exam_{{student.id}}" value="{{ score(g, 'f_exam') }}"></td>
-                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_eq_e }}</td>
-                        <td class="col-blue">{{ g.final_term_grade|int if g and g.final_term_grade else 0 }}</td>
-                        <td class="col-blue">{{ point_of((g.final_term_grade or 0)|int if g else 0) }}</td>
-                        <td class="col-blue">{{ g.final_grade|int if g and g.final_grade else 0 }}</td>
+                        <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.f_exam_pct }}</td>
+                        <td class="col-blue">{{ v.final_term_grade }}</td>
+                        <td class="col-blue">{{ '%.2f'|format(v.finals_point) }}</td>
+                        <td class="col-blue">{{ v.final_grade }}</td>
                         
-                        <td class="col-green font-bold {{ 'grade-fail' if g and g.final_grade_point is not none and g.final_grade_point > 3.0 else 'grade-pass' }}">
-                            {{ "%.2f"|format(g.final_grade_point) if g and g.final_grade_point else '' }}
+                        <td class="col-green font-bold {{ 'grade-fail' if v.final_grade_point > 3.0 else 'grade-pass' }}">
+                            {{ "%.2f"|format(v.final_grade_point) }}
                         </td>
                         <td>{{ rank.get(student.id, '') }}</td>
                     </tr>
@@ -597,11 +583,9 @@
     document.addEventListener('DOMContentLoaded', function() {
         syncScoreLimits();
         // 2026-12-I (3.2): an added quiz / activity that is in use is shown when the page opens, as in the Excel file
-        ['col-q4', 'col-q5', 'col-a4', 'col-a5'].forEach(function(name, i, all) {
-            var used = function(n) {
-                return Array.prototype.some.call(document.querySelectorAll('td.' + n + ' input'), function(inp) { return inp.value !== '' && inp.value !== '0'; });
-            };
-            if (document.querySelector('.' + name) && (used(name) || (i % 2 === 0 && used(all[i + 1])))) showElements(name, 1);
+        var shown = {{ shown|list|tojson }};
+        [['col-q', shown[0]], ['col-a', shown[1]]].forEach(function(x) {
+            for (var i = 4; i <= x[1]; i++) if (document.querySelector('.' + x[0] + i)) showElements(x[0] + i, 1);
         });
         document.querySelectorAll('input[name^="p_max_"], input[name^="m_max_"], input[name^="f_max_"]').forEach(function(inp) {
             inp.addEventListener('input', syncScoreLimits);
@@ -653,4 +637,35 @@
         }
     });
 </script>
+
+{% if selected_assignment %}
+<!-- Export and print use the columns on the screen and the saved scores; unsaved scores are saved first -->
+<script>
+(function () {
+    var form = document.getElementById('gradeForm'), dirty = false;
+    form.addEventListener('input', function () { dirty = true; });
+    function count(type) { var n = 3; [4, 5].forEach(function (i) { var e = document.querySelector('th.' + type + i); if (e && getComputedStyle(e).display !== 'none') n = i; }); return n; }
+    function go(link) {
+        var u = new URL(link.href), what = link.dataset.after;
+        u.searchParams.set('q', count('col-q')); u.searchParams.set('a', count('col-a'));
+        if (what === 'export' || what === 'template') location.href = u; else if (!window.open(u, '_blank')) location.href = u;
+    }
+    document.querySelectorAll('[data-after]').forEach(function (link) {
+        link.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (!dirty) return go(link);
+            if (!confirm('You have scores that are not saved yet. Save them now and continue?')) return;
+            form.elements.after.value = link.dataset.after; form.elements.q.value = count('col-q'); form.elements.a.value = count('col-a');
+            form.requestSubmit();
+            form.elements.after.value = '';
+        });
+    });
+    var after = new URLSearchParams(location.search).get('after'), next = after && document.querySelector('[data-after="' + CSS.escape(after) + '"]');
+    if (next) window.addEventListener('load', function () {
+        var u = new URL(location.href); u.searchParams.delete('after'); history.replaceState(null, '', u);      // a reload does not do it again
+        go(next);
+    });
+})();
+</script>
+{% endif %}
 {% endblock content %}
