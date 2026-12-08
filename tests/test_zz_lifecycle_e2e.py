@@ -25,7 +25,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from conftest import DB, login_as, login_student, make_student, _uniq, _app
+from conftest import DB, login_as, login_student, make_student as _make_student, _uniq, _app
 
 TODAY = datetime.date.today().isoformat()
 CASH = 'Cash Lifecycle'
@@ -84,6 +84,18 @@ def tuition(key):
 
 S = {}          # state shared by the ordered steps of this module
 KEEP_TUITION_RATES = True       # the rates of test_01 / test_13 serve every later step (removed at the end)
+
+
+def make_student(db, program, **kwargs):
+    """Every student of this module gets the module curriculum explicitly (2026-12: the
+    program default is no longer assigned automatically)."""
+    st = _make_student(db, program, **kwargs)
+    if S.get('version'):
+        db.x("INSERT INTO student_curricula (student_user_id, curriculum_version_id, assigned_by, assigned_at) "
+             "SELECT %s, %s, 'test fixture', NOW() FROM DUAL "
+             "WHERE NOT EXISTS (SELECT 1 FROM student_curricula WHERE student_user_id=%s AND ended_at IS NULL)",
+             (st['student_user_id'], S['version'], st['student_user_id']))
+    return st
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -290,6 +302,7 @@ def world():
             service.add_subject(v.id, a, code + ' ' + c, 'Subject ' + c, str(u), y, s)
         service.activate_version(v.id, a, confirm_incomplete=True, note='lifecycle fixture')
         service.set_default_version(v.id, a)
+        vid = v.id
         sdb.session.commit()
         sdb.session.remove()
 
@@ -301,7 +314,7 @@ def world():
     db.x("UPDATE academic_terms SET is_active = (id = %s)", (terms['T1'],))
     # Only this program's students may be moved by "open term" in this module
     db.x("UPDATE applicants SET application_status='Dropped' WHERE application_status='Enrolled'")
-    S.update(code=code, pid=pid, title=title, sections=sections, legacy=legacy, terms=terms)
+    S.update(code=code, pid=pid, title=title, sections=sections, legacy=legacy, terms=terms, version=vid)
     yield
     db.x("DELETE FROM system_settings WHERE setting_key IN ('enrollment_payment_policy','enrollment_approval_min_payment',"
          "'enrollment_require_payment_verification')")

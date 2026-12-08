@@ -229,7 +229,9 @@ def test_2_5_layout_is_saved_even_when_the_table_was_empty(client, dbx):
 
 def test_2_7_release_all_lifts_program_withholds_of_that_term_only(app, client, dbx, world):
     from test_phase7_grade_visibility import add_grade, my_grades, AY, SEM, OLD_AY, OLD_SEM
-    s = student_in(dbx, world, section='1A')
+    # no curriculum assignment: this test is about release scoping and checks the legacy
+    # subject code, which a curriculum would officially rename.
+    s = student_in(dbx, world, section='1A', curriculum=False)
     code = add_grade(dbx, s, world)
     old = add_grade(dbx, s, world, ay=OLD_AY, sem=OLD_SEM, code='A 102')
     login_as(client, 'registrar', name='Reg One')

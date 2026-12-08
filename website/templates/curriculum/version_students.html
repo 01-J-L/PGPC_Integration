@@ -14,7 +14,7 @@
 <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-6 text-sm text-gray-600">
     {{ status_badge(v) }} &nbsp; Students of <strong>{{ v.program.program_code or v.program_id|upper }}</strong> (by their latest application).
     Assigning moves a student from their current curriculum to this one; the previous assignment is kept in history.
-    Students with no assignment use the program's default curriculum.
+    A student must be assigned here before a registration form can be prepared; the program default is not applied automatically.
 </div>
 
 <form method="GET" class="flex flex-wrap items-end gap-3 mb-4">

@@ -241,7 +241,7 @@ def set_default(version_id):
     try:
         v = service.set_default_version(version_id, _actor())
         db.session.commit()
-        flash(f"'{v.name}' is now the default curriculum for new {v.program.program_code or ''} students.", 'success')
+        flash(f"'{v.name}' is now the program default plan. Students are still assigned to a curriculum explicitly.", 'success')
     except CurriculumError as e:
         _fail(e)
     return redirect(url_for('curriculum.version_detail', version_id=version_id))

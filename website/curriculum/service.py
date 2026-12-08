@@ -274,7 +274,7 @@ def archive_version(version_id, actor, note=None):
 def set_default_version(version_id, actor):
     v = _lock_version(version_id)
     if v.status != 'active':
-        raise CurriculumError('Only an active curriculum can be the default for new students.')
+        raise CurriculumError('Only an active curriculum can be the program default.')
     others = CurriculumVersion.query.filter(CurriculumVersion.program_id == v.program_id,
                                             CurriculumVersion.id != v.id,
                                             CurriculumVersion.is_default_for_new.is_(True)).with_for_update().all()
@@ -531,13 +531,16 @@ def current_assignment(student_user_id):
             .order_by(StudentCurriculum.id.desc()).first())
 
 
-def resolve_student_curriculum(student_user_id, program_id):
-    """The curriculum a student follows: their explicit assignment when it is for
-    the given program, otherwise the program's default curriculum for new students.
+def resolve_student_curriculum(student_user_id, program_id, allow_default=False):
+    """The curriculum a student follows: ONLY their explicit assignment for the given
+    program. The program's default curriculum is not used automatically; a caller that
+    really wants it must ask with ``allow_default=True``.
     Returns (version or None, 'assigned' | 'default' | None)."""
     a = current_assignment(student_user_id)
     if a and a.version and a.version.program_id == program_id:
         return a.version, 'assigned'
+    if not allow_default:
+        return None, None
     d = CurriculumVersion.query.filter_by(program_id=program_id, status='active', is_default_for_new=True).first()
     return (d, 'default') if d else (None, None)
 

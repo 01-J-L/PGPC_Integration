@@ -260,7 +260,10 @@ def test_default_version_and_resolver(ctx, dbx, program):
     ctx.session.commit()
     assert dbx.one("SELECT COUNT(*) n FROM curriculum_versions WHERE program_id=%s AND is_default_for_new=1", (pid,))['n'] == 1
     newbie, old = make_student(dbx, program), make_student(dbx, program)
-    assert service.resolve_student_curriculum(newbie['student_user_id'], pid) == (ctx.session.get(type(v2), v2.id), 'default')
+    # 2026-12: the program default is NOT applied automatically; it is only returned on request.
+    assert service.resolve_student_curriculum(newbie['student_user_id'], pid) == (None, None)
+    assert service.resolve_student_curriculum(newbie['student_user_id'], pid, allow_default=True) == \
+        (ctx.session.get(type(v2), v2.id), 'default')
     service.assign_students(v1.id, [old['student_user_id']], actor())
     ctx.session.commit()
     version, how = service.resolve_student_curriculum(old['student_user_id'], pid)

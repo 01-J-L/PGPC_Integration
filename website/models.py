@@ -253,7 +253,8 @@ class CurriculumVersion(db.Model):
     effective_academic_year = db.Column(db.String(20), nullable=False)
     description = db.Column(db.Text)
     status = db.Column(db.String(20), nullable=False, default='draft', server_default='draft')
-    # The version new first-year students of the program are given automatically.
+    # The program's preferred plan. NOT assigned automatically: every student must be
+    # given a curriculum explicitly before a registration form can be prepared.
     is_default_for_new = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
     max_year_level = db.Column(db.Integer, nullable=False, default=4, server_default=_sa.text('4'))
     source_reference = db.Column(db.String(255))

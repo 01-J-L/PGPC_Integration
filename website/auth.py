@@ -5246,7 +5246,7 @@ def admin_enrollment_review_page(applicant_id):
                     try:
                         from website.curriculum import service as curriculum_service
                         _cv, _src = curriculum_service.resolve_student_curriculum(
-                            application['student_user_id'], application['program_id'])
+                            application['student_user_id'], application['program_id'], allow_default=False)
                         if _cv is not None:
                             assigned_curriculum = {'name': _cv.name, 'source': _src}
                     except Exception:

@@ -79,10 +79,15 @@ def full(world, c):
     return world['code'] + ' ' + c
 
 
-def student_in(dbx, world, year_level='1st Year', section=None):
+def student_in(dbx, world, year_level='1st Year', section=None, curriculum=True):
     s = make_student(dbx, {'title': world['title']})
     dbx.x("UPDATE applicants SET enrollment_year_level=%s, section_id=%s WHERE applicant_id=%s",
           (year_level, world['sections'].get(section) if section else None, s['applicant_id']))
+    # 2026-12: registration forms require an EXPLICIT curriculum assignment; the program
+    # default is no longer applied automatically. Tests about other features can opt out.
+    if curriculum:
+        dbx.x("INSERT INTO student_curricula (student_user_id, curriculum_version_id, assigned_by, assigned_at) "
+              "VALUES (%s,%s,'test fixture',NOW())", (s['student_user_id'], world['version']))
     return s
 
 
@@ -501,6 +506,24 @@ def test_missing_curriculum_is_explained(client, dbx):
     login_as(client, 'registrar')
     html = client.get('/admin/registration/student/%d' % s['applicant_id']).get_data(as_text=True)
     assert 'No curriculum applies to this student' in html
+
+
+def test_program_default_is_not_assigned_automatically(client, dbx, world):
+    """2026-12: a program default is a preference, never an assignment. Without an explicit
+    assignment the registrar is told to assign one and no form is created."""
+    s = student_in(dbx, world, section='1A', curriculum=False)
+    assert dbx.one("SELECT COUNT(*) n FROM student_curricula WHERE student_user_id=%s AND ended_at IS NULL",
+                   (s['student_user_id'],))['n'] == 0
+    assert dbx.one("SELECT COUNT(*) n FROM curriculum_versions WHERE program_id=%s AND is_default_for_new=1",
+                   (world['pid'],))['n'] == 1
+    login_as(client, 'registrar')
+    html = client.get('/admin/registration/student/%d' % s['applicant_id']).get_data(as_text=True)
+    assert 'No curriculum applies to this student' in html
+    assert 'not used automatically' in html
+    resp = client.post('/admin/registration/student/%d/create' % s['applicant_id'], data={'term_id': world['t1']})
+    assert resp.status_code == 302
+    assert dbx.one("SELECT COUNT(*) n FROM registration_forms WHERE student_user_id=%s",
+                   (s['student_user_id'],))['n'] == 0
 
 
 # ---------------------------------------------------------------------------

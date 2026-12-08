@@ -38,8 +38,8 @@
         {% if v.status == 'active' %}
         <a href="{{ url_for('curriculum.students', version_id=v.id) }}" class="{{ btn_primary() }}"><i class="ri-group-line mr-2"></i>Assign students</a>
         {% if not v.is_default_for_new %}
-        <form method="POST" action="{{ url_for('curriculum.set_default', version_id=v.id) }}" onsubmit="return confirm('Make this the curriculum given to new first-year students of this program?')">
-            <button class="{{ btn_secondary() }}"><i class="ri-star-line mr-2"></i>Set as default for new students</button>
+        <form method="POST" action="{{ url_for('curriculum.set_default', version_id=v.id) }}" onsubmit="return confirm('Make this the preferred default plan of the program? Students still have to be assigned to it explicitly.')">
+            <button class="{{ btn_secondary() }}"><i class="ri-star-line mr-2"></i>Set as program default</button>
         </form>
         {% endif %}
         <form method="POST" action="{{ url_for('curriculum.archive', version_id=v.id) }}" onsubmit="return confirm('Archive this curriculum? Students already assigned keep it; it can no longer be assigned or edited.')">

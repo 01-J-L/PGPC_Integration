@@ -128,7 +128,10 @@ def test_full_enrollment_flow(app, client, dbx, world, fees):
     student_no = row['old_student_id']
     legacy_charges = dbx.one("SELECT COUNT(*) n FROM assessments WHERE student_id=%s", (aid,))['n']
 
-    # 4. the registrar prepares and finalizes the registration form
+    # 4. the registrar assigns the curriculum explicitly, then prepares and finalizes the form
+    #    (2026-12: the program default is no longer applied automatically)
+    dbx.x("INSERT INTO student_curricula (student_user_id, curriculum_version_id, assigned_by, assigned_at) "
+          "VALUES (%s,%s,'Reg One',NOW())", (acct['student_user_id'], world['version']))
     login_as(client, 'registrar', name='Reg One')
     r = client.post('/admin/registration/student/%d/create' % aid, data={'term_id': world['t1']})
     fid = int(re.search(r'/forms/(\d+)', r.location).group(1))

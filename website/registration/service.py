@@ -254,8 +254,9 @@ class Context:
             self.curriculum, self.curriculum_source = curriculum_service.resolve_student_curriculum(
                 self.student_user_id, self.program.program_id)
         if self.curriculum is None:
-            raise RegformError(f"No curriculum applies to this student: assign one, or set a default curriculum for "
-                               f"{self.program.program_code or self.program.program_id}.")
+            raise RegformError(f"No curriculum applies to this student: assign one under Curriculum for "
+                               f"{self.program.program_code or self.program.program_id}. "
+                               f"The program default is not used automatically.")
         self.subjects = self.curriculum.subjects.all()
         self.by_key = {s.code_key: s for s in self.subjects}
         self.history = academic_history(self.student_user_id, exclude_term=self.term)

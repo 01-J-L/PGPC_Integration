@@ -66,7 +66,7 @@ def print_card(client, s):
 # ---------------------------------------------------------------------------
 
 def test_unreleased_term_is_hidden_everywhere_for_the_student(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     code = add_grade(dbx, s, world)
     page = my_grades(client, s)
     assert 'Grades for this term are not yet released.' in page and code not in page and '1.75' not in page
@@ -80,7 +80,7 @@ def test_unreleased_term_is_hidden_everywhere_for_the_student(app, client, dbx, 
 
 
 def test_release_and_withhold(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     code = add_grade(dbx, s, world)
     release(app)
     page = my_grades(client, s)
@@ -100,7 +100,7 @@ def test_release_and_withhold(app, client, dbx, world):
 
 
 def test_terms_are_independent(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     new_code = add_grade(dbx, s, world, code='A 101')
     old_code = add_grade(dbx, s, world, ay=OLD_AY, sem=OLD_SEM, code='A 102', grade='2.00')
     release(app, ay=OLD_AY, sem=OLD_SEM)
@@ -110,7 +110,7 @@ def test_terms_are_independent(app, client, dbx, world):
 
 
 def test_program_override(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     code = add_grade(dbx, s, world)
     other_title = 'Other Program ' + _uniq('P')
     other_pid = _uniq('op').lower()[:40]
@@ -133,7 +133,7 @@ def test_program_override(app, client, dbx, world):
 # ---------------------------------------------------------------------------
 
 def test_holds(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     new_code = add_grade(dbx, s, world)
     old_code = add_grade(dbx, s, world, ay=OLD_AY, sem=OLD_SEM, code='A 102')
     release(app)
@@ -164,7 +164,7 @@ def test_holds(app, client, dbx, world):
 
 
 def test_hold_routes_and_student_lookup(client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     student_no = dbx.one("SELECT control_number FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['control_number']
     login_as(client, 'registrar', name='Reg One')
     client.post('/admin/grade-release/holds', data={'student': 'nobody-here', 'term': '', 'reason': 'x'})
@@ -181,7 +181,7 @@ def test_hold_routes_and_student_lookup(client, dbx, world):
 
 
 def test_find_student(app, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     no = dbx.one("SELECT control_number FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['control_number']
     assert run(app, lambda: gv().find_student(s['email'])) == s['student_user_id']
     assert run(app, lambda: gv().find_student(str(s['applicant_id']))) == s['student_user_id']
@@ -212,7 +212,7 @@ def test_unpaid_balance_rule_is_off_by_default_and_admin_only(app, client, dbx, 
               "VALUES (%s,%s,%s,CURDATE(),'Cash','c')", (s['applicant_id'], a['id'], a['balance']))
     assert shows_subject(code, my_grades(client, s))
     # a term without any assessment is never withheld by this rule
-    other = student_in(dbx, world)
+    other = student_in(dbx, world, curriculum=False)
     other_code = add_grade(dbx, other, world)
     assert shows_subject(other_code, my_grades(client, other))
 
@@ -222,7 +222,7 @@ def test_unpaid_balance_rule_is_off_by_default_and_admin_only(app, client, dbx, 
 # ---------------------------------------------------------------------------
 
 def test_release_page_and_permissions(app, client, dbx, world):
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     add_grade(dbx, s, world)
     login_as(client, 'registrar', name='Reg One')
     page = client.get('/admin/grade-release/').get_data(as_text=True)
@@ -242,7 +242,7 @@ def test_release_page_and_permissions(app, client, dbx, world):
 
 def test_migration_seed_keeps_existing_terms_visible(app, dbx, world):
     from website.schema_migrations import GRADE_RELEASE_SEED_SQL
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     add_grade(dbx, s, world, ay=OLD_AY, sem=OLD_SEM)
     dbx.x(GRADE_RELEASE_SEED_SQL)
     row = dbx.one("SELECT is_released, released_by FROM grade_releases WHERE academic_year=%s AND semester=%s AND program_key=''", (OLD_AY, OLD_SEM))
@@ -253,7 +253,7 @@ def test_migration_seed_keeps_existing_terms_visible(app, dbx, world):
 
 def test_grade_without_a_number_renders(app, client, dbx, world):
     """The page compared None > 3.0 and crashed on a row with no numeric grade (e.g. INC)."""
-    s = student_in(dbx, world)
+    s = student_in(dbx, world, curriculum=False)
     subj = world['legacy']['A 103']
     dbx.x("INSERT INTO student_grades (student_user_id, subject_id, grade, remarks, academic_year, semester) VALUES (%s,%s,NULL,'Incomplete',%s,%s)",
           (s['student_user_id'], subj, AY, SEM))

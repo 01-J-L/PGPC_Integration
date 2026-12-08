@@ -71,7 +71,7 @@
                         class="px-3 py-1.5 bg-white dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
                     {% for version in curriculum_versions %}
                     <option value="{{ version.id }}" {% if selected_curriculum and version.id == selected_curriculum.id %}selected{% endif %}>
-                        {{ version.name }}{% if version.is_default_for_new %} (default for new students){% endif %}
+                        {{ version.name }}{% if version.is_default_for_new %} (program default){% endif %}
                     </option>
                     {% endfor %}
                 </select>

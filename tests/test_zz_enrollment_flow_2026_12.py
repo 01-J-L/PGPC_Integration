@@ -171,6 +171,7 @@ def world():
             service.add_subject(v.id, a, code + ' ' + c, 'Subject ' + c, str(u), y, s)
         service.activate_version(v.id, a, confirm_incomplete=True, note='flow fixture')
         service.set_default_version(v.id, a)
+        vid = v.id
         sdb.session.commit()
         sdb.session.remove()
 
@@ -183,7 +184,8 @@ def world():
     db.x("UPDATE academic_terms SET is_active = (id = %s)", (terms['T1'],))
     # only this module's students are moved by "open term"
     db.x("UPDATE applicants SET application_status='Dropped' WHERE application_status IN ('Enrolled', %s)", (ELIGIBLE,))
-    S.update(code=code, pid=pid, other=other, title=title, other_title='Other ' + title, sec=sec, legacy=legacy, terms=terms)
+    S.update(code=code, pid=pid, other=other, title=title, other_title='Other ' + title, sec=sec, legacy=legacy, terms=terms,
+             version=vid)
     yield
     if S.get('custom_line'):
         db.x("UPDATE enrollment_checklist_requirements SET is_active=0 WHERE id=%s", (S['custom_line'],))
@@ -350,6 +352,10 @@ def test_05_checklist_with_accounting_lines_accounting_sees_and_approves_then_ch
     # registrar: documents, registration form, check-in
     as_role(client, 'registrar', 'Reg Flow')
     for st in (nina, omar):
+        db.x("INSERT INTO student_curricula (student_user_id, curriculum_version_id, assigned_by, assigned_at) "
+             "SELECT %s, %s, 'Reg Flow', NOW() FROM DUAL "
+             "WHERE NOT EXISTS (SELECT 1 FROM student_curricula WHERE student_user_id=%s AND ended_at IS NULL)",
+             (st['student_user_id'], S['version'], st['student_user_id']))
         client.post('/admin/enrollment-checkin/%d/items/documents/approve' % st['applicant_id'], data={'term_id': S['terms']['T1']})
         r = client.post('/admin/registration/student/%d/create' % st['applicant_id'], data={'term_id': S['terms']['T1']})
         fid = int(re.search(r'/forms/(\d+)', r.location).group(1))

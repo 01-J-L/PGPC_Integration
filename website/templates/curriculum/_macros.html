@@ -6,7 +6,7 @@
 {%- else -%}
 <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-200 text-gray-700">Archived</span>
 {%- endif -%}
-{%- if v.is_default_for_new %} <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700" title="Given to new first-year students">Default for new students</span>{% endif -%}
+{%- if v.is_default_for_new %} <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700" title="Preferred plan for the program; students are not assigned automatically">Program default</span>{% endif -%}
 {%- endmacro %}
 
 {% macro input_class() -%}w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary{%- endmacro %}
