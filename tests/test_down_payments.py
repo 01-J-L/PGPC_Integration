@@ -228,7 +228,7 @@ def test_receipt_names_the_down_payment(app, client, dbx, world, fees):
     pay_down(client, s, '500')
     pid = dp_row(dbx, s)['payment_id']
     login_as(client, 'cashier')
-    r = client.get('/cashier/print-receipt/%d' % pid)
+    r = client.get('/cashier/print-receipt/%d?layout=movable' % pid)
     assert r.status_code == 200
     page = r.get_data(as_text=True)
     # 2026-12-C (CR-6): the pre-printed form prints the SHORT label (the long text overlapped the next
@@ -244,6 +244,13 @@ def test_regform_print_shows_the_down_payment_or_and_amount(client, dbx, world):
     pay_down(client, s, '1,500.00', receipt='OR-DP-PRINT')
     fid = finalize(client, dbx, s, world)
     login_as(client, 'registrar', name='Reg One')
-    html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
+    # 2026-12-E (CR-2, on by default) replaced this with a block that is blank until the check-in (tested in
+    # test_2026_12_e_change_requests.py); these two lines are what prints with that flag off.
+    from h_helpers import set_setting
+    set_setting(dbx, 'cr2_regform_accounting_block', '0')
+    try:
+        html = client.get('/admin/registration/forms/%d/print' % fid).get_data(as_text=True)
+    finally:
+        set_setting(dbx, 'cr2_regform_accounting_block', '1')
     assert 'O.R. No.' in html and 'OR-DP-PRINT' in html
     assert 'Down Payment' in html and '1,500.00' in html

@@ -264,9 +264,9 @@ def test_multiple_payments_after_enrollment_by_fee_category(app, client, dbx, wo
     assert dbx.one("SELECT COUNT(*) n FROM payments WHERE student_id=%s", (s['applicant_id'],))['n'] == 6
     # receipts
     for pid in (p1, p2):
-        r = client.get('/cashier/print-receipt/%d' % pid)
+        r = client.get('/cashier/print-receipt/%d?layout=movable' % pid)
         assert r.status_code == 200
-    assert 'OR-T1' in client.get('/cashier/print-receipt/%d' % p1).get_data(as_text=True)
+    assert 'OR-T1' in client.get('/cashier/print-receipt/%d?layout=movable' % p1).get_data(as_text=True)
     # full payment of the rest
     pay(app, s, tuition, '500.50')
     pay(app, s, misc, '900')

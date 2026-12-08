@@ -1,0 +1,105 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+{% set box = 'bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-4 sm:p-5 text-gray-800 dark:text-slate-200' %}
+{% set inp = 'mt-1 w-full min-h-[44px] px-3 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900' %}
+<div class="space-y-6">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800 dark:text-white">Grade Submission</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400">{{ term.semester ~ ' ' ~ term.year_name if term else 'No academic term' }}{{ ' (earlier term)' if past }}</p>
+    </div>
+    <div class="{{ box }}" id="window">
+        {% if not ready %}<p class="text-sm">The database migration for this page has not been applied yet.</p>
+        {% elif not enabled %}<p class="text-sm"><strong>Not in use.</strong> Teachers save grades as before. {% if manage %}Turn on “H CR-6” in Admin → Feature flags to use the submission window.{% endif %}</p>
+        {% else %}
+        <p><span class="inline-block px-3 py-1 rounded-full text-sm font-semibold {{ 'bg-green-100 text-green-800' if window and window.is_open else 'bg-red-100 text-red-800' }}" data-open="{{ 1 if window and window.is_open else 0 }}">{{ 'OPEN' if window and window.is_open else 'CLOSED' }}</span>
+            {% if window and window.deadline %}Deadline: <strong>{{ window.deadline.strftime('%b %d, %Y %I:%M %p') }}</strong>{{ ' (past)' if now > window.deadline }}{% else %}<strong>No deadline set: nobody can submit.</strong>{% endif %}
+            {% if window and window.updated_by %}<span class="text-xs text-gray-500 dark:text-slate-400">Changed by {{ window.updated_by }}, {{ window.updated_at.strftime('%b %d, %Y %I:%M %p') }}</span>{% endif %}</p>
+        {% if manage and not past %}
+        <div class="grid gap-4 md:grid-cols-3 mt-4 text-sm">
+            <form method="POST" action="{{ url_for('faculty_main.grade_window_switch') }}" class="border border-gray-200 dark:border-slate-700 rounded-lg p-3 space-y-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="open" value="{{ 0 if window and window.is_open else 1 }}">
+                <h2 class="font-semibold">Switch</h2>
+                <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }}"></label>
+                <button class="w-full min-h-[44px] rounded-lg text-white font-semibold {{ 'bg-red-600' if window and window.is_open else 'bg-green-600' }}">{{ 'Close submission' if window and window.is_open else 'Open submission' }}</button>
+            </form>
+            <form method="POST" action="{{ url_for('faculty_main.grade_window_deadline') }}" class="border border-gray-200 dark:border-slate-700 rounded-lg p-3 space-y-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <h2 class="font-semibold">{{ 'Extend or change the deadline for everyone' if window and window.deadline else 'Set the deadline for everyone' }}</h2>
+                <label class="block">Date and time (Manila)<input type="datetime-local" name="deadline" required value="{{ window.deadline.strftime('%Y-%m-%dT%H:%M') if window and window.deadline else '' }}" class="{{ inp }}"></label>
+                <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }}"></label>
+                <button class="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white font-semibold">Save deadline</button>
+            </form>
+            <form method="POST" action="{{ url_for('faculty_main.grade_window_extend') }}" class="border border-gray-200 dark:border-slate-700 rounded-lg p-3 space-y-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <h2 class="font-semibold">Extend for one teacher</h2>
+                <label class="block">Teacher<select name="user_id" required class="{{ inp }}"><option value="">-- Select --</option>{% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }}</option>{% endfor %}</select></label>
+                <label class="block">Until (Manila)<input type="datetime-local" name="until" required class="{{ inp }}"></label>
+                <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }}"></label>
+                <button class="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white font-semibold">Give extension</button>
+            </form>
+        </div>
+        {% endif %}
+        {% endif %}
+    </div>
+
+    <div class="{{ box }}">
+        <div class="flex flex-wrap justify-between gap-3 items-center">
+            <p class="text-sm" id="counts">{% for k in ('not started', 'draft', 'submitted', 'returned', 'late') %}<span class="mr-3"><strong>{{ counts[k] }}</strong> {{ k }}</span>{% endfor %}</p>
+            <select onchange="window.location.href='?term_id=' + this.value" aria-label="Term" class="min-h-[44px] px-2 border border-gray-300 dark:border-slate-600 rounded-lg dark:bg-slate-900 text-sm">
+                {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if term and t.id == term.id }}>{{ t.semester }} {{ t.year_name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="overflow-x-auto mt-3">
+            <table class="w-full min-w-[760px] text-sm">
+                <thead class="text-left text-xs uppercase text-gray-500 dark:text-slate-400"><tr><th class="p-2">Teacher</th><th class="p-2">Subject</th><th class="p-2">Section</th><th class="p-2">Encoded</th><th class="p-2">Status</th><th class="p-2"></th></tr></thead>
+                <tbody class="divide-y divide-gray-200 dark:divide-slate-700">
+                {% for r in rows %}
+                <tr data-class="{{ r.assignment_id or '' }}" data-state="{{ r.state }}">
+                    <td class="p-2">{{ r.teacher.full_name }}{% if r.extension %}<br><span class="text-xs text-indigo-600 dark:text-indigo-400">extended to {{ r.extension.until.strftime('%b %d, %I:%M %p') }}</span>{% endif %}</td>
+                    <td class="p-2">{{ r.subject.subject_code }}</td><td class="p-2">{{ r.section.program.program_code }} {{ r.section.name }}</td>
+                    <td class="p-2">{% if r.students is none %}not opened yet{% else %}{{ r.scored }} / {{ r.students }}{% endif %}</td>
+                    <td class="p-2"><span class="px-2 py-1 rounded-full text-xs font-semibold {{ {'submitted': 'bg-green-100 text-green-800', 'returned': 'bg-amber-100 text-amber-800', 'draft': 'bg-blue-100 text-blue-800'}.get(r.state, 'bg-gray-100 text-gray-700') }}">{{ r.state }}</span>
+                        {% if r.late %}<span class="px-2 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-800">late</span>{% endif %}
+                        {% if r.state == 'submitted' %}<br><span class="text-xs text-gray-500 dark:text-slate-400">{{ r.sub.submitted_at.strftime('%b %d, %Y %I:%M %p') }}{{ ' (extension)' if r.sub.on_extension }}</span>{% elif r.state == 'returned' %}<br><span class="text-xs text-gray-500 dark:text-slate-400">{{ r.sub.return_reason }}</span>{% endif %}</td>
+                    <td class="p-2 text-right whitespace-nowrap">
+                        {% if r.assignment_id and faculty_can('records.view') %}<a class="inline-flex items-center min-h-[44px] px-3 text-indigo-600 dark:text-indigo-400" href="{{ url_for('faculty_main.grade_class_record', assignment_id=r.assignment_id, term_id=term.id if past else None) }}">View</a>{% endif %}
+                        {% if manage and not past and r.state == 'submitted' %}<button type="button" class="js-return min-h-[44px] px-3 text-amber-700 dark:text-amber-400" data-action="{{ url_for('faculty_main.grade_return', assignment_id=r.assignment_id) }}" data-name="{{ r.subject.subject_code }} {{ r.section.program.program_code }} {{ r.section.name }} ({{ r.teacher.full_name }})">Return</button>{% endif %}
+                    </td>
+                </tr>
+                {% else %}<tr><td colspan="6" class="p-6 text-center text-gray-500">No published class in this term.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if unlinked %}
+    <div class="{{ box }}" id="unlinked">
+        <h2 class="font-semibold">Older scores without a term: {{ unlinked|sum(attribute='n') }} row(s)</h2>
+        <p class="text-sm text-gray-600 dark:text-slate-400 mt-1">The schedule does not show which term these scores belong to, so they were left as they are and are not shown to the teacher. Choose the term; the scores themselves are not changed.</p>
+        <div class="space-y-2 mt-3 text-sm">
+        {% for g in unlinked %}
+            <form method="POST" action="{{ url_for('faculty_main.grade_link_term') }}" class="flex flex-wrap items-center gap-2 border-t border-gray-200 dark:border-slate-700 pt-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="faculty_id" value="{{ g.faculty_id }}"><input type="hidden" name="subject_id" value="{{ g.subject_id }}">
+                <span class="flex-1 min-w-[200px]">{{ g.teacher or 'Teacher #' ~ g.faculty_id }} — {{ g.code }} {{ g.title }} ({{ g.n }})</span>
+                <select name="term_id" required aria-label="Term for {{ g.code }}" class="min-h-[44px] px-2 border border-gray-300 dark:border-slate-600 rounded-lg dark:bg-slate-900"><option value="">-- Term --</option>{% for t in terms %}<option value="{{ t.id }}">{{ t.semester }} {{ t.year_name }}</option>{% endfor %}</select>
+                <button class="min-h-[44px] px-4 rounded-lg bg-indigo-600 text-white">Assign</button>
+            </form>
+        {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+<dialog id="returnDialog" class="rounded-xl p-0 w-[92vw] max-w-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+    <form method="POST" class="p-5 space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h3 class="font-semibold" data-title></h3>
+        <label class="block text-sm">Reason (the teacher sees it)<textarea name="reason" required minlength="5" maxlength="500" rows="3" class="{{ inp }}"></textarea></label>
+        <div class="flex justify-end gap-2"><button type="button" onclick="this.closest('dialog').close()" class="min-h-[44px] px-4 border rounded-lg">Cancel</button><button class="min-h-[44px] px-4 rounded-lg bg-amber-600 text-white font-semibold">Return to the teacher</button></div>
+    </form>
+</dialog>
+<script>
+document.querySelectorAll('.js-return').forEach(function (b) { b.addEventListener('click', function () {
+    var d = document.getElementById('returnDialog'); d.querySelector('form').action = b.dataset.action;
+    d.querySelector('[data-title]').textContent = 'Return ' + b.dataset.name + '?'; d.showModal(); }); });
+</script>
+{% endblock %}

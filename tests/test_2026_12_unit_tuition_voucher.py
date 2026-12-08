@@ -500,7 +500,7 @@ def test_cr5_morning_payment_keeps_todays_date_everywhere(app, client, dbx, worl
     assert dbx.one("SELECT payment_date FROM payments WHERE id=%s", (pid,))['payment_date'] == day
     shown = '11/30/2026'
     pages = {'receipt': client.get('/accounting/enrollment-finance/receipts/%d' % pid).get_data(as_text=True),
-             'preprinted': client.get('/cashier/print-receipt/%d' % pid).get_data(as_text=True),
+             'preprinted': client.get('/cashier/print-receipt/%d?layout=movable' % pid).get_data(as_text=True),
              'history': client.get('/cashier/payment/%d' % s['applicant_id']).get_data(as_text=True),
              'collections': client.get('/accounting/enrollment-finance/collections?date=2026-11-30').get_data(as_text=True)}
     login_student(client, s['student_user_id'])
@@ -528,7 +528,7 @@ def test_cr6_preprinted_down_payment_receipt_stays_in_its_box(app, client, dbx, 
     s = finalized_form(client, dbx, world, units=10)
     pid = down_payment(s, world, 1000)
     login_as(client, 'cashier', name='Cash One')
-    page = client.get('/cashier/print-receipt/%d' % pid).get_data(as_text=True)
+    page = client.get('/cashier/print-receipt/%d?layout=movable' % pid).get_data(as_text=True)
     m = re.search(r'<div class="data-field boxed wrap2" id="rcpt-desc"[^>]*width: ([\d.]+)%;">\s*(.*?)\s*</div>', page, re.S)
     assert m and m.group(2).strip() == 'Enrollment DP – AY 2026-27 1st Sem'
     assert float(m.group(1)) <= 70 - 15 - 2                       # ends before the Amount field (default layout)

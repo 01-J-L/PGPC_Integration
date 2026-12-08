@@ -25,7 +25,9 @@ def flags_on(monkeypatch):
 def test_flags_default_on_when_the_database_cannot_be_read(app):
     from website import feature_flags as ff
     with app.app_context():
-        assert all(ff.enabled(k) for k in ff.FLAGS)
+        off = {'h1_student_edit_extended', 'h6_grade_submission', 'h7_automatic_term'}      # 2026-12-H, decision D9
+        assert {k for k in ff.FLAGS if not ff.enabled(k)} == off
+        assert ff.enabled_many(*ff.FLAGS) == {k: k not in off for k in ff.FLAGS}
         assert ff.setting('receipt_officer_name') == 'NICKY JANE A. SOLIS'
         assert ff.setting('receipt_treasurer_name') == 'RONNIE J. BOLAÑOS'
         assert ff.setting('receipt_treasurer_title') == 'MUNICIPAL TREASURER'
@@ -237,13 +239,13 @@ def test_cr4_receipt_page_prints_only_variable_data_in_points(cashier_ctx):
     from website.finance import receipt_cath as rc
     st = rc.load_settings()
     html = _render_cath_receipt(rc.sample_values(st), st, test_print=True)
-    assert '@page { size: 3.8in 8.611in; margin: 0; }' in html
+    assert '@page { size: 96.5mm 218.7mm; margin: 0; }' in html      # 3.8 x 8.611 in; a setting since 2026-12-H (CR-9)
     assert "font-family: 'Century Gothic'" in html
     assert 'data-field="payor"' in html and 'LEYESA ALTHEA JADE' in html and 'MISC FEE' in html
     assert 'One Thousand  Pesos Only' in html and 'NICKY JANE A. SOLIS' in html
     assert 'RONNIE J. BOLAÑOS' in html and 'MUNICIPAL TREASURER' in html
     assert 'left:6.0pt;top:120.75pt;width:188.25pt;height:38.25pt' in html
-    assert '<img' not in html and 'border:' not in html.split('<body>')[1].split('class="paper"')[1]   # no logos / borders
+    assert '<img' not in html and 'border:' not in html.split('<body>')[1].split('class="paper"')[1].split('<script>')[0]   # no logos / borders
     assert 'translate(0.0mm, 0.0mm)' in html
 
 
@@ -299,7 +301,7 @@ def test_delete_page_offers_archive_when_money_was_received(app):
 # =============================================================================== migrations
 def test_new_migrations_are_new_tables_or_insert_ignore():
     from website.schema_migrations import MIGRATIONS
-    new = {m['id']: m for m in MIGRATIONS if m['id'] >= '0030'}
+    new = {m['id']: m for m in MIGRATIONS if '0030' <= m['id'] < '0033'}
     assert list(new) == ['0030_sa_fee_waivers_and_cr_effective_date', '0031_archived_students', '0032_receipt_number_guards']
     for m in new.values():
         assert 'build' in m and not m.get('steps') and m['rollback'] and m['rollback_guard']

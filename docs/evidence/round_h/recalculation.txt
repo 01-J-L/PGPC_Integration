@@ -1,0 +1,3 @@
+formula version 1
+class-record rows 3840 different after recalculation with version 1: 0
+linked to a term: 2880

@@ -68,7 +68,9 @@ class AdminAddUserForm(FlaskForm):
     
     password = PasswordField('Password', validators=[DataRequired()])
     username = StringField('Admin Username (if role is Dean)', validators=[Optional()])
-    role = SelectField('Role', choices=[('faculty', 'Faculty'), ('dean', 'Dean')], validators=[DataRequired()])
+    role = SelectField('Role', choices=[('faculty', 'Teacher'), ('program_chair', 'Program Chair'), ('dean', 'Dean')], validators=[DataRequired()])
+    department = SelectField('Department (if role is Dean)', choices=[('', '-- Select Department --'), ('CCBA', 'CCBA'), ('COC', 'COC')],
+                             validators=[Optional()])
     
     expertise_type = SelectField('Expertise Type (for Faculty)', choices=[
         ('', '-- Select Type --'),
@@ -76,7 +78,7 @@ class AdminAddUserForm(FlaskForm):
         ('GENED', 'GENED')
     ], validators=[Optional()])
 
-    program = QuerySelectField('Program (if PROFED)', 
+    program = QuerySelectField('Program (PROFED teacher or Program Chair)', 
                                query_factory=lambda: Program.query.order_by(Program.program_code).all(), 
                                get_label='program_code', 
                                allow_blank=True, 
@@ -98,7 +100,8 @@ class PasswordResetForm(FlaskForm):
 class UserFilterForm(FlaskForm):
     role = SelectField('Filter by Role', choices=[
         ('', 'All Roles'),
-        ('faculty', 'Faculty'),
+        ('faculty', 'Teacher'),
+        ('program_chair', 'Program Chair'),
         ('dean', 'Dean')
     ], default='')
 

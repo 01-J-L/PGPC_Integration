@@ -162,11 +162,13 @@ def test_rate_form_and_voucher_button_work_with_csrf(server, browser, app, dbx, 
     assert rate and rate['rate_per_unit'] == D('300.00')
     _shot(page, 'cr1_tuition_per_unit')
     s = _assessed(None, dbx, world, 21, app)
+    last = _uniq('Voucher')                           # a name of its own: the list shows 10 rows per page
+    dbx.x("UPDATE applicants SET last_name=%s WHERE applicant_id=%s", (last, s['applicant_id']))
     page.context.close()
 
     page = _page(browser)
     _login_staff(page, server, 'c_cash')
-    page.goto(server + '/return-voucher?school_year=2026-2027&semester=1st+Semester&query=' + 'Dela')
+    page.goto(server + '/return-voucher?school_year=2026-2027&semester=1st+Semester&query=' + last)
     row = page.locator('form[action*="/submit-voucher/%d"]' % s['applicant_id'])
     assert page.locator('td[data-voucher-amount="6300.00"]').count() >= 1
     for w in (1280, 768, 390):            # the button is fully visible without scrolling the table sideways
@@ -196,7 +198,7 @@ def test_down_payment_receipt_prints_without_overlap(server, browser, app, dbx, 
     _staff(dbx, 'c_cash2', 'cashier')
     page = _page(browser, 900, 1000)
     _login_staff(page, server, 'c_cash2')
-    page.goto(server + '/cashier/print-receipt/%d' % pid)
+    page.goto(server + '/cashier/print-receipt/%d?layout=movable' % pid)
     page.emulate_media(media='print')
     geo = page.evaluate("""() => {
         const r = id => document.getElementById(id).getBoundingClientRect();

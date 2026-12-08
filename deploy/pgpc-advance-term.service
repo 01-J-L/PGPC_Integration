@@ -1,0 +1,11 @@
+# /etc/systemd/system/pgpc-advance-term.service   (round 2026-12-H, automatic term change)
+# Change WorkingDirectory, the venv path and User to those of pgpc.service.
+[Unit]
+Description=PGPC automatic academic term change (one run)
+After=network.target mariadb.service mysql.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/www/pgpc
+ExecStart=/var/www/pgpc/venv/bin/python scripts/advance_term.py

@@ -73,6 +73,18 @@
                     {{ form.username(class="w-full px-4 py-2 bg-black/5 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none", placeholder="Admin username") }}
                 </div>
 
+                <div x-show="role === 'dean'" x-transition>
+                    {{ form.department.label(class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2") }}
+                    {{ form.department(class="w-full min-h-[44px] px-4 py-2 bg-black/5 dark:bg-slate-800 border border-slate-300 dark:border-white/10 rounded-lg text-slate-800 dark:text-white") }}
+                </div>
+                <div x-show="role === 'program_chair'" x-transition class="md:col-span-2">
+                    <label class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2" for="chair_program">Program of the Program Chair</label>
+                    <select id="chair_program" :name="role === 'program_chair' ? 'program' : ''" class="w-full min-h-[44px] px-4 py-2 bg-black/5 dark:bg-slate-800 border border-slate-300 dark:border-white/10 rounded-lg text-slate-800 dark:text-white">
+                        <option value="__None">-- Select Program --</option>
+                        {% for p in programs %}<option value="{{ p.id }}">{{ p.program_code }}</option>{% endfor %}
+                    </select>
+                </div>
+
                 <!-- Expertise Type (Only for Faculty) -->
                 <div x-show="role === 'faculty'" x-transition class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6">
                     
@@ -110,7 +122,7 @@
                         {{ form.program.label(class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2") }}
                         
                         <div x-data="{ open: false, selectedValue: '', selectedLabel: '-- Select Program --' }" class="relative">
-                            <input type="hidden" name="program" x-model="selectedValue">
+                            <input type="hidden" :name="role === 'program_chair' ? '' : 'program'" x-model="selectedValue">
 
                             <button @click="open = !open" type="button" class="relative w-full pl-4 pr-10 py-2 text-left bg-black/5 dark:bg-white/5 border border-slate-300 dark:border-white/10 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm rounded-lg text-slate-800 dark:text-white">
                                 <span x-text="selectedLabel"></span>
@@ -233,7 +245,7 @@
                             {{ user.contact_number or 'N/A' }}
                         </td>
                         <td class="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
-                            {{ user.role.title() }}
+                            {{ user.role|faculty_role }}
                             {% if user.role == 'faculty' and user.expertise_type %}
                                 <span class="text-xs text-slate-500 dark:text-slate-400">
                                     {% if user.expertise_type == 'Major' %}
@@ -248,7 +260,9 @@
                         </td>
                         <td class="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
                             {% if user.role == 'dean' %}
-                                {{ user.department }}
+                                {{ user.department or 'No department set' }}
+                            {% elif user.role == 'program_chair' %}
+                                {{ user.program.program_code if user.program else 'No program set' }}
                             {% elif (user.expertise_type == 'Major' or user.expertise_type == 'PROFED') and user.program %}
                                 {{ user.program.program_code }}
                             {% elif user.expertise_type == 'Minor' or user.expertise_type == 'GENED' %}
@@ -260,29 +274,34 @@
                         <td class="px-6 py-4 text-sm">
                             <span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full 
                                 {% if user.status == 'active' %} bg-green-500/10 text-green-700 dark:bg-green-500/20 dark:text-green-300
+                                {% elif user.status == 'inactive' %} bg-slate-500/10 text-slate-600 dark:bg-slate-500/20 dark:text-slate-300
                                 {% else %} bg-yellow-500/10 text-yellow-700 dark:bg-yellow-500/20 dark:text-yellow-300
                                 {% endif %}">
-                                {{ user.status.title() }}
+                                {{ 'Deactivated' if user.status == 'inactive' else user.status.title() }}
                             </span>
                         </td>
-                        <td class="px-6 py-4 text-right text-sm font-medium flex justify-end items-center space-x-4">
-                            <!-- View Link -->
-                            <a href="{{ url_for('faculty_main.faculty_profile', user_id=user.id) }}" 
-                            class="text-indigo-600 dark:text-indigo-400 hover:text-indigo-900 dark:hover:text-indigo-300">
-                            View
-                            </a>
-
-                            <!-- Delete Button (Only show if not the current user) -->
-                            {% if user.id != current_user.id %}
-                            <form action="{{ url_for('faculty_main.delete_user', user_id=user.id) }}" method="POST" 
-                                onsubmit="return confirm('Are you sure you want to delete {{ user.full_name }}? This action cannot be undone.');"
-                                style="display:inline;">
-                                
-                                <button type="submit" class="text-red-600 dark:text-red-400 hover:text-red-900 dark:hover:text-red-300 cursor-pointer ml-4">
-                                    Delete
-                                </button>
+                        <td class="px-6 py-4 text-right text-sm font-medium">
+                          <div class="flex flex-wrap justify-end items-center gap-2">
+                            <a href="{{ url_for('faculty_main.faculty_profile', user_id=user.id) }}" class="inline-flex items-center min-h-[44px] px-3 text-indigo-600 dark:text-indigo-400 hover:underline">View</a>
+                            <button type="button" class="js-role inline-flex items-center min-h-[44px] px-3 text-indigo-600 dark:text-indigo-400 hover:underline"
+                                    data-action="{{ url_for('faculty_main.edit_user_role', user_id=user.id) }}" data-name="{{ user.full_name }}"
+                                    data-role="{{ user.role }}" data-department="{{ user.department or '' }}" data-program="{{ user.program_id or '' }}">Role</button>
+                            {% if user.status == 'inactive' %}
+                            <form action="{{ url_for('faculty_main.reactivate_user', user_id=user.id) }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button class="min-h-[44px] px-3 text-green-700 dark:text-green-400 hover:underline">Reactivate</button>
+                            </form>
+                            {% else %}
+                            <button type="button" class="js-deactivate min-h-[44px] px-3 text-amber-700 dark:text-amber-400 hover:underline"
+                                    data-action="{{ url_for('faculty_main.deactivate_user', user_id=user.id) }}" data-name="{{ user.full_name }}">Deactivate</button>
+                            {% endif %}
+                            {% if user.id not in has_history %}
+                            <form action="{{ url_for('faculty_main.delete_user', user_id=user.id) }}" method="POST" class="js-delete" data-name="{{ user.full_name }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button class="min-h-[44px] px-3 text-red-600 dark:text-red-400 hover:underline">Delete</button>
                             </form>
                             {% endif %}
+                          </div>
                         </td>
                     </tr>
                     {% else %}
@@ -293,6 +312,68 @@
         </div>
     </div>
 </div>
+
+<!-- 2026-12-H (CR-5): change role / deactivate, each with a reason -->
+<dialog id="accountDialog" class="screen-only rounded-xl p-0 w-[92vw] max-w-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+    <form method="POST" class="p-6 space-y-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h3 class="text-lg font-semibold" data-title></h3>
+        <div data-role-fields class="space-y-4">
+            <label class="block text-sm">Role
+                <select name="role" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
+                    {% for value, label in role_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select></label>
+            <label class="block text-sm" data-for="dean">Department
+                <select name="department" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
+                    <option value="">-- Select Department --</option>
+                    {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+                </select></label>
+            <label class="block text-sm" data-for="faculty program_chair">Program
+                <select name="program_id" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
+                    <option value="">-- None --</option>
+                    {% for p in programs %}<option value="{{ p.id }}">{{ p.program_code }}</option>{% endfor %}
+                </select></label>
+        </div>
+        <p data-note class="text-sm text-slate-500 dark:text-slate-400"></p>
+        <label class="block text-sm">Reason
+            <textarea name="reason" required minlength="5" rows="2" class="mt-1 w-full px-3 py-2 border rounded-lg bg-white dark:bg-slate-900"></textarea></label>
+        <div class="flex justify-end gap-2">
+            <button type="button" data-close class="min-h-[44px] px-4 rounded-lg border">Cancel</button>
+            <button class="min-h-[44px] px-4 rounded-lg bg-indigo-600 text-white font-semibold">Save</button>
+        </div>
+    </form>
+</dialog>
+<script>
+(function () {
+    var dlg = document.getElementById('accountDialog'), form = dlg.querySelector('form');
+    var fields = dlg.querySelector('[data-role-fields]');
+    function sync() {
+        dlg.querySelectorAll('[data-for]').forEach(function (el) {
+            el.style.display = el.dataset.for.split(' ').indexOf(form.role.value) >= 0 ? '' : 'none';
+        });
+    }
+    form.role.addEventListener('change', sync);
+    function open(btn, isRole) {
+        form.action = btn.dataset.action;
+        form.reason.value = '';
+        fields.style.display = isRole ? '' : 'none';
+        dlg.querySelector('[data-title]').textContent = (isRole ? 'Change the role of ' : 'Deactivate ') + btn.dataset.name;
+        dlg.querySelector('[data-note]').textContent = isRole ? 'The new role applies on the next page the person opens.'
+            : 'The person can no longer sign in. Grades, classes and schedules are kept.';
+        if (isRole) {
+            form.role.value = btn.dataset.role; form.department.value = btn.dataset.department;
+            form.program_id.value = btn.dataset.program; sync();
+        }
+        dlg.showModal();
+    }
+    document.querySelectorAll('.js-role').forEach(function (b) { b.addEventListener('click', function () { open(b, true); }); });
+    document.querySelectorAll('.js-deactivate').forEach(function (b) { b.addEventListener('click', function () { open(b, false); }); });
+    document.querySelectorAll('.js-delete').forEach(function (f) {
+        f.addEventListener('submit', function (e) { if (!confirm('Delete ' + f.dataset.name + '? This cannot be undone.')) e.preventDefault(); });
+    });
+    dlg.querySelector('[data-close]').addEventListener('click', function () { dlg.close(); });
+})();
+</script>
 
 <!-- START: PRINT-ONLY SECTION (Restored Detailed View) -->
 <div class="hidden print-only">
@@ -338,7 +419,7 @@
                 <td>
                     {% if user.expertise_type == 'Major' %}PROFED{% elif user.expertise_type == 'Minor' %}GENED{% else %}{{ user.expertise_type or 'N/A' }}{% endif %}
                 </td>
-                <txSd>
+                <td>
                     {% if user.program %}{{ user.program.program_code }}{% else %}N/A{% endif %}
                 </td>
             </tr>

@@ -398,7 +398,16 @@
                           class="text-red-500">*</span></p>
                       {# 2026-12-D (F9): PSGC dropdowns; an address typed before is matched when possible #}
                       {% set pre = psgc_pre %}{% set psgc_required = true %}{% set psgc_id = 'edit-addr' %}
+                      {% if city_locked %}
+                      {# 2026-12-H (CR-1): the tuition of this term was assessed from this city / municipality #}
+                      <p id="city-locked" class="mb-3 p-3 text-sm rounded border border-amber-300 bg-amber-50 text-amber-900" role="note"><i class="ri-lock-line mr-1"></i>{{ application.permanent_address_city_municipality }}{% if application.permanent_address_province %}, {{ application.permanent_address_province }}{% endif %}: {{ city_locked_message }}</p>
+                      {% if pre.city %}<div data-city-locked>{% include '_psgc_address.html' %}</div>
+                      <style>[data-city-locked] select:not([data-level="barangay"]) { pointer-events: none; background: #f3f4f6; color: #6b7280; }</style>
+                      <script>document.querySelectorAll('[data-city-locked] select:not([data-level="barangay"])').forEach(function (s) { s.tabIndex = -1; s.setAttribute('aria-disabled', 'true'); s.addEventListener('keydown', function (e) { e.preventDefault(); }); });</script>
+                      {% else %}<p class="text-sm text-gray-700">{{ application.permanent_address_street_barangay }}</p>{% endif %}
+                      {% else %}
                       {% include '_psgc_address.html' %}
+                      {% endif %}
                       <div class="mt-3 sm:w-1/3">
                         <label for="edit-postal" class="block text-sm text-gray-700 mb-1">Postal Code <span class="text-red-500">*</span></label>
                         <input id="edit-postal" type="text" class="w-full px-4 py-2 border border-gray-300 rounded" placeholder="Postal Code"
@@ -416,8 +425,8 @@
                         <i id="photoPlaceholder" class="ri-user-line text-gray-400 text-4xl hidden"></i>
                     </div>
                     <p id="photoUploadStatus" class="text-sm text-gray-700 text-center mb-2">Current 2x2 Photo</p>
-                    <input type="file" id="photoInput" name="photo" accept="image/*" class="hidden" />
-                    <button type="button" id="uploadPhotoBtn" class="bg-primary text-white px-4 py-2 rounded-button text-sm whitespace-nowrap" style="min-height:44px">Upload New Photo</button>
+                    {% if can_upload %}<input type="file" id="photoInput" name="photo" accept="image/*" class="hidden" />{% endif %}
+                    {% if can_upload %}<button type="button" id="uploadPhotoBtn" class="bg-primary text-white px-4 py-2 rounded-button text-sm whitespace-nowrap" style="min-height:44px">Upload New Photo</button>{% endif %}
                     <div id="photoToast" class="fixed bottom-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white text-sm z-50 transform transition-transform duration-300 translate-y-full hidden"></div>
                   </div>
                 </div>
@@ -544,15 +553,15 @@
                 </div>
               </div>
               <div class="mt-6 pt-6 border-t border-gray-200">
-                <h4 class="font-medium text-gray-800 mb-4">Update Documents</h4>
-                <p class="text-sm text-gray-600 mb-4">Upload a new file only to replace an existing one. Max 5MB per
-                  file.</p>
+                <h4 class="font-medium text-gray-800 mb-4">{{ 'Update Documents' if can_upload else 'Documents' }}</h4>
+                <p class="text-sm text-gray-600 mb-4">{% if can_upload %}Upload a new file only to replace an existing one. Max 5MB per
+                  file.{% else %}<span id="uploads-off">Uploading files is turned off. Your files stay on record.</span>{% endif %}</p>
                 <div class="space-y-4">
                   <div>
                     <label class="block text-gray-700 text-sm font-medium mb-1">SHS Diploma (.pdf, .jpg,
                       .png)</label>
-                    <input type="file" name="shs_diploma_file_input"
-                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">
+                    {% if can_upload %}<input type="file" name="shs_diploma_file_input"
+                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">{% endif %}
                     <div class="current-file-info">Current: <a
                         href="{{ url_for('auth.get_applicant_document', applicant_id=application.applicant_id, doc_type='diploma') }}"
                         target="_blank" class="text-primary hover:underline font-semibold">{{
@@ -561,8 +570,8 @@
                   <div>
                     <label class="block text-gray-700 text-sm font-medium mb-1">SHS Card/Form 138 (.pdf, .jpg,
                       .png)</label>
-                    <input type="file" name="shs_card_file_input"
-                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">
+                    {% if can_upload %}<input type="file" name="shs_card_file_input"
+                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">{% endif %}
                     <div class="current-file-info">Current: <a
                         href="{{ url_for('auth.get_applicant_document', applicant_id=application.applicant_id, doc_type='card') }}"
                         target="_blank" class="text-primary hover:underline font-semibold">{{
@@ -571,8 +580,8 @@
                   <div>
                     <label class="block text-gray-700 text-sm font-medium mb-1">Birth Certificate (.pdf, .jpg,
                       .png)</label>
-                    <input type="file" name="birth_certificate_file_input"
-                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">
+                    {% if can_upload %}<input type="file" name="birth_certificate_file_input"
+                      class="w-full px-3 py-2 border border-gray-300 rounded" accept=".pdf,image/jpeg,image/png">{% endif %}
                     <div class="current-file-info">Current: <a
                         href="{{ url_for('auth.get_applicant_document', applicant_id=application.applicant_id, doc_type='birth_cert') }}"
                         target="_blank" class="text-primary hover:underline font-semibold">{{

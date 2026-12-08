@@ -1,0 +1,26 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+<div class="max-w-3xl mx-auto bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-5 sm:p-6 text-gray-800 dark:text-slate-200">
+    <h1 class="text-xl font-bold">Submit grades: {{ cls.subject.subject_code }} — {{ cls.section.program.program_code }} {{ cls.section.name }}</h1>
+    <p class="text-sm text-gray-500 dark:text-slate-400 mt-1">{{ cls.term.semester }} {{ cls.term.year_name }} · {{ info.total }} student(s)</p>
+    {% if may.ok %}<p class="mt-3 text-sm">Deadline: <strong>{{ may.until.strftime('%b %d, %Y %I:%M %p') }}</strong>{{ ' (your extension)' if may.extended }} — {{ left }} left.</p>
+    {% else %}<p class="mt-3 text-sm text-red-700 dark:text-red-400">{{ may.reason }}</p>{% endif %}
+
+    <h2 class="mt-5 font-semibold" id="missing">No score, or zero, in a part that has a perfect score: {{ info.missing|length }} student(s)</h2>
+    <ul class="mt-2 text-sm space-y-1 max-h-72 overflow-y-auto">
+        {% for m in info.missing %}<li><strong>{{ m.student.name }}</strong>: {{ 'no score at all' if m.all else m.fields|join(', ') }}</li>
+        {% else %}<li class="text-green-700 dark:text-green-400">Every student has a score in every part.</li>{% endfor %}
+    </ul>
+    <h2 class="mt-5 font-semibold" id="failing">Failing: {{ info.failing|length }} student(s)</h2>
+    <ul class="mt-2 text-sm space-y-1 max-h-72 overflow-y-auto">
+        {% for f in info.failing %}<li><strong>{{ f.student.name }}</strong>: {{ f.score|int if f.score else 0 }} ({{ '%.2f'|format(f.point) if f.point else '5.00' }})</li>
+        {% else %}<li class="text-green-700 dark:text-green-400">Nobody is failing.</li>{% endfor %}
+    </ul>
+    <p class="mt-5 text-sm">After submitting, the class is locked for editing and for Excel import. Only the administrator can return it to you.</p>
+    <form method="POST" class="mt-4 flex flex-wrap gap-3" onsubmit="this.querySelector('[data-go]').disabled = true;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button data-go {{ 'disabled' if not may.ok }} class="min-h-[44px] px-6 bg-green-600 disabled:opacity-50 text-white rounded-lg font-semibold">Submit these grades</button>
+        <a href="{{ url_for('faculty_main.grading_grade_management', assignment_id=cls.id) }}" class="min-h-[44px] inline-flex items-center px-6 border border-gray-300 dark:border-slate-600 rounded-lg">Back to the class record</a>
+    </form>
+</div>
+{% endblock %}

@@ -222,6 +222,27 @@ asks for migration 0028.
 **Day one checks**: Admin opens *Form Settings* (nothing should differ from the old forms); Accounting tags
 the term's Student Assistants; Registrar opens *Irregular Students*; every office presses Ctrl+F5 once.
 
+## 10c. Round 2026-12-H - migrations 0033-0038
+
+Deployment: `docs/DEPLOY_2026-12_H.md`. Report: `docs/REPORT_2026-12_H.md`. Guides for staff: `docs/guides_2026-12_H/`.
+
+| Migration | What it does |
+|---|---|
+| `0033_status_snapshots` | State of a student before Dropped / Not Enrolled, for Undo. |
+| `0034_academic_term_dates` | Start and end date of each term. |
+| `0035_grade_terms` | The term of class scores and perfect scores. Links old rows only where the schedule leaves no doubt. |
+| `0036_grading_formulas` | Versions of the grading formula; version 1 is the old formula. |
+| `0037_grade_submission` | Submission window, extensions, submitted classes. |
+| `0038_section_assignment_snapshots` | Registration form and "permanent" mark before Equalize / Shuffle, for Undo. |
+
+| Question | Where to look |
+|---|---|
+| Who dropped a student, why, who undid it? | `status_snapshots`; `enrollment_audit_log` `status_close`, `status_undo` |
+| What did a student change after Enrolling? | `enrollment_audit_log` `student_edit_application`, `student_edit_enrollment`, `student_upload_document` (before and after) |
+| Who changed a student switch or a feature flag? | `enrollment_audit_log` `form_settings`, `feature_flag` |
+| Who arranged the sections? | `section_assignment_batches`, `_items`, `_snapshots`; `registration_form_changes` `section_transfer` |
+| Did the automatic term change run? | `journalctl -u pgpc-advance-term`; Academic Term page |
+
 ## 11. 2026-11 audit, round 3 (no migration)
 
 - Copy the new code and restart. No database change.

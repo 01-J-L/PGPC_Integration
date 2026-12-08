@@ -52,6 +52,46 @@ GRID_HEIGHT_PT = sum(row_height_pt(r) for r in range(1, 36))
 PAGE_WIDTH_IN = round(MARGINS_IN['left'] + GRID_WIDTH_PT / 72 + MARGINS_IN['right'], 3)
 PAGE_HEIGHT_IN = round(MARGINS_IN['top'] + GRID_HEIGHT_PT / 72 + MARGINS_IN['bottom'], 3)
 
+# 2026-12-H (CR-9): the paper (the printer's form) is a setting; the text positions above never depend on it.
+PAPER_LIMITS_MM = {'receipt_paper_width_mm': (60, 300), 'receipt_paper_height_mm': (100, 420)}
+PT_MM = 25.4 / 72
+TEXT_RIGHT_MM = round(MARGINS_IN['left'] * 25.4 + GRID_WIDTH_PT * PT_MM, 1)            # where the last column ends
+TEXT_BOTTOM_MM = round(MARGINS_IN['top'] * 25.4 + GRID_HEIGHT_PT * PT_MM, 1)
+RULER_MM = 100
+
+
+def page_css(settings):
+    """(width, height) for @page and the paper, as CSS lengths."""
+    from website import feature_flags
+    if not feature_flags.enabled('h9_receipt_paper'):
+        return '%sin' % PAGE_WIDTH_IN, '%sin' % PAGE_HEIGHT_IN
+    return '%gmm' % settings['receipt_paper_width_mm'], '%gmm' % settings['receipt_paper_height_mm']
+
+
+def rulers(width_mm, height_mm):
+    """The 100 mm rulers of the calibration print: [{'dir', 'x', 'y', 'from', 'to'}] in mm from the paper's corner.
+    A paper narrower than 100 mm gets the horizontal ruler in two halves, 0-50 and 50-100, one under the other."""
+    x = 2.5
+    if width_mm >= RULER_MM + 2 * x:
+        out = [{'dir': 'h', 'x': x, 'y': 5.0, 'from': 0, 'to': 100}]
+    else:
+        out = [{'dir': 'h', 'x': x + 5, 'y': 4.0, 'from': 0, 'to': 50}, {'dir': 'h', 'x': x + 5, 'y': 11.0, 'from': 50, 'to': 100}]
+    out.append({'dir': 'v', 'x': 1.5, 'y': min(19.0, max(0.0, height_mm - RULER_MM)), 'from': 0, 'to': 100})
+    return out
+
+
+def settings_warnings(settings):
+    """What the cashier should know about the saved paper size."""
+    w, h = settings['receipt_paper_width_mm'], settings['receipt_paper_height_mm']
+    out = []
+    if w + 0.05 < TEXT_RIGHT_MM + settings['receipt_offset_x_mm']:
+        out.append('The text ends %.1f mm from the left edge, but the paper is %g mm wide: the right side would be cut off.'
+                   % (TEXT_RIGHT_MM + settings['receipt_offset_x_mm'], w))
+    if h + 0.05 < TEXT_BOTTOM_MM + settings['receipt_offset_y_mm']:
+        out.append('The text ends %.1f mm from the top edge, but the paper is %g mm high: the bottom would be cut off.'
+                   % (TEXT_BOTTOM_MM + settings['receipt_offset_y_mm'], h))
+    return out
+
 
 def _split(ref):
     col = ''.join(ch for ch in ref if ch.isalpha())
@@ -257,11 +297,18 @@ def sample_values(settings):
 def load_settings():
     from website import feature_flags
     keys = ('receipt_place', 'receipt_officer_name', 'receipt_treasurer_name', 'receipt_treasurer_title',
-            'receipt_date_format', 'receipt_offset_x_mm', 'receipt_offset_y_mm')
+            'receipt_date_format', 'receipt_offset_x_mm', 'receipt_offset_y_mm') + tuple(PAPER_LIMITS_MM)
     out = {k: feature_flags.setting(k) for k in keys}
     for k in ('receipt_offset_x_mm', 'receipt_offset_y_mm'):
         try:
             out[k] = max(min(float(out[k]), 20.0), -20.0)
         except (TypeError, ValueError):
             out[k] = 0.0
+    for k, (low, high) in PAPER_LIMITS_MM.items():
+        try:
+            out[k] = float(out[k])
+            if not low <= out[k] <= high:
+                raise ValueError
+        except (TypeError, ValueError):
+            out[k] = float(feature_flags.SETTINGS[k])
     return out

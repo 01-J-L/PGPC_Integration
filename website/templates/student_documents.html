@@ -28,7 +28,8 @@
     <p class="text-sm text-gray-600">
         {% if existing %}As an <strong>existing student</strong>, your documents are optional: a missing optional document does not stop your enrollment.
         {% else %}Documents marked <strong>Required</strong> must be on file before your application can be processed.{% endif %}
-        {% if not can_upload %}<br><span class="text-orange-700">At your current status ({{ application.application_status }}) documents can only be changed by the Registrar's Office.</span>{% endif %}
+        {% if uploads_off %}<br><span class="text-orange-700" id="uploads-off">{{ uploads_message }}</span>
+        {% elif not can_upload %}<br><span class="text-orange-700">At your current status ({{ application.application_status }}) documents can only be changed by the Registrar's Office.</span>{% endif %}
     </p>
     {% for stage, title in [('application', 'Admission documents'), ('enrollment', 'Enrollment documents')] %}
     <section class="bg-white rounded-xl border border-gray-200 shadow-sm">

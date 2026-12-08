@@ -16,6 +16,10 @@
                 class="px-4 py-2 bg-green-600 text-white rounded text-sm font-medium !rounded-button flex items-center hover:bg-green-700 transition-colors">
                 <i class="ri-file-excel-2-line mr-2"></i>Export Excel
             </a>
+            {% if undo_enabled %}<a href="{{ url_for('admin_tools.undo_status') }}"
+                class="px-4 py-2 border border-gray-300 text-gray-700 rounded text-sm font-medium !rounded-button flex items-center hover:bg-gray-50">
+                <i class="ri-history-line mr-2"></i>Recent changes / Undo
+            </a>{% endif %}
             <button id="printReportBtn"
                 class="px-4 py-2 bg-primary text-white rounded text-sm font-medium !rounded-button flex items-center hover:bg-primary/90 transition-colors">
                 <i class="ri-printer-line mr-2"></i>Print Report
@@ -91,6 +95,9 @@
         <span id="selectedCount" class="text-sm font-medium text-blue-700 mr-4">0 items selected</span>
         <div class="flex flex-wrap gap-2">
             <!-- CORRECTED ID HERE -->
+            {% if undo_enabled %}<button id="bulkUndoBtn" type="button" data-url="{{ url_for('admin_tools.undo_status') }}"
+                class="min-h-[44px] px-3 bg-green-100 text-green-800 rounded text-sm font-medium !rounded-button flex items-center hover:bg-green-200"><i
+                    class="ri-arrow-go-back-line mr-1"></i> Undo selected</button>{% endif %}
             <button id="bulkEnrollingBtn"
                 class="px-3 py-1.5 bg-purple-100 text-purple-700 rounded text-sm font-medium !rounded-button flex items-center hover:bg-purple-200"><i
                     class="ri-user-follow-line mr-1"></i> Revert to Enrolling</button>
@@ -209,6 +216,8 @@
                             {% if session.user_role in ['admin', 'registrar'] or session.get('is_superadmin') %}<button class="text-gray-500 hover:text-yellow-600 p-0.5 sm:p-1 action-admin-notes"
                                 title="Admin Notes" data-id="{{ app.applicant_id }}"><i
                                     class="ri-sticky-note-line ri-lg"></i></button>{% endif %}
+                            {% if undo_enabled %}<a href="{{ url_for('admin_tools.undo_status', ids=app.applicant_id) }}" title="Undo: restore the previous status"
+                                class="inline-flex items-center min-h-[44px] px-2 text-green-700 font-medium hover:underline">Undo</a>{% endif %}
                             <div class="dropdown relative action-status-dropdown">
                                 <button class="text-gray-500 hover:text-primary p-0.5 sm:p-1" title="Change Status"><i
                                         class="ri-arrow-down-s-fill ri-lg"></i></button>

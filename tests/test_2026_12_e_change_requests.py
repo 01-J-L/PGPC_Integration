@@ -15,6 +15,7 @@ from decimal import Decimal as D
 import pytest
 
 from conftest import login_as, login_student, _uniq
+from h_helpers import said
 from test_phase3_regform import world, student_in, create, flashes                  # noqa: F401  (fixtures)
 from test_phase4_finance import A, run, enroll_and_assess
 from test_2026_12_unit_tuition_voucher import (misc, set_rate, finalized_form, down_payment, summ,  # noqa: F401
@@ -329,7 +330,7 @@ def test_cr4_receipt_prints_in_cath_format_with_label_rule(app, client, dbx, wor
     login_as(client, 'cashier', name='Cash One')
     html = client.get('/cashier/print-receipt/%d' % pg).get_data(as_text=True)
     assert 'data-field="nature"' in html and 'MISC FEE' in html and 'One Thousand  Pesos Only' in html
-    assert 'NICKY JANE A. SOLIS' in html and '3.8in 8.611in' in html
+    assert 'NICKY JANE A. SOLIS' in html and '@page { size: 96.5mm 218.7mm; margin: 0; }' in html     # = 3.8 x 8.611 in (2026-12-H CR-9)
     assert 'TUITION FEE' in client.get('/cashier/print-receipt/%d' % png).get_data(as_text=True)
     assert dbx.one("SELECT payment_method FROM payments WHERE id=%s", (pg,))['payment_method'] == 'Cash'   # ledger unchanged
     # reprint: same original data
@@ -360,11 +361,11 @@ def test_delete_blocked_with_payments_archive_keeps_totals(app, client, dbx, wor
                                           'Cash', receipt_number='OR-' + _uniq('arc'), token=new_token()))
     before = run(app, lambda: fin().collection_totals())
     login_as(client, 'admin', name='Admin One')
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'],
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'],
                 data={'confirm_text': s['sid'], 'reason': 'Duplicate account', 'confirm_money': '1'})
-    assert 'cannot be deleted' in flashes(client)
+    assert 'cannot be deleted' in said(client, r)
     assert dbx.one("SELECT 1 x FROM payments WHERE student_id=%s", (s['applicant_id'],))
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'],
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'],
                 data={'action': 'archive', 'confirm_text': s['sid'], 'reason': 'Duplicate account, payments kept'})
     assert dbx.one("SELECT 1 x FROM archived_students WHERE student_user_id=%s AND restored_at IS NULL", (s['student_user_id'],))
     assert run(app, lambda: fin().collection_totals()) == before
@@ -378,7 +379,7 @@ def test_delete_blocked_with_payments_archive_keeps_totals(app, client, dbx, wor
 def test_delete_without_payments_still_works(client, dbx, world):
     s = sid(dbx, student_in(dbx, world))
     login_as(client, 'admin', name='Admin One')
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Test account removed'})
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Test account removed'})
     assert not dbx.one("SELECT 1 x FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))
 
 

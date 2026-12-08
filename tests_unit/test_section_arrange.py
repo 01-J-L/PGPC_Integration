@@ -79,3 +79,84 @@ def test_ranked_assign_fill_to_capacity_variant():
 def test_section_counts_include_students_who_stay():
     s = secs(5, 5)
     assert A.section_counts({1: 100, 2: 101, 3: 101}, s, others={100: 2}) == {100: 3, 101: 2}
+
+
+# --- 2026-12-H (CR-3): Equalize A-Z alternating and the even-mix Shuffle -----------------------
+
+def people(names):
+    return [{'applicant_id': i + 1, 'last_name': n, 'first_name': 'X', 'middle_name': ''} for i, n in enumerate(names)]
+
+
+def sizes(assignment, s):
+    c = Counter(assignment.values())
+    return [c.get(x['id'], 0) for x in s]
+
+
+@pytest.mark.parametrize('n,rooms,expected', [(59, (40, 40), [30, 29]), (60, (40, 40), [30, 30]), (61, (40, 40, 40), [21, 20, 20]),
+                                              (59, (20, 40), [20, 39]), (50, (40, 5, 40), [23, 5, 22]), (0, (5, 5), [0, 0])])
+def test_equalize_sizes(n, rooms, expected):
+    s = secs(*rooms)
+    assert sizes(A.equalize_assign(people(['N%03d' % i for i in range(n)]), s), s) == expected
+
+
+def test_equalize_alternates_from_a_to_z():
+    s = secs(40, 40)
+    out = A.equalize_assign(people(['Aguilar', 'Acosta', 'Abella', 'Abad']), s)
+    assert [out[i] for i in (4, 3, 2, 1)] == [100, 101, 100, 101]                  # Abad 2A, Abella 2B, Acosta 2A, Aguilar 2B
+    s = secs(40, 40, 40)
+    out = A.equalize_assign(people(['N%03d' % i for i in range(61)]), s)
+    assert [out[i + 1] for i in range(61)] == [100 + i % 3 for i in range(61)]
+
+
+def test_equalize_order_ignores_case_and_puts_enye_with_n():
+    p = [{'applicant_id': i, 'last_name': l, 'first_name': f, 'middle_name': m} for i, l, f, m in [
+        (1, 'NUÑEZ', 'Bea', ''), (2, 'nunag', 'Al', ''), (3, 'Nunez', 'Ana', ''), (4, 'Zara', 'Al', 'B'), (5, 'zara', 'AL', 'a'),
+        (6, 'Cruz', 'Ana', None), (9, 'Cruz', 'Ana', ''), (7, ' Ñora', 'Al', '')]]
+    assert [x['applicant_id'] for x in sorted(p, key=A.name_order)] == [6, 9, 7, 2, 3, 1, 5, 4]
+
+
+def test_equalize_twice_changes_nobody():
+    s = secs(30, 12, 40)
+    p = people(['N%03d' % (i * 37 % 61) for i in range(61)])
+    assert A.equalize_assign(p, s) == A.equalize_assign(list(reversed(p)), s)
+
+
+def test_students_who_stay_count_for_the_section_size():
+    s = secs(40, 40)
+    s[0].update(staying=6, room=34)
+    s[1].update(staying=1)
+    assert sizes(A.equalize_assign(people(['N%02d' % i for i in range(20)]), s), s) == [8, 12]      # 14 and 13 in all
+
+
+def test_100_shuffles_of_59_are_even_and_move_about_half():
+    s = secs(40, 40)
+    now = {i: 100 if i < 30 else 101 for i in range(59)}
+    results = set()
+    for seed in range(100):
+        out = A.mix_assign(now, s, seed)
+        assert sizes(out, s) == [30, 29]
+        moved = sum(1 for i in now if out[i] != now[i])
+        assert 0.40 <= moved / 59 <= 0.60
+        for old in (100, 101):                                    # each new section gets an even share of each old one
+            share = Counter(out[i] for i in now if now[i] == old)
+            assert abs(share[100] - share[101]) <= 1
+        results.add(tuple(sorted(out.items())))
+    assert len(results) == 100
+
+
+def test_shuffle_again_and_again_really_mixes_classmates():
+    s, now = secs(40, 40, 40), {i: 100 + i // 20 for i in range(60)}
+    for seed in range(30):
+        out = A.mix_assign(now, s, seed)
+        assert sizes(out, s) == [20, 20, 20]
+        for old in (100, 101, 102):
+            share = Counter(out[i] for i in now if now[i] == old)
+            assert max(share.values()) - min(share.values()) <= 1
+        now = out
+
+
+def test_shuffle_places_new_students_and_respects_a_small_section():
+    s = secs(10, 40)
+    now = {i: (100 if i < 10 else 101 if i < 25 else None) for i in range(40)}
+    out = A.mix_assign(now, s, 5)
+    assert sizes(out, s) == [10, 30] and out == A.mix_assign(dict(reversed(list(now.items()))), s, 5)

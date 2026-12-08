@@ -14,6 +14,7 @@ from decimal import Decimal as D
 import pytest
 
 from conftest import DB, login_as, login_student, make_student, _uniq
+from h_helpers import said
 from test_phase3_regform import world, student_in, create, flashes, full, line_id          # noqa: F401  (fixtures)
 from test_phase4_finance import A, run, enroll_and_assess
 from test_phase9_acceptance import application_form, new_account, student_login
@@ -64,7 +65,9 @@ def clean_settings(dbx):
     dbx.x("DELETE FROM form_field_settings WHERE updated_by <> 'migration 0024'")
     dbx.x("UPDATE form_field_settings SET is_visible=1, is_editable=1")
     from website.form_settings import seed_rows
-    for f, k, v, r, e, o in seed_rows():
+    for f, k, v, r, e, o in seed_rows():              # the rows a test saved under its own name are put back as the migration made them
+        dbx.x("INSERT IGNORE INTO form_field_settings (form_key, field_key, is_visible, is_required, is_editable, sort_order, updated_by) "
+              "VALUES (%s,%s,%s,%s,%s,%s,'migration 0024')", (f, k, v, r, e, o))
         dbx.x("UPDATE form_field_settings SET is_required=%s WHERE form_key=%s AND field_key=%s", (r, f, k))
     dbx.x("UPDATE system_settings SET setting_value='1' WHERE setting_key IN ('admission_form_editable','enrollment_form_editable')")
     dbx.x("DELETE FROM system_settings WHERE setting_key IN ('enrollment_payment_policy','enrollment_approval_min_payment',"
@@ -195,13 +198,13 @@ def test_f3_duplicate_id_and_missing_reason_are_refused(client, dbx, world):
     a = with_id(dbx, student_in(dbx, world), new_id(dbx))
     b = with_id(dbx, student_in(dbx, world), new_id(dbx))
     login_as(client, 'admin')
-    client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': a['sid'], 'reason': 'merge records'})
-    assert 'already used by another student' in flashes(client)
+    r = client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': a['sid'], 'reason': 'merge records'})
+    assert 'already used by another student' in said(client, r)
     assert dbx.one("SELECT old_student_id FROM applicants WHERE applicant_id=%s", (b['applicant_id'],))['old_student_id'] == b['sid']
-    client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': new_id(dbx), 'reason': ''})
-    assert 'reason' in flashes(client).lower()
-    client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': 'X123', 'reason': 'wrong format'})
-    assert 'P followed by 9 digits' in flashes(client)
+    r = client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': new_id(dbx), 'reason': ''})
+    assert 'reason' in said(client, r).lower()
+    r = client.post(TOOLS + '/student/%d/edit' % b['applicant_id'], data={'old_student_id': 'X123', 'reason': 'wrong format'})
+    assert 'P followed by 9 digits' in said(client, r)
     # a hand-typed ID is never generated again for a new student
     from website.auth import _generate_student_id
     from conftest import _raw_conn, DB_NAME
@@ -253,7 +256,7 @@ def test_f3_osa_guidance_cashier_cannot_edit(client, dbx, world):
     s = with_id(dbx, student_in(dbx, world), new_id(dbx))
     for role in ('osa', 'guidance', 'cashier', 'accounting'):
         login_as(client, role)
-        client.post(TOOLS + '/student/%d/edit' % s['applicant_id'], data={'last_name': 'Hacked', 'reason': 'x' * 20})
+        r = client.post(TOOLS + '/student/%d/edit' % s['applicant_id'], data={'last_name': 'Hacked', 'reason': 'x' * 20})
         assert dbx.one("SELECT last_name FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['last_name'] == 'Dela Cruz'
 
 
@@ -288,19 +291,19 @@ def test_f4_capacity_year_rule_and_archive(client, dbx, world):
     dbx.x("UPDATE applicants SET application_status='Enrolling' WHERE applicant_id=%s", (other['applicant_id'],))
     dbx.x("UPDATE sections SET max_students=1 WHERE id=%s", (world['sections']['1B'],))
     login_as(client, 'admin')
-    client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'], data={'section_id': world['sections']['1B'], 'reason': 'Test full'})
-    assert 'is full' in flashes(client)
-    client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'], data={'section_id': world['sections']['2A'], 'reason': 'Wrong year'})
-    assert 'override' in flashes(client)
-    client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'],
+    r = client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'], data={'section_id': world['sections']['1B'], 'reason': 'Test full'})
+    assert 'is full' in said(client, r)
+    r = client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'], data={'section_id': world['sections']['2A'], 'reason': 'Wrong year'})
+    assert 'override' in said(client, r)
+    r = client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'],
                 data={'section_id': world['sections']['2A'], 'reason': 'Dean approved advanced placement', 'override': '1'})
     assert dbx.one("SELECT section_id FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['section_id'] == world['sections']['2A']
     dbx.x("INSERT INTO section_archives (section_id, is_archived, archived_by, archived_role, archived_at, reason) "
           "VALUES (%s,1,'t','registrar',NOW(),'t')",
           (world['sections']['1A'],))
-    client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'],
+    r = client.post(TOOLS + '/student/%d/transfer-section' % s['applicant_id'],
                 data={'section_id': world['sections']['1A'], 'reason': 'Back to 1A', 'override': '1'})
-    assert 'archived' in flashes(client)
+    assert 'archived' in said(client, r)
 
 
 # =============================================================================== F11 reopen after check-in
@@ -438,17 +441,17 @@ def test_f10_delete_with_payments_needs_second_confirmation_and_archives(app, cl
     keep = finalized(client, dbx, world)
     seq = dbx.one("SELECT setting_value v FROM system_settings WHERE setting_key='last_sequence_number'")
     login_as(client, 'registrar')
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account'})
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account'})
     assert dbx.one("SELECT 1 x FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))
     login_as(client, 'admin', name='Admin One')
     page = client.get(TOOLS + '/student/%d/delete' % s['applicant_id']).get_data(as_text=True)
     assert 'data-money-warning' in page and 'payments' in page
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account'})
-    assert 'second confirmation' in flashes(client) and dbx.one("SELECT 1 x FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': 'wrong', 'reason': 'Duplicate account',
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account'})
+    assert 'second confirmation' in said(client, r) and dbx.one("SELECT 1 x FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': 'wrong', 'reason': 'Duplicate account',
                                                                        'confirm_money': '1'})
-    assert 'exactly' in flashes(client)
-    client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account',
+    assert 'exactly' in said(client, r)
+    r = client.post(TOOLS + '/student/%d/delete' % s['applicant_id'], data={'confirm_text': s['sid'], 'reason': 'Duplicate account',
                                                                        'confirm_money': '1'})
     for t, col in (('applicants', 'student_user_id'), ('student_users', 'id'), ('registration_forms', 'student_user_id'),
                    ('enrollment_assessments', 'student_user_id'), ('enrollment_checkins', 'student_user_id')):
@@ -462,7 +465,9 @@ def test_f10_delete_with_payments_needs_second_confirmation_and_archives(app, cl
     assert dbx.one("SELECT 1 x FROM applicants WHERE applicant_id=%s", (keep['applicant_id'],))          # others untouched
     assert dbx.one("SELECT setting_value v FROM system_settings WHERE setting_key='last_sequence_number'") == seq
     login_as(client, 'accounting')
-    assert s['sid'] not in client.get('/accounting/enrollment-finance/statements?q=' + s['sid']).get_data(as_text=True)
+    page = client.get('/accounting/enrollment-finance/statements?q=' + s['sid']).get_data(as_text=True)
+    rows = re.sub(r'value="%s"|\?q=%s' % (s['sid'], s['sid']), '', page)       # the search box and its print / export links repeat it
+    assert s['sid'] not in rows
 
 
 def test_f10_forced_error_mid_delete_changes_nothing(app, client, dbx, world, legacy_delete):
@@ -524,7 +529,7 @@ def test_f2_irregular_masterlist(client, dbx, world):
     ws = load_workbook(io.BytesIO(x.data)).active
     assert irr['sid'] in [c.value for c in ws['B']]
     # live data: a name edit shows at once
-    client.post(TOOLS + '/student/%d/edit' % irr['applicant_id'], data={'last_name': 'Zamora'})
+    r = client.post(TOOLS + '/student/%d/edit' % irr['applicant_id'], data={'last_name': 'Zamora'})
     assert 'Zamora' in client.get(TOOLS + '/irregular-masterlist?term_id=%d' % world['t1']).get_data(as_text=True)
     login_as(client, 'dean')
     assert client.get(TOOLS + '/irregular-masterlist?term_id=%d' % world['t1']).status_code == 200
@@ -642,6 +647,7 @@ def test_f9_misspelled_city_refused_and_dropdown_saved(client, dbx, world):
     ad = dbx.one("SELECT * FROM applicant_addresses WHERE applicant_id=%s", (a['applicant_id'],))
     assert ad['city_code'] == pg['c'] and ad['barangay_name'] == 'Castillo'
     data['addr_barangay'] = '000000000'                            # a forged barangay
+    data.update({k: v for k, v in application_form(world, 'x').items() if k.endswith('_file_input')})      # fresh files: the first POST closed them
     acct2 = new_account(dbx)
     student_login(client, acct2)
     client.post('/submit_application', data=data, content_type='multipart/form-data')

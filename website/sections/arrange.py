@@ -7,16 +7,20 @@ No database access; unit-tested in tests_unit/test_section_arrange.py. The datab
 * `shuffle_assign`   random, even spread (random.Random(seed): the same seed gives the same result)
 * `rank_order`       best grade first; PH scale (1.00 best) sorts ascending, percentages descending;
                      students without a grade last (alphabetical) and flagged; ties by last, first name
+* `level_targets`    2026-12-H: like 'even', but for the size of the WHOLE section (students who stay count too)
+* `equalize_assign`  2026-12-H: A-Z, dealt in turn (1st to A, 2nd to B, 3rd to A ...)
+* `mix_assign`       2026-12-H: random; every new section gets an even share of every old section
 * `ranked_assign`    fills sections in letter order (A, then B, then C) up to each target
 """
 
 import random
+import unicodedata
 
 EVEN, FILL = 'even', 'fill'
 TARGET_MODES = (EVEN, FILL)
-SHUFFLE, GRADE_DESC = 'shuffle', 'grade_desc'
-METHODS = (SHUFFLE, GRADE_DESC)
-METHOD_LABELS = {SHUFFLE: 'Shuffle (random)', GRADE_DESC: 'Rank by grade (best first)'}
+SHUFFLE, GRADE_DESC, EQUALIZE = 'shuffle', 'grade_desc', 'equalize'
+METHODS = (EQUALIZE, SHUFFLE, GRADE_DESC)
+METHOD_LABELS = {EQUALIZE: 'Equalize (A–Z alternating)', SHUFFLE: 'Shuffle (random)', GRADE_DESC: 'Rank by grade (best first)'}
 
 
 class ArrangeError(Exception):
@@ -124,3 +128,81 @@ def section_counts(assignment, sections, others=None):
     for sec in assignment.values():
         out[sec] = out.get(sec, 0) + 1
     return out
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-H (CR-3)
+# ---------------------------------------------------------------------------
+
+def _plain(value):
+    """For sorting: no case, no accents (N-tilde sorts with N), single spaces."""
+    s = unicodedata.normalize('NFKD', str(value or ''))
+    return ' '.join(''.join(c for c in s if not unicodedata.combining(c)).casefold().split())
+
+
+def name_order(student):
+    """Last, first, middle name, then the ID."""
+    return (_plain(student.get('last_name')), _plain(student.get('first_name')), _plain(student.get('middle_name')),
+            student['applicant_id'])
+
+
+def level_targets(n, sections):
+    """{section_id: number of batch students} so that the sections end up the same size, counting the `staying` students.
+    Each seat goes to the smallest section that still has room; ties go to the earlier letter."""
+    secs = _order(sections)
+    targets(n, secs)                                     # same refusals (no section, not enough room)
+    out = {s['id']: 0 for s in secs}
+    for _ in range(n):
+        free = [s for s in secs if out[s['id']] < int(s.get('room') or 0)]
+        out[min(free, key=lambda s: int(s.get('staying') or 0) + out[s['id']])['id']] += 1
+    return out
+
+
+def _deal(ids, tgt, order):
+    """Deal in turn: each next student goes to the section that is furthest behind its share, the earlier letter first.
+    With equal targets this is exactly A, B, C, A, B, C ..."""
+    out, given, n = {}, {i: 0 for i in order}, len(ids)
+    for k, sid in enumerate(ids, 1):
+        sec = max((i for i in order if given[i] < tgt[i]), key=lambda i: (tgt[i] * k - given[i] * n, -order.index(i)))
+        out[sid] = sec
+        given[sec] += 1
+    return out
+
+
+def _round_robin(ids, tgt, order):
+    out, given, k = {}, {i: 0 for i in order}, 0
+    for sid in ids:
+        while given[order[k % len(order)]] >= tgt[order[k % len(order)]]:
+            k += 1
+        out[sid] = order[k % len(order)]
+        given[out[sid]] += 1
+        k += 1
+    return out
+
+
+def equalize_assign(students, sections, mode=EVEN):
+    """{applicant_id: section_id}. The students from A to Z, dealt in turn; a full section is skipped. The result depends
+    only on who the students are, so running it again moves nobody."""
+    ids = [s['applicant_id'] for s in sorted(students, key=name_order)]
+    tgt = targets(len(ids), sections, mode) if mode != EVEN else level_targets(len(ids), sections)
+    return _round_robin(ids, tgt, [s['id'] for s in _order(sections)])
+
+
+def mix_assign(current, sections, seed, mode=EVEN):
+    """{applicant_id: section_id}. current: {applicant_id: section_id now (None = none)}.
+
+    The students of each old section are shuffled and dealt over the new sections, so every new section receives an even
+    share of every old one. With two sections half of the students move each time; moving everyone would only swap the
+    names of the sections."""
+    order = [s['id'] for s in _order(sections)]
+    tgt = targets(len(current), sections, mode) if mode != EVEN else level_targets(len(current), sections)
+    groups = {}
+    for a in sorted(current):
+        old = current[a]
+        groups.setdefault(order.index(old) if old in order else len(order), []).append(a)
+    rng = random.Random(seed)
+    ids = []
+    for g in sorted(groups):
+        rng.shuffle(groups[g])
+        ids += groups[g]
+    return _deal(ids, tgt, order)

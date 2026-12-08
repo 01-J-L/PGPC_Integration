@@ -140,6 +140,7 @@
     <div class="w-full lg:w-1/3 lg:max-w-sm flex-shrink-0">
         <div class="bg-white p-6 rounded-lg shadow-md border border-gray-100 sticky top-24">
             <h3 class="text-lg font-semibold text-gray-800 border-b pb-3 mb-4">Student & Actions</h3>
+            {% include '_student_edit_notice.html' %}
             <div class="flex items-center mb-4">
                 <img src="{{ url_for('auth.get_applicant_photo', applicant_id=application.applicant_id) }}"
                     alt="Student Photo" class="w-20 h-20 rounded-full object-cover mr-4 border-2 border-primary/20">
@@ -610,7 +611,17 @@
         // Action buttons logic
         const approveBtn = document.getElementById('approveBtn');
         approveBtn.addEventListener('click', () => handleAction('approve'));
-        document.getElementById('dropBtn').addEventListener('click', () => handleAction('drop'));
+        // 2026-12-H (CR-4): the student's name and a reason before dropping
+        document.getElementById('dropBtn').addEventListener('click', async () => {
+            const { value: reason } = await Swal.fire({
+                title: 'Drop ' + {{ ((application.first_name or '') ~ ' ' ~ (application.last_name or ''))|tojson }} + '?',
+                text: hasGrades ? 'This student has grades recorded. Dropping only changes the status.' : 'You can undo this from the Dropped list.',
+                input: 'textarea', inputLabel: 'Reason for dropping', inputAttributes: { maxlength: 500 }, showCancelButton: true,
+                confirmButtonText: 'Drop student', confirmButtonColor: '#d33',
+                inputValidator: v => (v || '').trim().length < 5 ? 'Give a reason (at least 5 characters).' : undefined
+            });
+            if (reason) handleAction('drop', reason.trim(), true);
+        });
 
         document.getElementById('rejectBtn').addEventListener('click', async () => {
             let title, inputPlaceholder;
@@ -638,7 +649,7 @@
             }
         });
 
-        async function handleAction(action, reason = null) {
+        async function handleAction(action, reason = null, confirmed = false) {
             let confirmationText = `Are you sure you want to ${action} this enrollment?`;
             if (action === 'drop' && hasGrades) {
                 confirmationText = "This student has grades recorded. Dropping them will only change their status. Are you sure you want to proceed?";
@@ -650,7 +661,7 @@
             // Get selected section override
             const manualSectionId = sectionSelect ? sectionSelect.value : null;
 
-            Swal.fire({
+            (confirmed ? Promise.resolve({ isConfirmed: true }) : Swal.fire({
                 title: 'Confirm Action',
                 text: confirmationText,
                 icon: 'warning',
@@ -658,7 +669,7 @@
                 confirmButtonColor: '#3085d6',
                 cancelButtonColor: '#d33',
                 confirmButtonText: `Yes, proceed!`
-            }).then(async (result) => {
+            })).then(async (result) => {
                 if (result.isConfirmed) {
                     try {
                         const response = await fetch(`/admin/enrollment/${applicantId}/action`, {

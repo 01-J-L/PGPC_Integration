@@ -6,10 +6,10 @@
     <title>Official Receipt{% if not test_print %} - {{ v.payor }}{% else %} - test print{% endif %}</title>
     {#- 2026-12-E (CR-4): the PGPC_RECEIPT_WRITER.xlsm "cath" sheet, variable data only, in points/inches -#}
     <style>
-        @page { size: {{ page_w }}in {{ page_h }}in; margin: 0; }
+        @page { size: {{ page_w }} {{ page_h }}; margin: 0; }   /* CR-9: the printer's form; margin 0 = no browser header / footer */
         html, body { margin: 0; padding: 0; }
         body { background: #475569; font-family: 'Century Gothic', CenturyGothic, 'URW Gothic', 'URW Gothic L', AppleGothic, Futura, sans-serif; }
-        .paper { position: relative; width: {{ page_w }}in; height: {{ page_h }}in; margin: 24px auto; background: #fff;
+        .paper { position: relative; width: {{ page_w }}; height: {{ page_h }}; margin: 24px auto; background: #fff;
                  box-shadow: 0 10px 30px rgba(0,0,0,.45); overflow: hidden; }
         .sheet { position: absolute; left: {{ margin_l }}in; top: {{ margin_t }}in; width: {{ grid_w }}pt; height: {{ grid_h }}pt;
                  transform: translate({{ offset_x }}mm, {{ offset_y }}mm); }
@@ -17,7 +17,7 @@
              white-space: pre; line-height: 1.2; }
         .f.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
         .f.vt { align-items: flex-start; } .f.vc { align-items: center; padding-bottom: 1.2pt; }
-        .f.vb { align-items: flex-end; padding-bottom: 1.8pt; }   /* Excel keeps the descent above the cell's bottom edge */
+        .f.vb { align-items: flex-end; padding-bottom: 1pt; }   /* Excel keeps the descent above the cell's bottom edge */
         .f.spill { overflow: visible; }                         /* a single, non-merged cell spills into the empty cells beside it, as in Excel */
         .f.hl { justify-content: flex-start; text-align: left; } .f.hc { justify-content: center; text-align: center; }
         .f.hr { justify-content: flex-end; text-align: right; }
@@ -30,33 +30,97 @@
                               text-decoration: none; font-weight: 600; cursor: pointer; font-size: 13px; }
         .bar .primary { background: #4f46e5; color: #fff; border-color: #4f46e5; }
         .bar .note { opacity: .85; }
+        .steps { max-width: 760px; margin: 14px auto 0; padding: 12px 16px; border-radius: 8px; background: #f8fafc; color: #0f172a; font: 13px/1.5 system-ui, sans-serif; }
+        .steps ol { margin: 6px 0 0 18px; padding: 0; } .steps b { font-weight: 700; }
+        .fontwarn { display: none; max-width: 760px; margin: 14px auto 0; padding: 12px 16px; border-radius: 8px; background: #fef2f2; border: 2px solid #dc2626; color: #7f1d1d; font: 600 14px/1.5 system-ui, sans-serif; }
+        {% if calibration %}
+        /* CR-9 calibration print: drawn in mm from the corner of the paper; only the field boxes follow the offset */
+        .outline { position: absolute; inset: 0; border: .25mm solid #000; box-sizing: border-box; }
+        .ruler { position: absolute; overflow: visible; } .ruler line { stroke: #000; stroke-width: .2; } .ruler text { font: 2.2px Arial, sans-serif; fill: #000; }
+        .cal .f { outline: .2mm solid #000; overflow: visible; }
+        .cal .f > i { position: absolute; left: 0; top: 0; font: 4pt/1 Arial, sans-serif; } .cal .f.hl > i { left: auto; right: 1pt; }
+        .calnote { position: absolute; left: 7.5mm; right: 2mm; bottom: 3mm; font: 6pt/1.3 Arial, sans-serif; white-space: normal; }
+        {% endif %}
         @media print {
+            html, body { width: {{ page_w }}; height: {{ page_h }}; overflow: hidden; }            /* exactly one page */
             body { background: #fff; }
-            .bar { display: none; }
-            .paper { margin: 0; box-shadow: none; }
+            .bar, .steps, .fontwarn { display: none !important; }
+            .paper { margin: 0; box-shadow: none; height: calc({{ page_h }} - .1mm); break-after: avoid; break-inside: avoid; }
             .guide .f { outline: none; }
         }
     </style>
 </head>
-<body>
+<body{% if calibration %} class="cal"{% endif %}>
     <div class="bar">
         {% if back_url %}<a href="{{ back_url }}">&larr; Back</a>{% endif %}
-        <button class="primary" onclick="window.print()">Print on official receipt</button>
+        <button class="primary" onclick="window.print()">{{ 'Print calibration page' if calibration else 'Print on official receipt' }}</button>
         <button type="button" onclick="document.body.classList.toggle('guide')">Show/hide field boxes</button>
         {% if settings_url %}<a href="{{ settings_url }}">Receipt settings &amp; calibration</a>{% endif %}
         <span class="note">Print at 100% scale (Scale: Default/100%, Margins: None).{% if test_print %} TEST PRINT &middot; sample data.{% endif %}
             {% if offset_x or offset_y %}Offset {{ offset_x }} / {{ offset_y }} mm.{% endif %}</span>
     </div>
+    <div class="fontwarn" id="font-warning" role="alert">Century Gothic is not installed on this computer, so the browser uses another font and the text will not fit the form the same way. Install Century Gothic (it comes with Microsoft Office), close the browser and open this page again.</div>
+    <div class="steps" id="printer-steps"><b>In the print window:</b>
+        <ol><li>Printer: <b>EPSON LX-310</b>. Paper size: the custom form of the official receipt, <b>{{ page_w }} &times; {{ page_h }}</b> (the same form Excel uses, number 161 on the cashier's PC).</li>
+            <li>Scale: <b>100%</b> (Default). Not "Fit to page".</li><li>Margins: <b>None</b>. Headers and footers: off.</li>
+            <li>The preview must show <b>1 page</b>. If it shows 2, the paper size in Receipt settings and the printer's form are different.</li></ol></div>
     <div class="paper">
+        {% if calibration %}
+        <div class="outline" data-paper-outline></div>
+        {% for r in rulers %}{% set n = r.to - r['from'] %}
+        <svg class="ruler" data-ruler="{{ r.dir }}" data-mm="{{ n }}" {% if r.dir == 'h' %}style="left:{{ r.x }}mm;top:{{ r.y }}mm;width:{{ n }}mm;height:6mm" viewBox="0 0 {{ n }} 6"{% else %}style="left:{{ r.x }}mm;top:{{ r.y }}mm;width:6mm;height:{{ n }}mm" viewBox="0 0 6 {{ n }}"{% endif %}>
+            {% if r.dir == 'h' %}<line class="base" x1="0" y1="0" x2="{{ n }}" y2="0"/>{% else %}<line class="base" x1="0" y1="0" x2="0" y2="{{ n }}"/>{% endif %}
+            {% for i in range(0, n + 1) %}{% set len = 3 if i % 10 == 0 else (2 if i % 5 == 0 else 1) %}
+            {% if r.dir == 'h' %}<line x1="{{ i }}" y1="0" x2="{{ i }}" y2="{{ len }}"/>{% if i % 10 == 0 %}<text x="{{ i }}" y="5.2" text-anchor="{{ 'start' if i == 0 else ('end' if i == n else 'middle') }}">{{ r['from'] + i }}</text>{% endif %}
+            {% else %}<line x1="0" y1="{{ i }}" x2="{{ len }}" y2="{{ i }}"/>{% if i % 10 == 0 %}<text x="3.2" y="{{ i + (2 if i == 0 else 0.8) }}">{{ r['from'] + i }}</text>{% endif %}{% endif %}
+            {% endfor %}
+        </svg>
+        {% endfor %}
+        <div class="calnote">Calibration: paper {{ page_w }} x {{ page_h }}, offset {{ offset_x }} / {{ offset_y }} mm. <span id="font-status"></span><br>The outline must lie on the edge of the paper and each ruler must measure {% if rulers|length > 2 %}100 mm (horizontal: 0-50 and 50-100, two lines){% else %}100 mm{% endif %}.</div>
+        {% endif %}
         <div class="sheet" id="receipt-sheet" data-test-print="{{ 1 if test_print else 0 }}">
             {% for f in fields %}
             <div class="f h{{ f.halign[0] }} v{{ f.valign[0] }}{% if f.wrap %} wrap{% endif %}{% if f.key in ('amount', 'total') %} money{% endif %}{% if ':' not in f.range %} spill{% endif %}"
                  data-field="{{ f.key }}" data-range="{{ f.range }}"
                  style="left:{{ f.left }}pt;top:{{ f.top }}pt;width:{{ f.width }}pt;height:{{ f.height }}pt;font-size:{{ f.size }}pt;font-weight:{{ 'bold' if f.bold else 'normal' }}{% if f.italic %};font-style:italic{% endif %}">
-                <span>{{ f.prefix }}{{ v[f.key] }}</span>
+                {% if calibration %}<i>{{ f.key }}</i>{% endif %}<span>{{ f.prefix }}{{ v[f.key] }}</span>
             </div>
             {% endfor %}
         </div>
     </div>
+    <script>
+    /* CR-9: a long value gets a smaller font until it fits its own box, so nothing is cut off and no other field moves.
+       A value that fits keeps the workbook's size. The payor's box is three rows high: it may also use a second line. */
+    (function () {
+        function fits(box, span) {
+            var b = box.getBoundingClientRect(), s = span.getBoundingClientRect(), cs = getComputedStyle(box);
+            return s.width <= b.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5 && s.height <= b.height + 0.5;
+        }
+        function fit() {
+            document.querySelectorAll('.f:not(.spill)').forEach(function (box) {
+                var span = box.querySelector(':scope > span'), size = parseFloat(box.style.fontSize);
+                box.dataset.size = size;
+                for (; size > 8 && !fits(box, span); size -= 0.25) box.style.fontSize = (size - 0.25) + 'pt';
+                if (!fits(box, span) && box.dataset.field === 'payor') { box.classList.add('wrap'); span.style.maxWidth = '100%'; }
+                for (size = parseFloat(box.style.fontSize); size > 5 && !fits(box, span); size -= 0.25) box.style.fontSize = (size - 0.25) + 'pt';
+            });
+        }
+        /* Is Century Gothic really there? Its width must differ from the plain fallback for two different fallbacks. */
+        function installed(name) {
+            var c = document.createElement('canvas').getContext('2d'), t = 'PADRE GARCIA One Thousand 1,000.00 mwWQ';
+            return ['monospace', 'serif'].every(function (base) {
+                c.font = '40px ' + base; var plain = c.measureText(t).width;
+                c.font = '40px "' + name + '", ' + base; return Math.abs(c.measureText(t).width - plain) > 0.5;
+            });
+        }
+        var ok = installed('Century Gothic') || installed('CenturyGothic');
+        document.documentElement.dataset.centuryGothic = ok ? 'yes' : 'no';
+        if (!ok) document.getElementById('font-warning').style.display = 'block';
+        var st = document.getElementById('font-status');
+        if (st) st.textContent = ok ? 'Font: Century Gothic.' : 'FONT: CENTURY GOTHIC IS NOT INSTALLED.';
+        fit();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    })();
+    </script>
 </body>
 </html>

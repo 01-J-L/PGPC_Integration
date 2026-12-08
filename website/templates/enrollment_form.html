@@ -89,9 +89,10 @@
         <div class="max-w-4xl mx-auto bg-white rounded-lg shadow-lg p-6 sm:p-8">
             <div class="text-center border-b pb-6 mb-6">
                 <i class="ri-user-follow-line text-5xl text-primary"></i>
-                <h1 class="text-3xl font-bold text-gray-900 mt-4">Enrollment Form & Student Inventory</h1>
+                <h1 class="text-3xl font-bold text-gray-900 mt-4">{% if update_only %}Edit {% endif %}Enrollment Form & Student Inventory</h1>
+                {% if update_only %}<p class="text-gray-600 mt-2">Correct the information you already submitted. Your enrollment, section and fees do not change.</p>{% else %}
                 <p class="text-gray-600 mt-2">Congratulations! Please complete this final form to secure your
-                    enrollment.</p>
+                    enrollment.</p>{% endif %}
                 {# 2026-12-C (CR-7): read-only #}{% include '_previous_section_note.html' %}
                 <p
                     class="text-xs text-red-700 mt-3 bg-red-50 border border-red-200 rounded-md p-2 flex items-start gap-2">
@@ -104,14 +105,14 @@
 
             {% if application %}
             {# 2026-12-D (F1): a submitted enrollment form is read-only when the school switched editing off #}
-            {% set enrollment_locked = application.application_status == 'Enrolling' and not form_editable('enrollment') %}
+            {% set enrollment_locked = not update_only and application.application_status == 'Enrolling' and not form_editable('enrollment') %}
             {% if enrollment_locked %}
             <div class="mb-4 p-4 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-900" role="status" data-form-locked>
                 <i class="ri-lock-line mr-1"></i>Your enrollment form is submitted and editing is turned off. It is shown read-only;
                 contact the Registrar's Office if something must be corrected.</div>
             {% endif %}
             <form id="enrollmentForm" data-float-labels
-                action="{{ url_for('auth.submit_enrollment', applicant_id=application.applicant_id) }}" method="POST"
+                action="{{ url_for('auth.update_enrollment_form' if update_only else 'auth.submit_enrollment', applicant_id=application.applicant_id) }}" method="POST"
                 enctype="multipart/form-data">
                 {% if enrollment_locked %}<fieldset disabled class="contents">{% endif %}
 
@@ -140,6 +141,17 @@
                 <div class="mt-8 pt-6 border-t">
                     <h2 class="text-lg font-semibold text-gray-800 mb-3">Enrollment Details</h2>
 
+                    {% if update_only %}
+                    {# 2026-12-H (CR-1): shown, never posted; the update route ignores them too #}
+                    <dl class="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 bg-gray-50 p-4 rounded-md border text-sm" id="locked-enrollment-details">
+                        <div><dt class="text-gray-500">Program</dt><dd class="font-medium">{{ application.program_choice or '—' }}</dd></div>
+                        <div><dt class="text-gray-500">Year level</dt><dd class="font-medium">{{ application.enrollment_year_level or '—' }}</dd></div>
+                        <div><dt class="text-gray-500">Semester</dt><dd class="font-medium">{{ application.enrollment_semester or '—' }}</dd></div>
+                        {% if application.application_status == 'Enrolled' %}<div><dt class="text-gray-500">Section</dt><dd class="font-medium">{{ section_name or '—' }}</dd></div>{% endif %}
+                        <p class="sm:col-span-2 text-xs text-gray-500">These cannot be changed here. Contact the Registrar's Office if one is wrong.</p>
+                    </dl>
+                    <select id="program_choice" disabled hidden aria-hidden="true"><option selected>{{ application.program_choice or '' }}</option></select>{# read by the page script; has no name, so it is never posted #}
+                    {% else %}
                     <!-- Program Selection -->
                     <div class="mb-6">
                         <label for="program_choice" class="block text-sm font-medium text-gray-700 mb-1">1. Select
@@ -215,7 +227,11 @@
                     </div>
                     {% endif %}
 
+                    {% endif %}
                     <!-- DOCUMENT UPLOAD SECTION -->
+                    {% if update_only and not can_upload %}
+                    <p class="mb-6 p-3 text-sm rounded-md border bg-gray-50 text-gray-700" id="uploads-off">Uploading files is turned off. Your files stay on record; see <a class="text-primary underline" href="{{ url_for('auth.student_documents') }}">My Documents</a>.</p>
+                    {% else %}
                     <div class="mb-6">
                         <h3 class="font-semibold text-gray-800 mb-3">5. Enrollment Documents</h3>
                         <div class="space-y-4 p-4 rounded-md bg-gray-50 border">
@@ -245,6 +261,7 @@
 
                         </div>
                     </div>
+                    {% endif %}
 
                 </div>
 
@@ -682,7 +699,7 @@
                 {% if enrollment_locked %}</fieldset>{% endif %}
             </form>
             {% set fs_form_id = 'enrollmentForm' %}{% set fs_forms = ['enrollment', 'uploads'] %}
-            {% set fs_editing = application.application_status == 'Enrolling' %}
+            {% set fs_editing = update_only or application.application_status == 'Enrolling' %}
             {% set fs_only = ['gender', 'age', 'religion', 'complete_address', 'mobile_number', 'facebook_account', 'interest_hobbies', 'health_condition', 'pre_elementary_school', 'pre_elementary_dates', 'pre_elementary_awards', 'elementary_school', 'elementary_dates', 'elementary_awards', 'secondary_school', 'secondary_dates', 'secondary_awards', 'vocational_school', 'vocational_dates', 'vocational_awards', 'father_name', 'father_age', 'father_status', 'father_education', 'father_occupation', 'father_contact', 'mother_name', 'mother_age', 'mother_status', 'mother_education', 'mother_occupation', 'mother_contact', 'parents_marital_status', 'number_of_children', 'number_of_brothers', 'number_of_sisters', 'guardian_name', 'guardian_relationship', 'guardian_contact', 'family_income', 'favorite_colors', 'favorite_sports', 'favorite_foods', 'family_description', 'emergency_contact_name', 'emergency_contact_number', 'emergency_contact_relationship', 'enrollment_shs_card_file_input', 'enrollment_shs_diploma_file_input', 'enrollment_good_moral_file_input', 'enrollment_psa_birth_file_input', 'enrollment_photos_2x2_file_input', 'enrollment_entrance_fee_proof_file_input', 'enrollment_voters_id_file_input', 'enrollment_cbs_file_input', 'enrollment_brgy_cert_file_input'] %}
             {% include '_form_settings.html' %}
             {% else %}

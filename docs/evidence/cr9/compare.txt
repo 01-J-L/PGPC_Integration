@@ -1,0 +1,14 @@
+field            dx (mm)   dy (mm)  result
+Place              +0.15     -0.51  OK
+Date               +0.18     -0.21  OK
+Payor              +0.18     -0.14  OK
+Nature             +0.18     -0.35  OK
+Amount             -0.09     -0.45  OK
+Words              +0.18     +0.12  OK
+Payment type       +0.18     -0.12  OK
+Issued by          +0.15     -0.13  OK
+Officer            -0.05     -0.13  OK
+Treasurer          -0.12     -0.22  OK
+Title              +0.16     -0.10  OK
+largest difference: 0.51 mm
+overlay written to docs/evidence/cr9/overlay.png

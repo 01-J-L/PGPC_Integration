@@ -1,0 +1,9 @@
+{# 2026-12-H (CR-7): fx = terms.effects(). Used by the enrollment and the faculty screen. #}
+<ul class="mt-3 space-y-2 text-sm" id="term-effects">
+    <li>{% if fx.active %}Now active: <strong>{{ fx.active.semester }} {{ fx.active.year_name }}</strong>{% else %}No term is active now{% endif %}. The enrollment side, the faculty side and grading all change to <strong>{{ fx.target.semester }} {{ fx.target.year_name }}</strong>.</li>
+    <li><strong>{{ fx.moves }}</strong> Enrolled student(s) move to <em>Eligible for Enrollment</em>.</li>
+    <li><strong>{{ fx.enrolling }}</strong> student(s) are still Enrolling. They stay as they are; check them in or return them first if they belong to the old term.</li>
+    {% if fx.unsubmitted is not none %}<li><strong>{{ fx.unsubmitted }}</strong> class(es) of the old term have no submitted grades. Their scores stay saved and can be viewed.</li>{% endif %}
+    <li>Balances, payments, registration forms and grades of the old term do not change.</li>
+    {% for w in fx.warnings %}<li class="p-2 bg-amber-100 text-amber-900 rounded">{{ w }}</li>{% endfor %}
+</ul>

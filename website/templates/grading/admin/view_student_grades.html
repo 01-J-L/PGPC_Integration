@@ -66,10 +66,6 @@
     <!-- THE FIX: Wrapped in overflow-x-auto and forced a minimum width -->
     <div class="bg-white dark:bg-slate-800 rounded-xl shadow-md border border-gray-200 dark:border-slate-700 overflow-hidden">
         <div class="overflow-x-auto">
-            <!-- Transmutation Macro -->
-            {% macro get_gp(score) -%}
-                {% if score is none or score == 0 %}-{% elif score >= 96 %}1.00{% elif score >= 92 %}1.25{% elif score >= 88 %}1.50{% elif score >= 84 %}1.75{% elif score >= 80 %}2.00{% elif score >= 75 %}2.25{% elif score >= 70 %}2.50{% elif score >= 65 %}2.75{% elif score >= 60 %}3.00{% else %}5.00{% endif %}
-            {%- endmacro %}
 
             <table class="w-full text-left min-w-[800px]">
                 <thead class="bg-gray-50 dark:bg-slate-700 border-b border-gray-200 dark:border-slate-600">
@@ -92,10 +88,10 @@
                             {{ item.subject.code }}<br>
                             <span class="text-gray-400 dark:text-slate-400 text-[10px] font-normal uppercase">{{ item.subject.description }}</span>
                         </td>
-                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ get_gp(g.prelim_grade if g else 0) }}</td>
-                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ get_gp(g.midterm_grade if g else 0) }}</td>
-                        <td class="px-4 py-4 text-center text-sm text-indigo-600 dark:text-indigo-400 font-bold">{{ get_gp(g.midterm_standing if g else 0) }}</td>
-                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ get_gp(g.final_term_grade if g else 0) }}</td>
+                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ point_of(g.prelim_grade if g else 0, g) }}</td>
+                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ point_of(g.midterm_grade if g else 0, g) }}</td>
+                        <td class="px-4 py-4 text-center text-sm text-indigo-600 dark:text-indigo-400 font-bold">{{ point_of(g.midterm_standing if g else 0, g) }}</td>
+                        <td class="px-4 py-4 text-center text-sm text-gray-600 dark:text-slate-300 font-medium">{{ point_of(g.final_term_grade if g else 0, g) }}</td>
                         <td class="px-4 py-4 text-center text-sm text-gray-900 dark:text-white font-bold">{{ g.final_grade|int if g and g.final_grade else '-' }}</td>
                         
                         <td class="px-4 py-4 text-center text-sm font-black

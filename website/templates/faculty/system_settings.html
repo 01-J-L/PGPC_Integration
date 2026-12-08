@@ -61,6 +61,27 @@
             {% endif %}
         </div>
 
+        <!-- 2026-12-H (CR-7) -->
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 text-sm text-gray-700 dark:text-slate-300 mb-6" id="term-change">
+            <p><strong>Term change: {{ 'Automatic' if ov.auto else 'Manual' }}.</strong>
+            {% if ov.auto and ov.next %}Next change: {{ ov.next.semester }} {{ ov.next.year_name }} on {{ ov.next.start_date.strftime('%B %d, %Y') }}.{% endif %}
+            {% if ov.changes %}Last change by {{ ov.changes[0].performed_by }} on {{ ov.changes[0].performed_at.strftime('%b %d, %Y %I:%M %p') }}.{% endif %}</p>
+            {% if ov.mismatch %}<p class="mt-2 text-amber-700 dark:text-amber-400">The enrollment side uses {{ ov.active.semester }} {{ ov.active.year_name }}; this side uses {{ ov.mismatch }}. The administrator can correct this in Enrollment → Academic Term.</p>{% endif %}
+            {% if ov.notice and faculty_can('terms.manage') %}<p class="mt-2 text-blue-700 dark:text-blue-300">Within 7 days: {{ ov.notice.moves }} Enrolled student(s) will move, {{ ov.notice.enrolling }} are still Enrolling{% if ov.notice.unsubmitted is not none %}, {{ ov.notice.unsubmitted }} class(es) have no submitted grades{% endif %}.</p>{% endif %}
+        </div>
+        {% if confirm %}
+        <form method="POST" class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 text-gray-800 dark:text-slate-200" id="confirm-term">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% for k, v in confirm.fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+            <input type="hidden" name="confirm_change" value="{{ confirm.fx.target.id }}">
+            <h2 class="text-lg font-semibold">Change the term to {{ confirm.fx.target.semester }} {{ confirm.fx.target.year_name }}?</h2>
+            {% set fx = confirm.fx %}{% include '_term_effects.html' %}
+            <div class="flex flex-wrap gap-3 mt-5">
+                <button class="min-h-[44px] px-5 bg-indigo-600 text-white rounded-lg font-medium">Change the term</button>
+                <a href="{{ url_for('faculty_main.system_settings') }}" class="min-h-[44px] inline-flex items-center px-5 border border-gray-300 dark:border-slate-600 rounded-lg">Cancel</a>
+            </div>
+        </form>
+        {% elif faculty_can('terms.manage') %}
         <!-- ACTIVE TERM FORM -->
         <form method="POST" action="" class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6">
             {{ form.hidden_tag() }}
@@ -69,8 +90,8 @@
                 <h2 class="text-lg font-semibold text-gray-800 dark:text-white">Update the academic term</h2>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
                     Pick an existing school year, or type a new one. When you switch semesters,
-                    update the semester dates in the same save. One save updates the dashboard,
-                    the scheduling lock, and the grading term.
+                    update the semester dates in the same save. One save updates enrollment,
+                    the dashboard, the scheduling lock and the grading term. Before the term changes you see how many students move.
                 </p>
             </div>
 
@@ -133,5 +154,8 @@
                 {{ form.submit_switch(class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-5 rounded-lg transition-colors cursor-pointer") }}
             </div>
         </form>
+        {% else %}
+        <p class="text-sm text-gray-500 dark:text-gray-400">Only the administrator can change the academic term.</p>
+        {% endif %}
     </div>
 {% endblock %}

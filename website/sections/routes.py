@@ -58,7 +58,9 @@ def _actor():
 
 
 def _arrange_args(src):
-    return {'program_id': (src.get('program_id') or '').strip(), 'year': (src.get('year') or '').strip(),
+    from website.sections.year_rules import year_number
+    year = (src.get('year') or '').strip()
+    return {'program_id': (src.get('program_id') or '').strip(), 'year': str(year_number(year) or year),
             'method': src.get('method') or 'shuffle', 'target': src.get('target') or 'even',
             'seed': (src.get('seed') or '').strip() or None, 'include_finalized': src.get('include_finalized') == '1'}
 
@@ -95,9 +97,11 @@ def arrange():
         key = (b.program_id, b.year_level, b.academic_term_id)
         if b.undone_at is None and key not in latest:
             latest[key] = b.id
-    db.session.rollback()
+    # 2026-12-H: no rollback before rendering; it made every object (each program of the list) load again, one query each.
+    # A preview writes nothing and the session is closed at the end of the request.
     return render_template('sections/arrange.html', programs=programs, args=args, term=term, sc=sc, pv=pv,
-                           error=error, history=hist, latest_ids=set(latest.values()), methods=A.METHOD_LABELS,
+                           error=error, history=hist, latest_ids=set(latest.values()), methods=svc.methods(),
+                           labels=A.METHOD_LABELS, extended=svc.extended(),
                            active_page='manage_sections')
 
 
@@ -117,6 +121,9 @@ def arrange_apply():
         moved = sum(1 for r in p['rows'] if r['old'] != r['new'])
         flash('Arrangement #%d applied: %d student(s) moved (%s).' % (batch.id, moved, A.METHOD_LABELS[batch.method]),
               'success')
+        if p['kept']:
+            flash('These subjects have no class in the new section and stayed in the old one: ' + '; '.join(p['kept'][:10])
+                  + ('; and %d more student(s)' % (len(p['kept']) - 10) if len(p['kept']) > 10 else '') + '.', 'warning')
     except A.ArrangeError as e:
         db.session.rollback()
         flash(' '.join(e.messages), 'danger')

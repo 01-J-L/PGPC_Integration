@@ -215,8 +215,18 @@ def create_app():
     app.jinja_env.globals['form_settings_payload'] = _fs_payload
     app.jinja_env.globals['form_settings_effective'] = _fs_effective
     app.jinja_env.globals['form_editable'] = _fs_editable
+    from .form_settings import sidebar_links as _fs_links                    # 2026-12-H (CR-1)
+    app.jinja_env.globals['student_edit_links'] = _fs_links
     from .finance.student_assistants import student_flags as _student_flags
     app.jinja_env.globals['student_flags'] = _student_flags
+    # 2026-12-H (CR-4): the Undo buttons (lists and student page); the server checks again
+    @app.context_processor
+    def _undo_enabled():
+        if request.endpoint in ('auth.admin_dropped_applications', 'auth.admin_not_enrolled_applications',
+                                'auth.admin_view_application_page'):
+            from .admin_tools.status_undo import enabled
+            return {'undo_enabled': enabled()}
+        return {}
 
     # Phase 7: grade visibility (release per term / program, holds)
     from .grades.routes import grade_release

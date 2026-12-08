@@ -559,6 +559,14 @@
                 <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-toggle-line"></i></div>
                 Form Settings
             </a>
+            {% if session.user_role == 'admin' or session.get('is_superadmin') %}
+            {# 2026-12-H: the page existed but no menu opened it #}
+            <a href="{{ url_for('admin_tools.feature_flags_page') }}" id="featureFlagsMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'feature_flags' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-flag-line"></i></div>
+                Feature Flags
+            </a>
+            {% endif %}
             <a href="{{ url_for('curriculum.index') }}" id="curriculumMenu"
                 class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'curriculum' %}active{% endif %}">
                 <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-book-2-line"></i></div>
@@ -980,6 +988,7 @@
                         const appId = actionUpdateStatus.dataset.id;
                         const newStatus = actionUpdateStatus.dataset.status;
                         if (newStatus === 'Enrolling') { openForceEnrolling([appId]); return; }
+                        if (CLOSING_STATUSES.includes(newStatus)) { closeStudents([appId], newStatus); return; }
                         updateStatus(appId, newStatus).then(data => {
                             if (data.success) { showToast(data.message, 'success'); setTimeout(() => window.location.reload(), 1200); }
                             else { showToast(data.message || `Failed to update status.`, 'error'); }
@@ -1028,6 +1037,39 @@
             }
             rowCheckboxes.forEach(cb => { cb.addEventListener('change', updateBulkActionsBar); });
             document.getElementById('closeBulkActions')?.addEventListener('click', () => { rowCheckboxes.forEach(cb => cb.checked = false); if (selectAllCheckbox) selectAllCheckbox.checked = false; updateBulkActionsBar(); });
+
+            // ---- 2026-12-H (CR-4): Dropped / Not Enrolled ask for the names and a reason first --------
+            const CLOSING_STATUSES = ['Dropped', 'Not Enrolled'];
+            function closeStudents(ids, status) {
+                const dlg = document.getElementById('closeStatusDialog');
+                const names = ids.map(id => document.querySelector(`tr[data-applicant-id="${id}"] .applicant-name`)?.textContent.replace(/\s+/g, ' ').trim() || `#${id}`);
+                dlg.querySelector('[data-title]').textContent = `Set ${status}: ${names.length === 1 ? names[0] : names.length + ' students'}?`;
+                const list = dlg.querySelector('[data-names]');
+                list.textContent = names.length > 1 ? names.slice(0, 12).join(' · ') + (names.length > 12 ? ` … and ${names.length - 12} more` : '') : '';
+                const reason = dlg.querySelector('textarea'), err = dlg.querySelector('[data-error]'), ok = dlg.querySelector('[data-ok]');
+                reason.value = ''; err.textContent = ''; ok.disabled = false;
+                dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+                ok.onclick = async () => {
+                    if (reason.value.trim().length < 5) { err.textContent = 'Give a reason (at least 5 characters).'; reason.focus(); return; }
+                    ok.disabled = true; err.textContent = '';
+                    let res;
+                    if (ids.length === 1) {
+                        const fd = new FormData(); fd.append('status', status); fd.append('reason', reason.value.trim());
+                        res = await fetch(`/admin/application/${ids[0]}/status`, { method: 'POST', body: fd });
+                    } else {
+                        res = await fetch('/admin/applications/bulk-update-status', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ids, action: status, type: 'status', reason: reason.value.trim() }) });
+                    }
+                    const data = await res.json();
+                    if (data.success) { dlg.close(); showToast(data.message, 'success'); setTimeout(() => window.location.reload(), 1200); }
+                    else { err.textContent = data.message || 'Nothing was changed.'; ok.disabled = false; }
+                };
+                dlg.showModal();
+            }
+            document.getElementById('bulkUndoBtn')?.addEventListener('click', () => {
+                const ids = Array.from(rowCheckboxes).filter(cb => cb.checked).map(cb => cb.dataset.id);
+                if (ids.length) window.location.href = document.getElementById('bulkUndoBtn').dataset.url + '?ids=' + ids.join(',');
+            });
 
             // ---- 2026-12 (C): Force to Enrolling modal --------------------------------------
             const fe = { ids: [], programId: null };
@@ -1088,6 +1130,7 @@
                 const selectedIds = Array.from(rowCheckboxes).filter(cb => cb.checked).map(cb => cb.dataset.id);
                 if (selectedIds.length === 0) { showToast('No applications selected.', 'info'); return; }
                 if (type === 'status' && action === 'Enrolling') { openForceEnrolling(selectedIds); return; }
+                if (type === 'status' && CLOSING_STATUSES.includes(action)) { closeStudents(selectedIds, action); return; }
                 const payload = { ids: selectedIds, action: action, type: type };
                 const response = await fetch('/admin/applications/bulk-update-status', {
                     method: 'POST',
@@ -1562,6 +1605,20 @@
 
     <script src="{{ url_for('static', filename='js/table-pagination.js') }}"></script>
 <script src="{{ url_for('static', filename='js/auto_search.js') }}"></script>
+    <!-- 2026-12-H (CR-4) -->
+    <dialog id="closeStatusDialog" class="rounded-lg p-0 w-[92vw] max-w-md">
+        <div class="p-5 space-y-3">
+            <h3 class="text-lg font-semibold text-gray-800" data-title></h3>
+            <p class="text-xs text-gray-600" data-names></p>
+            <label class="block text-sm text-gray-700">Reason
+                <textarea rows="3" maxlength="500" class="mt-1 w-full border border-gray-300 rounded px-3 py-2 text-sm"></textarea></label>
+            <p class="text-sm text-red-600" data-error role="alert"></p>
+            <div class="flex justify-end gap-2">
+                <button type="button" data-cancel class="min-h-[44px] px-4 border border-gray-300 rounded text-sm">Cancel</button>
+                <button type="button" data-ok class="min-h-[44px] px-4 bg-red-600 text-white rounded text-sm font-medium">Confirm</button>
+            </div>
+        </div>
+    </dialog>
 </body>
 
 </html>

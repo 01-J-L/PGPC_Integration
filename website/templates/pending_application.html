@@ -323,7 +323,7 @@ tailwind.config = {
                                 <!-- Action Buttons -->
                                 <div class="flex flex-wrap gap-3">
                                     <a href="{{ url_for('auth.student_documents') }}" class="bg-white border border-gray-300 text-gray-700 px-5 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-2"><i class="ri-folder-upload-line"></i> My Documents</a>
-                                    {% if can_edit_application %}
+                                    {% if student_can.admission %}
                                     <a id="editApplicationBtn" href="{{ url_for('auth.edit_application_page', applicant_id=application.applicant_id) }}" class="bg-white border border-gray-300 text-gray-700 px-5 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-2"><i class="ri-edit-2-line"></i> Edit Application</a>
                                     {% endif %}
                                     {% if status == 'Eligible for Enrollment' %}
@@ -349,8 +349,8 @@ tailwind.config = {
                                     </button>
                                     {% endif %}
 
-                                    {% if status == 'Enrolling' %}
-                                    <a href="{{ url_for('views.enrollment_form_page', applicant_id=application.applicant_id) }}" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-green-700 transition-colors shadow-sm flex items-center gap-2">
+                                    {% if student_can.enrollment %}
+                                    <a id="editEnrollmentBtn" href="{{ url_for('views.enrollment_form_page', applicant_id=application.applicant_id) }}" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-green-700 transition-colors shadow-sm flex items-center gap-2">
                                         <i class="ri-file-edit-line"></i> Edit Enrollment Form
                                     </a>
                                     {% endif %}
@@ -364,7 +364,7 @@ tailwind.config = {
                                 {% if status == 'Enrolling' %}
                                 <p class="mt-4 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-start gap-2">
                                     <i class="ri-information-line text-base mt-0.5"></i>
-                                    <span>Your enrollment is not yet final. You can still correct the information you submitted until the Registrar officially enrolls you.</span>
+                                    <span>Your enrollment is not yet final. {% if student_can.enrollment %}You can still correct the information you submitted{% if not student_can.extended %} until the Registrar officially enrolls you{% endif %}.{% else %}Contact the Registrar's Office if something must be corrected.{% endif %}</span>
                                 </p>
                                 {% endif %}
                             </div>
@@ -425,12 +425,14 @@ tailwind.config = {
                                      src="{{ url_for('auth.get_applicant_photo', applicant_id=application.applicant_id) }}?t={{ application.last_updated_at.timestamp() if application.last_updated_at else '' }}"
                                      onerror="this.src='{{ url_for('static', filename='images/default_avatar.png') }}'"
                                      alt="2x2 Photo" class="w-28 h-28 rounded-lg object-cover border border-gray-200">
+                                {% if student_can.upload or not student_can.extended %}
                                 <input type="file" id="accountPhotoInput" accept="image/*" class="hidden">
                                 <button type="button" id="accountUploadPhotoBtn"
                                         class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors">
                                     Upload / Change Photo
                                 </button>
                                 <p class="text-xs text-gray-500 text-center">Optional. Recent 2x2 photo with white background.</p>
+                                {% endif %}
                             </div>
                         </div>
                     </div>

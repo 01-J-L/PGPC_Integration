@@ -30,6 +30,21 @@ def table_exists(name):
     return ok
 
 
+def migration_applied(migration_id):
+    """Is this migration recorded in `schema_migrations`? For tables that also need seeded rows: db.create_all()
+    creates a missing table at start-up, but EMPTY. Cached like table_exists()."""
+    key = 'migration:' + migration_id
+    hit = _cache.get(key)
+    now = time.time()
+    if hit is not None and (hit[0] or now - hit[1] < RECHECK_SECONDS):
+        return hit[0]
+    from website import db
+    ok = table_exists('schema_migrations') and db.session.execute(
+        text("SELECT 1 FROM schema_migrations WHERE id = :i"), {'i': migration_id}).fetchone() is not None
+    _cache[key] = (ok, now)
+    return ok
+
+
 def forget(name=None):
     """Tests: drop the cached answer (all tables when name is None)."""
     if name is None:

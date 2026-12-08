@@ -2,7 +2,7 @@
 
 Every flag is a row in `system_settings` ('1' = on, '0' = off). A missing row means the
 DEFAULT below, which is ON for every change request (master prompt rule 2.6), so a flag can be
-switched off from Admin -> System Settings without a deploy if a problem appears.
+switched off from Admin -> Feature Flags without a deploy if a problem appears.
 
     feature_flags.enabled('cr1_program_max_units')
     feature_flags.setting('receipt_treasurer_name')
@@ -24,6 +24,17 @@ FLAGS = {
     'cr4_receipt_cath_format': ('1', 'CR-4: official receipts print in the PGPC_RECEIPT_WRITER (cath) format'),
     'delete_block_with_payments': ('1', 'Delete fix: a student with valid payments cannot be hard-deleted '
                                         '(archive instead)'),
+    # 2026-12-H. Defaults from decisions D9 (off) and D10 (on) of the round-H prompt.
+    'h1_student_edit_extended': ('0', 'H CR-1: the Edit/Upload switches also cover Enrolling and Enrolled students, '
+                                      'and OFF hides the button completely'),
+    'h2_offered_subjects': ('1', 'H CR-2: back subjects can be taken in any program that offers them this term'),
+    'h3_equalize_shuffle': ('1', 'H CR-3: Equalize A-Z with preview and undo; Shuffle mixes the old sections'),
+    'h4_undo_drop': ('1', 'H CR-4: Undo for Dropped and Not Enrolled'),
+    'h5_admin_both_portals': ('1', 'H CR-5: the administrator signs in to the faculty portal with the same account'),
+    'h6_grade_submission': ('0', 'H CR-6: grade submission window, deadline and extensions'),
+    'h7_automatic_term': ('0', 'H CR-7: the Automatic term change switch may be used'),
+    'h8_grading_formula': ('1', 'H CR-8: the grading formula can be edited (version 1 = the old fixed formula)'),
+    'h9_receipt_paper': ('1', 'H CR-9: receipts use the paper width and height from Receipt Settings'),
 }
 
 # key -> default
@@ -36,6 +47,8 @@ SETTINGS = {
     'receipt_date_format': 'mm/dd/yy',          # the format of cell B8 of the cath sheet
     'receipt_offset_x_mm': '0',
     'receipt_offset_y_mm': '0',
+    'receipt_paper_width_mm': '96.5',           # 2026-12-H (CR-9): size of the printer's form; 3.8 x 8.611 in as before
+    'receipt_paper_height_mm': '218.7',
 }
 
 # what the cashier can choose for the receipt date (label, strftime)
@@ -59,6 +72,19 @@ def enabled(flag):
     default = FLAGS[flag][0]
     value = _read(flag)
     return (default if value is None else str(value).strip()) == '1'
+
+
+def enabled_many(*flags):
+    """{flag: bool} for several flags with ONE query (a page that needs more than one)."""
+    values = {}
+    try:
+        from website import db
+        from sqlalchemy import bindparam
+        values = dict(db.session.execute(text("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN :k")
+                                         .bindparams(bindparam('k', expanding=True)), {'k': list(flags)}).fetchall())
+    except Exception:
+        pass
+    return {f: str(values.get(f) if values.get(f) is not None else FLAGS[f][0]).strip() == '1' for f in flags}
 
 
 def setting(key):

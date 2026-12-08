@@ -179,7 +179,7 @@ def test_dean_delete_no_longer_destroys_class_records(app, client, dbx, world):
     sid = new_section(dbx, world, '1P')
     teacher = faculty(dbx, 'faculty')
     fa = dbx.x("INSERT INTO faculty_assignments (faculty_id, subject_id, section_id) VALUES (%s,%s,%s)", (teacher, world['legacy']['A 101'], sid))
-    dean = faculty(dbx, 'dean')
+    dean = faculty(dbx, 'admin')
     as_faculty(client, dean)
     client.post('/faculty/section/delete/%d' % sid)
     assert exists(dbx, sid) and dbx.one("SELECT id FROM faculty_assignments WHERE id=%s", (fa,))
@@ -201,7 +201,7 @@ def test_hub_shows_archived_sections(app, client, dbx, world):
     dbx.x("INSERT INTO system_settings (setting_key, setting_value) VALUES ('school_year','2026-2027') ON DUPLICATE KEY UPDATE setting_value='2026-2027'")
     sid = new_section(dbx, world, '1N')
     run(app, lambda: prot().archive(A(*REG), sid, 'closed'))
-    as_faculty(client, faculty(dbx, 'dean'))
+    as_faculty(client, faculty(dbx, 'admin'))
     page = client.get('/faculty/section-schedule-hub').get_data(as_text=True)
     assert 'Archived' in page and '/faculty/section/restore/%d' % sid in page
 
@@ -223,7 +223,7 @@ def test_faculty_program_delete_checks_sections(app, client, dbx, world):
     pid, sid = _bare_program(dbx)
     s = make_student(dbx, {'title': 'Someone else'})
     dbx.x("UPDATE applicants SET section_id=%s WHERE applicant_id=%s", (sid, s['applicant_id']))
-    as_faculty(client, faculty(dbx, 'dean'))
+    as_faculty(client, faculty(dbx, 'admin'))
     client.post('/faculty/delete-program/%s' % pid)
     assert 'section(s) still in use' in flashes(client)
     assert dbx.one("SELECT program_id FROM programs WHERE program_id=%s", (pid,))

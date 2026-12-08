@@ -158,6 +158,8 @@
                     {{ nav_link('faculty_main.room_schedule', 'ri-building-line', 'Room Utilization') }}
                     {{ nav_link('faculty_main.grading_admin_dashboard', 'ri-graduation-cap-line', 'Grading Dashboard') }}
                     {{ nav_link('faculty_main.grading_student_records', 'ri-file-list-3-line', 'Student Records') }}
+                    {{ nav_link('faculty_main.grade_submission', 'ri-send-plane-line', 'Grade Submission') }}
+                    {{ nav_link('faculty_main.grading_formula', 'ri-percent-line', 'Grading Formula') }}
 
                     <div class="px-6 py-2 mt-4 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">Administration</div>
                     {{ nav_link('faculty_main.pending_approvals', 'ri-user-add-line', 'Pending Approvals') }}
@@ -178,8 +180,8 @@
                 </div>
             {% endcall %}
 
-        <!-- DEAN'S SIDEBAR -->
-        {% elif current_user.role|lower == 'dean' %}
+        <!-- DEAN / PROGRAM CHAIR SIDEBAR -->
+        {% elif current_user.role|lower in ('dean', 'program_chair') %}
             {% call sidebar_base() %}
                 <div class="sidebar-header p-6 flex items-center space-x-3">
                     <img src="{{ url_for('static', filename='images/logo.jpg') }}" alt="Logo" class="h-8 w-8 rounded-full">
@@ -188,7 +190,6 @@
                 <nav class="flex-grow overflow-y-auto">
                     <div class="px-6 py-2 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">Main Menu</div>
                     {{ nav_link('faculty_main.dashboard', 'ri-dashboard-line', 'Dashboard') }}
-                    {{ nav_link('faculty_main.user_management', 'ri-group-line', 'User Management') }}
                     {{ nav_link('faculty_main.view_notifications', 'ri-notification-3-line', 'Notifications') }}
 
                     <div class="px-6 py-2 mt-4 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">Scheduling & Grading</div>
@@ -197,13 +198,18 @@
                     {{ nav_link('faculty_main.room_schedule', 'ri-building-line', 'Room Utilization') }}
                     {{ nav_link('faculty_main.grading_admin_dashboard', 'ri-graduation-cap-line', 'Grading Dashboard') }}
                     {{ nav_link('faculty_main.grading_student_records', 'ri-file-list-3-line', 'Student Records') }}
+                    {{ nav_link('faculty_main.grade_submission', 'ri-send-plane-line', 'Grade Submission') }}
+                    {{ nav_link('faculty_main.grading_formula', 'ri-percent-line', 'Grading Formula') }}
+
+                    <div class="px-6 py-2 mt-4 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">My Classes</div>
+                    {{ nav_link('faculty_main.my_schedule', 'ri-calendar-check-line', 'My Schedule') }}
+                    {{ nav_link('faculty_main.grading_grade_management', 'ri-edit-2-line', 'Grade Management') }}
 
                     <div class="px-6 py-2 mt-4 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">Administration</div>
-                    {{ nav_link('faculty_main.pending_approvals', 'ri-user-add-line', 'Pending Approvals') }}
                     {{ nav_link('faculty_main.manage_programs', 'ri-book-2-line', 'Manage Programs') }}
-                    {{ nav_link('faculty_main.manage_rooms', 'ri-building-4-line', 'Manage Rooms') }}
+                    {{ nav_link('faculty_main.manage_rooms', 'ri-building-4-line', 'Rooms') }}
                     {{ nav_link('faculty_main.absence_reports_list', 'ri-user-unfollow-line', 'Absence Reports') }}
-                    {{ nav_link('faculty_main.system_settings', 'ri-settings-3-line', 'System Settings') }}
+                    {{ nav_link('faculty_main.system_settings', 'ri-settings-3-line', 'Academic Term') }}
                     {{ nav_link('faculty_main.analytics', 'ri-bar-chart-2-line', 'Analytics') }}
                     {{ nav_link('faculty_main.school_year_analytics', 'ri-calendar-event-line', 'S.Y. Analytics') }}
                 </nav>
@@ -224,7 +230,7 @@
                     <h2 class="text-lg font-semibold text-slate-800 dark:text-white">{{ current_user.full_name }}</h2>
                     <p class="text-sm text-slate-500 dark:text-slate-400 truncate w-full">{{ current_user.email }}</p>
                 </div>
-                <nav class="flex-grow mt-2">
+                <nav class="flex-grow mt-2 overflow-y-auto">
                     <div class="px-6 py-2 text-xs uppercase text-slate-400 dark:text-slate-500 font-semibold">Main Menu</div>
                     {{ nav_link('faculty_main.dashboard', 'ri-dashboard-line', 'Dashboard') }}
                     {{ nav_link('faculty_main.my_analytics', 'ri-line-chart-line', 'My Analytics') }}
@@ -236,6 +242,9 @@
                     {{ nav_link('faculty_main.grading_faculty_dashboard', 'ri-graduation-cap-line', 'Grading Dashboard') }}
                     {{ nav_link('faculty_main.grading_manage_classes', 'ri-book-2-line', 'My Classes') }}
                     {{ nav_link('faculty_main.grading_grade_management', 'ri-edit-2-line', 'Grade Management') }}
+                    {{ nav_link('faculty_main.grade_submission', 'ri-send-plane-line', 'Grade Submission') }}
+                    {{ nav_link('faculty_main.grading_formula', 'ri-percent-line', 'Grading Formula') }}
+                    {{ nav_link('faculty_main.system_settings', 'ri-settings-3-line', 'Academic Term') }}
                 </nav>
                 <div class="p-4 mt-auto">
                     <a href="{{ url_for('faculty_auth.logout') }}" class="flex items-center w-full px-4 py-2 text-sm rounded-lg text-slate-600 dark:text-slate-300 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:bg-rose-500/20 dark:hover:text-rose-400 transition-colors duration-200">
@@ -247,7 +256,7 @@
 
         <!-- Main Content Area -->
         <!-- FIX: Added 'fade-in' to smooth out the initial rendering glitches -->
-        <div class="flex-1 md:pl-72 fade-in">
+        <div class="flex-1 min-w-0 md:pl-72 fade-in">
             <header class="h-20 flex items-center justify-between px-6 sticky top-4 z-20">
                 <!-- Mobile Menu Button -->
                 <button @click="isSidebarOpen = true" class="md:hidden text-slate-600 dark:text-slate-300 p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10">
@@ -262,7 +271,7 @@
                         <i class="ri-moon-line text-xl" x-show="theme === 'dark'" style="display:none;"></i>
                     </button>
 
-                    {% if current_user.role|lower in ('dean', 'admin', 'superadmin') %}
+                    {% if faculty_can('schedule.manage') %}
                         <div class="relative" x-data="{ isOpen: false }">
                             <button @click="isOpen = !isOpen" class="flex items-center space-x-2 p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10">
                                 <div class="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center"><i class="ri-user-line text-slate-600 dark:text-slate-400"></i></div>

@@ -83,7 +83,7 @@
             {% endif %}
 
             <div class="relative w-full sm:w-64">
-                <select name="assignment_id" onchange="window.location.href='?assignment_id='+this.value" class="block w-full pl-3 pr-10 py-2 text-base border-gray-300 dark:border-slate-600 text-gray-900 dark:text-white focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md shadow-sm bg-gray-50 dark:bg-slate-700">
+                <select name="assignment_id" onchange="window.location.href='?{% if past %}term_id={{ term.id }}&{% endif %}assignment_id='+this.value" class="block w-full pl-3 pr-10 py-2 text-base border-gray-300 dark:border-slate-600 text-gray-900 dark:text-white focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md shadow-sm bg-gray-50 dark:bg-slate-700">
                     <option value="">-- Select Class --</option>
                     {% for a in assignments %}
                     <option value="{{ a.id }}" {% if selected_assignment and a.id == selected_assignment.id %}selected{% endif %}>
@@ -102,9 +102,9 @@
                 <div class="dropdown-content">
                     <a href="#" onclick="window.print(); return false;"><strong>📄 Class Record (Full)</strong></a>
                     <hr>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, report_type='prelim') }}" target="_blank">📊 Prelim Report</a>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, report_type='midterm') }}" target="_blank">📊 Midterm Report</a>
-                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, report_type='finals') }}" target="_blank">📊 Final Report</a>
+                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='prelim') }}" target="_blank">📊 Prelim Report</a>
+                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='midterm') }}" target="_blank">📊 Midterm Report</a>
+                    <a href="{{ url_for('faculty_main.grading_print_faculty_report', assignment_id=selected_assignment.id, term_id=(term.id if past else None), report_type='finals') }}" target="_blank">📊 Final Report</a>
                 </div>
             </div>
 
@@ -114,10 +114,10 @@
                     Excel ▾
                 </button>
                 <div class="dropdown-content">
-                    <a href="{{ url_for('faculty_main.grading_export_grades', assignment_id=selected_assignment.id) }}"><strong>📥 Export Grades</strong></a>
+                    <a href="{{ url_for('faculty_main.grading_export_grades', assignment_id=selected_assignment.id, term_id=(term.id if past else None)) }}"><strong>📥 Export Grades</strong></a>
                     <a href="{{ url_for('faculty_main.grading_grades_template', assignment_id=selected_assignment.id) }}">📄 Download Blank Template</a>
-                    <hr>
-                    <a href="#" onclick="openImportModal(); return false;">📤 Import Grades</a>
+                    {% if not locked %}<hr>
+                    <a href="#" onclick="openImportModal(); return false;">📤 Import Grades</a>{% endif %}
                 </div>
             </div>
             {% endif %}
@@ -125,9 +125,32 @@
     </div>
 
 
+    <!-- 2026-12-H (CR-6): term, submission window and state of the class -->
+    <div class="bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200 dark:border-slate-700 text-sm text-gray-700 dark:text-slate-300 flex flex-wrap items-center gap-x-6 gap-y-2 no-print" id="grade-status">
+        <span><strong>{{ term.semester ~ ' ' ~ term.year_name if term else 'No academic term' }}</strong>{% if past %} (read only){% endif %}</span>
+        {% if old_terms %}
+        <label class="flex items-center gap-2">Other terms
+            <select onchange="window.location.href = this.value ? '?term_id=' + this.value : '?'" class="min-h-[44px] rounded-md border border-gray-300 dark:border-slate-600 dark:bg-slate-700 px-2">
+                <option value="">Current term</option>
+                {% for t in old_terms %}<option value="{{ t.id }}" {{ 'selected' if past and t.id == term.id }}>{{ t.semester }} {{ t.year_name }}</option>{% endfor %}
+            </select></label>
+        {% endif %}
+        {% if use_window and not past %}
+            {% if submitted %}<span class="text-green-700 dark:text-green-400 font-semibold" data-state="submitted">Submitted on {{ submission.submitted_at.strftime('%b %d, %Y %I:%M %p') }}. This class is locked.</span>
+            {% elif submission and submission.status == 'returned' %}<span class="text-amber-700 dark:text-amber-400 font-semibold" data-state="returned">Returned by {{ submission.returned_by }}: “{{ submission.return_reason }}”</span>{% endif %}
+            {% if not submitted %}
+            {% if may.ok %}<span data-window="open">Deadline: <strong>{{ may.until.strftime('%b %d, %Y %I:%M %p') }}</strong>{{ ' (your extension)' if may.extended }} — {{ left }} left</span>
+            {% else %}<span data-window="closed" class="text-red-700 dark:text-red-400">{{ may.reason }}</span>{% endif %}
+            {% endif %}
+        {% elif submitted %}<span class="text-green-700 dark:text-green-400 font-semibold" data-state="submitted">Submitted. This class is locked.</span>{% endif %}
+        {% if unlinked %}<span class="text-amber-700 dark:text-amber-400">{{ unlinked }} older score row(s) of yours have no term yet, so they are not shown. Ask the administrator to assign the term (Grade Submission).</span>{% endif %}
+    </div>
+
     {% if selected_assignment %}
-    <form method="POST">
+    <form method="POST" id="gradeForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="assignment_id" value="{{ selected_assignment.id }}">
+        <fieldset {{ 'disabled' if locked }} class="min-w-0">
         
         <div class="bg-white dark:bg-slate-800 table-wrapper">
             <table class="grade-table">
@@ -135,17 +158,17 @@
                     <!-- ROW 1: MAIN HEADERS -->
                     <tr>
                         <th rowspan="4" class="sticky-col">STUDENT NAME</th>
-                        <th id="th-prelim" colspan="13" class="bg-prelim-head">PRELIM (20% Q, 20% R, 10% A, 50% E)</th>
+                        <th id="th-prelim" colspan="13" class="bg-prelim-head">PRELIM ({{ pct('prelim','quiz') }} Q, {{ pct('prelim','recitation') }} R, {{ pct('prelim','activity') }} A, {{ pct('prelim','exam') }} E)</th>
                         <th rowspan="4" class="col-blue">PG</th>
                         <th rowspan="4" class="col-blue">GRADE<br>POINT</th>
                         
-                        <th id="th-midterm" colspan="13" class="bg-mid-head">MIDTERM (20% Q, 10% R, 20% A, 50% E)</th>
+                        <th id="th-midterm" colspan="13" class="bg-mid-head">MIDTERM ({{ pct('midterm','quiz') }} Q, {{ pct('midterm','recitation') }} R, {{ pct('midterm','activity') }} A, {{ pct('midterm','exam') }} E)</th>
                         <th rowspan="4" class="col-green">MG</th>
                         <th rowspan="4" class="col-green">GRADE<br>POINT</th>
                         <th rowspan="4" class="col-blue">M_STA<br>NDING</th>
                         <th rowspan="4" class="col-green">GRADING<br>POINT</th>
 
-                        <th id="th-final" colspan="13" class="bg-fin-head">FINALS (20% Q, 20% R, 10% A, 50% E)</th>
+                        <th id="th-final" colspan="13" class="bg-fin-head">FINALS ({{ pct('finals','quiz') }} Q, {{ pct('finals','recitation') }} R, {{ pct('finals','activity') }} A, {{ pct('finals','exam') }} E)</th>
                         <th rowspan="4" class="col-blue">FG</th>
                         <th rowspan="4" class="col-blue">GRADE<br>POINT</th>
                         <th rowspan="4" class="col-blue">OVER<br>ALL</th>
@@ -160,9 +183,9 @@
                     </tr>
 
                     <tr>
-                        <th id="th-prelim-q" colspan="5" class="bg-orange-sub">20%</th> <th class="bg-orange-sub">20%</th> <th id="th-prelim-a" colspan="4" class="bg-orange-sub">10%</th> <th colspan="3">points 100</th>
-                        <th id="th-mid-q" colspan="5" class="bg-orange-sub">20%</th> <th class="bg-orange-sub">10%</th> <th id="th-mid-a" colspan="4" class="bg-orange-sub">20%</th> <th colspan="3">points 100</th>
-                        <th id="th-fin-q" colspan="5" class="bg-orange-sub">20%</th> <th class="bg-orange-sub">20%</th> <th id="th-fin-a" colspan="4" class="bg-orange-sub">10%</th> <th colspan="3">points 100</th>
+                        <th id="th-prelim-q" colspan="5" class="bg-orange-sub">{{ pct('prelim','quiz') }}</th> <th class="bg-orange-sub">{{ pct('prelim','recitation') }}</th> <th id="th-prelim-a" colspan="4" class="bg-orange-sub">{{ pct('prelim','activity') }}</th> <th colspan="3">points 100</th>
+                        <th id="th-mid-q" colspan="5" class="bg-orange-sub">{{ pct('midterm','quiz') }}</th> <th class="bg-orange-sub">{{ pct('midterm','recitation') }}</th> <th id="th-mid-a" colspan="4" class="bg-orange-sub">{{ pct('midterm','activity') }}</th> <th colspan="3">points 100</th>
+                        <th id="th-fin-q" colspan="5" class="bg-orange-sub">{{ pct('finals','quiz') }}</th> <th class="bg-orange-sub">{{ pct('finals','recitation') }}</th> <th id="th-fin-a" colspan="4" class="bg-orange-sub">{{ pct('finals','activity') }}</th> <th colspan="3">points 100</th>
                     </tr>
 
                     <!-- ROW 4: DATA COLUMNS -->
@@ -302,88 +325,85 @@
                     <!-- AVE CALCS -->
                     {% set p_ave_q = ((g.p_quiz_total / selected_assignment.p_total_max_q * 100))|round|int if (g and selected_assignment.p_total_max_q > 0) else 0 %}
                     {% set p_ave_a = ((g.p_act_total / selected_assignment.p_total_max_a * 100))|round|int if (g and selected_assignment.p_total_max_a > 0) else 0 %}
-                    {% set p_eq_e = ((g.p_exam / p_max_e_val * 100))|round|int if (g and p_max_e_val > 0) else 0 %}
+                    {% set p_eq_e = (((g.p_exam or 0) / p_max_e_val * 100))|round|int if (g and p_max_e_val > 0) else 0 %}
 
                     {% set m_ave_q = ((g.m_quiz_total / selected_assignment.m_total_max_q * 100))|round|int if (g and selected_assignment.m_total_max_q > 0) else 0 %}
                     {% set m_ave_a = ((g.m_act_total / selected_assignment.m_total_max_a * 100))|round|int if (g and selected_assignment.m_total_max_a > 0) else 0 %}
-                    {% set m_eq_e = ((g.m_exam / m_max_e_val * 100))|round|int if (g and m_max_e_val > 0) else 0 %}
+                    {% set m_eq_e = (((g.m_exam or 0) / m_max_e_val * 100))|round|int if (g and m_max_e_val > 0) else 0 %}
 
                     {% set f_ave_q = ((g.f_quiz_total / selected_assignment.f_total_max_q * 100))|round|int if (g and selected_assignment.f_total_max_q > 0) else 0 %}
                     {% set f_ave_a = ((g.f_act_total / selected_assignment.f_total_max_a * 100))|round|int if (g and selected_assignment.f_total_max_a > 0) else 0 %}
-                    {% set f_eq_e = ((g.f_exam / f_max_e_val * 100))|round|int if (g and f_max_e_val > 0) else 0 %}
+                    {% set f_eq_e = (((g.f_exam or 0) / f_max_e_val * 100))|round|int if (g and f_max_e_val > 0) else 0 %}
                     
-                    {% macro get_gp(score) -%}
-                        {% if score >= 96 %}1.00{% elif score >= 92 %}1.25{% elif score >= 88 %}1.50{% elif score >= 84 %}1.75{% elif score >= 80 %}2.00{% elif score >= 75 %}2.25{% elif score >= 70 %}2.50{% elif score >= 65 %}2.75{% elif score >= 60 %}3.00{% else %}5.00{% endif %}
-                    {%- endmacro %}
 
                     <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
                         <input type="hidden" name="student_id" value="{{ student.id }}">
                         <td class="sticky-col">{{ student.name }}</td>
                         
                         <!-- PRELIM DATA -->
-                        <td><input type="number" name="p_q1_{{student.id}}" value="{{ g.p_q1 if g else '' }}"></td>
-                        <td><input type="number" name="p_q2_{{student.id}}" value="{{ g.p_q2 if g else '' }}"></td>
-                        <td><input type="number" name="p_q3_{{student.id}}" value="{{ g.p_q3 if g else '' }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="p_q4_{{student.id}}" value="{{ g.p_q4 if g else '' }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="p_q5_{{student.id}}" value="{{ g.p_q5 if g else '' }}"></td>
+                        <td><input type="number" name="p_q1_{{student.id}}" value="{{ score(g, 'p_q1') }}"></td>
+                        <td><input type="number" name="p_q2_{{student.id}}" value="{{ score(g, 'p_q2') }}"></td>
+                        <td><input type="number" name="p_q3_{{student.id}}" value="{{ score(g, 'p_q3') }}"></td>
+                        <td class="col-q4 hidden-col"><input type="number" name="p_q4_{{student.id}}" value="{{ score(g, 'p_q4') }}"></td>
+                        <td class="col-q5 hidden-col"><input type="number" name="p_q5_{{student.id}}" value="{{ score(g, 'p_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_q }}</td>
-                        <td><input type="number" name="p_recit_{{student.id}}" value="{{ g.p_recit if g else '' }}"></td>
-                        <td><input type="number" name="p_act1_{{student.id}}" value="{{ g.p_act1 if g else '' }}"></td>
-                        <td><input type="number" name="p_act2_{{student.id}}" value="{{ g.p_act2 if g else '' }}"></td>
-                        <td><input type="number" name="p_act3_{{student.id}}" value="{{ g.p_act3 if g else '' }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="p_act4_{{student.id}}" value="{{ g.p_act4 if g else '' }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="p_act5_{{student.id}}" value="{{ g.p_act5 if g else '' }}"></td>
+                        <td><input type="number" name="p_recit_{{student.id}}" value="{{ score(g, 'p_recit') }}"></td>
+                        <td><input type="number" name="p_act1_{{student.id}}" value="{{ score(g, 'p_act1') }}"></td>
+                        <td><input type="number" name="p_act2_{{student.id}}" value="{{ score(g, 'p_act2') }}"></td>
+                        <td><input type="number" name="p_act3_{{student.id}}" value="{{ score(g, 'p_act3') }}"></td>
+                        <td class="col-a4 hidden-col"><input type="number" name="p_act4_{{student.id}}" value="{{ score(g, 'p_act4') }}"></td>
+                        <td class="col-a5 hidden-col"><input type="number" name="p_act5_{{student.id}}" value="{{ score(g, 'p_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_a }}</td>
-                        <td><input type="number" name="p_exam_{{student.id}}" value="{{ g.p_exam if g else '' }}"></td>
+                        <td><input type="number" name="p_exam_{{student.id}}" value="{{ score(g, 'p_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_eq_e }}</td>
                         <td class="col-blue">{{ g.prelim_grade|int if g and g.prelim_grade else 0 }}</td>
-                        <td class="col-blue">{{ get_gp(g.prelim_grade|int if g else 0) }}</td>
+                        <td class="col-blue">{{ point_of((g.prelim_grade or 0)|int if g else 0) }}</td>
 
                         <!-- MIDTERM DATA -->
-                        <td><input type="number" name="m_q1_{{student.id}}" value="{{ g.m_q1 if g else '' }}"></td>
-                        <td><input type="number" name="m_q2_{{student.id}}" value="{{ g.m_q2 if g else '' }}"></td>
-                        <td><input type="number" name="m_q3_{{student.id}}" value="{{ g.m_q3 if g else '' }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="m_q4_{{student.id}}" value="{{ g.m_q4 if g else '' }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="m_q5_{{student.id}}" value="{{ g.m_q5 if g else '' }}"></td>
+                        <td><input type="number" name="m_q1_{{student.id}}" value="{{ score(g, 'm_q1') }}"></td>
+                        <td><input type="number" name="m_q2_{{student.id}}" value="{{ score(g, 'm_q2') }}"></td>
+                        <td><input type="number" name="m_q3_{{student.id}}" value="{{ score(g, 'm_q3') }}"></td>
+                        <td class="col-q4 hidden-col"><input type="number" name="m_q4_{{student.id}}" value="{{ score(g, 'm_q4') }}"></td>
+                        <td class="col-q5 hidden-col"><input type="number" name="m_q5_{{student.id}}" value="{{ score(g, 'm_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_q }}</td>
-                        <td><input type="number" name="m_recit_{{student.id}}" value="{{ g.m_recit if g else '' }}"></td>
-                        <td><input type="number" name="m_act1_{{student.id}}" value="{{ g.m_act1 if g else '' }}"></td>
-                        <td><input type="number" name="m_act2_{{student.id}}" value="{{ g.m_act2 if g else '' }}"></td>
-                        <td><input type="number" name="m_act3_{{student.id}}" value="{{ g.m_act3 if g else '' }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="m_act4_{{student.id}}" value="{{ g.m_act4 if g else '' }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="m_act5_{{student.id}}" value="{{ g.m_act5 if g else '' }}"></td>
+                        <td><input type="number" name="m_recit_{{student.id}}" value="{{ score(g, 'm_recit') }}"></td>
+                        <td><input type="number" name="m_act1_{{student.id}}" value="{{ score(g, 'm_act1') }}"></td>
+                        <td><input type="number" name="m_act2_{{student.id}}" value="{{ score(g, 'm_act2') }}"></td>
+                        <td><input type="number" name="m_act3_{{student.id}}" value="{{ score(g, 'm_act3') }}"></td>
+                        <td class="col-a4 hidden-col"><input type="number" name="m_act4_{{student.id}}" value="{{ score(g, 'm_act4') }}"></td>
+                        <td class="col-a5 hidden-col"><input type="number" name="m_act5_{{student.id}}" value="{{ score(g, 'm_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_a }}</td>
-                        <td><input type="number" name="m_exam_{{student.id}}" value="{{ g.m_exam if g else '' }}"></td>
+                        <td><input type="number" name="m_exam_{{student.id}}" value="{{ score(g, 'm_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_eq_e }}</td>
                         <td class="col-green">{{ g.midterm_grade|int if g and g.midterm_grade else 0 }}</td>
-                        <td class="col-green">{{ get_gp(g.midterm_grade|int if g else 0) }}</td>
+                        <td class="col-green">{{ point_of((g.midterm_grade or 0)|int if g else 0) }}</td>
                         <td class="col-blue">{{ g.midterm_standing|int if g and g.midterm_standing else 0 }}</td>
-                        <td class="col-green">{{ get_gp(g.midterm_standing|int if g else 0) }}</td>
+                        <td class="col-green">{{ point_of((g.midterm_standing or 0)|int if g else 0) }}</td>
 
                         <!-- FINAL DATA -->
-                        <td><input type="number" name="f_q1_{{student.id}}" value="{{ g.f_q1 if g else '' }}"></td>
-                        <td><input type="number" name="f_q2_{{student.id}}" value="{{ g.f_q2 if g else '' }}"></td>
-                        <td><input type="number" name="f_q3_{{student.id}}" value="{{ g.f_q3 if g else '' }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="f_q4_{{student.id}}" value="{{ g.f_q4 if g else '' }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="f_q5_{{student.id}}" value="{{ g.f_q5 if g else '' }}"></td>
+                        <td><input type="number" name="f_q1_{{student.id}}" value="{{ score(g, 'f_q1') }}"></td>
+                        <td><input type="number" name="f_q2_{{student.id}}" value="{{ score(g, 'f_q2') }}"></td>
+                        <td><input type="number" name="f_q3_{{student.id}}" value="{{ score(g, 'f_q3') }}"></td>
+                        <td class="col-q4 hidden-col"><input type="number" name="f_q4_{{student.id}}" value="{{ score(g, 'f_q4') }}"></td>
+                        <td class="col-q5 hidden-col"><input type="number" name="f_q5_{{student.id}}" value="{{ score(g, 'f_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_q }}</td>
-                        <td><input type="number" name="f_recit_{{student.id}}" value="{{ g.f_recit if g else '' }}"></td>
-                        <td><input type="number" name="f_act1_{{student.id}}" value="{{ g.f_act1 if g else '' }}"></td>
-                        <td><input type="number" name="f_act2_{{student.id}}" value="{{ g.f_act2 if g else '' }}"></td>
-                        <td><input type="number" name="f_act3_{{student.id}}" value="{{ g.f_act3 if g else '' }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="f_act4_{{student.id}}" value="{{ g.f_act4 if g else '' }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="f_act5_{{student.id}}" value="{{ g.f_act5 if g else '' }}"></td>
+                        <td><input type="number" name="f_recit_{{student.id}}" value="{{ score(g, 'f_recit') }}"></td>
+                        <td><input type="number" name="f_act1_{{student.id}}" value="{{ score(g, 'f_act1') }}"></td>
+                        <td><input type="number" name="f_act2_{{student.id}}" value="{{ score(g, 'f_act2') }}"></td>
+                        <td><input type="number" name="f_act3_{{student.id}}" value="{{ score(g, 'f_act3') }}"></td>
+                        <td class="col-a4 hidden-col"><input type="number" name="f_act4_{{student.id}}" value="{{ score(g, 'f_act4') }}"></td>
+                        <td class="col-a5 hidden-col"><input type="number" name="f_act5_{{student.id}}" value="{{ score(g, 'f_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_a }}</td>
-                        <td><input type="number" name="f_exam_{{student.id}}" value="{{ g.f_exam if g else '' }}"></td>
+                        <td><input type="number" name="f_exam_{{student.id}}" value="{{ score(g, 'f_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_eq_e }}</td>
                         <td class="col-blue">{{ g.final_term_grade|int if g and g.final_term_grade else 0 }}</td>
-                        <td class="col-blue">{{ get_gp(g.final_term_grade|int if g else 0) }}</td>
+                        <td class="col-blue">{{ point_of((g.final_term_grade or 0)|int if g else 0) }}</td>
                         <td class="col-blue">{{ g.final_grade|int if g and g.final_grade else 0 }}</td>
                         
                         <td class="col-green font-bold {{ 'grade-fail' if g and g.final_grade_point is not none and g.final_grade_point > 3.0 else 'grade-pass' }}">
@@ -395,13 +415,13 @@
                 </tbody>
             </table>
         </div>
-        <!-- ... Save Button ... -->
-        <div class="fixed bottom-6 right-6">
-            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-2xl flex items-center gap-2 transition transform hover:scale-105 focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
-                SAVE & CALCULATE
-            </button>
+        </fieldset>
+        {% if not locked %}
+        <div class="fixed bottom-6 right-6 flex flex-wrap justify-end gap-3 no-print">
+            <button type="submit" name="action" value="draft" class="min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-2xl focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">{{ 'SAVE DRAFT' if use_window else 'SAVE & CALCULATE' }}</button>
+            {% if use_window %}<button type="submit" name="action" value="review" {{ 'disabled' if not may.ok }} title="{{ may.reason or 'Save, check the summary, then submit' }}" class="min-h-[44px] bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3 px-6 rounded-full shadow-2xl">SUBMIT GRADES</button>{% endif %}
         </div>
+        {% endif %}
     </form>
     {% endif %}
 

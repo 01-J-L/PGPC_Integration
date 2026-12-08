@@ -471,7 +471,7 @@ def test_04_cashier_collects_t1_partial_full_reversal_revision(client):
     page, opts = cashier_options(client, ana)
     assert opts == [], opts                                            # nothing left to pay
     # receipt prints
-    r = client.get('/cashier/print-receipt/%d' % p3)
+    r = client.get('/cashier/print-receipt/%d?layout=movable' % p3)
     assert r.status_code == 200 and 'OR-LC-ANA-3' in r.get_data(as_text=True)
     # student statement agrees
     login_student(client, ana['student_user_id'])

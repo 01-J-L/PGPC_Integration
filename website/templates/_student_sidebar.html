@@ -27,6 +27,12 @@
                 {%- if key == 'clearance' and _pending %}<span class="ml-auto min-w-[1.25rem] px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-500 text-white text-center" title="Approvals still pending">{{ _pending }}</span>{% endif %}
             </a>
             {%- endfor %}
+            {#- 2026-12-H (CR-1): only while the school's switch is ON and the application is open #}
+            {%- for key, href, icon, label in (student_edit_links() if student_edit_links is defined else []) %}
+            <a href="{{ href }}" id="ssb-{{ key }}" class="flex items-center space-x-3 px-4 py-3 text-sm font-medium rounded-lg transition-colors text-gray-600 hover:bg-gray-50 hover:text-gray-900">
+                <i class="{{ icon }} text-lg"></i><span>{{ label }}</span>
+            </a>
+            {%- endfor %}
         </nav>
         <div class="p-4 border-t border-gray-200">
             <a href="{{ url_for('auth.logout') }}" class="flex items-center justify-center space-x-2 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-red-200 w-full">

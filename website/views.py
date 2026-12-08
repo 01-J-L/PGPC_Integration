@@ -683,22 +683,18 @@ def application_status_page():
     except Exception as e_ret:
         print(f"[WARN] enrollment return unavailable: {e_ret}")
 
+    from website import form_settings as _form_settings                # 2026-12-H (CR-1): one decision for every button
     return render_template(
         "pending_application.html", 
         application=application_data, 
         enrollment_return=enrollment_return,
-        can_edit_application=bool(application_data) and _can_edit_app(application_data.get('application_status')),
+        student_can=_form_settings.student_permissions(application_data),
         enrollment_payment=enrollment_payment,
         current_term_grades=current_term_grades,
         status_downloads=status_downloads,
         active_term=active_term,
         student_logged_in='student_id' in session
     )
-
-def _can_edit_app(status):
-    from website.enrollment_status import can_student_edit_application
-    return can_student_edit_application(status)
-
 
 # ----------------- EXISTING OR NOT -----------------
 @views.route('/existing_or_not', methods=['GET', 'POST'])
@@ -744,6 +740,7 @@ def existing_or_not():
 
 @views.route('/enrollment-form/<int:applicant_id>', methods=['GET'])
 def enrollment_form_page(applicant_id):
+    from website import form_settings as _form_settings
     # 1. Security Check: Ensure user is logged in
     if 'student_id' not in session:
         flash("⚠️ Please log in to access the enrollment form.", "warning")
@@ -775,6 +772,19 @@ def enrollment_form_page(applicant_id):
         # 'Passed' = New student cleared for enrollment
         # 'Eligible for Enrollment' = Old student cleared for the next term
         # 'Enrolling' = Student who has already clicked "Proceed" but hasn't finished the form
+        # 2026-12-H (CR-1): an already-submitted form (Enrolling, Enrolled) opens as an update-only page
+        # when the school's switch is ON; OFF, or an old bookmark: back to the status page with a message.
+        can = _form_settings.student_permissions(application)
+        if can['extended'] and application['application_status'] in ('Enrolling', 'Enrolled'):
+            if not can['enrollment']:
+                flash(_form_settings.refusal('enrollment', application), "warning")
+                return redirect(url_for('views.application_status_page'))
+            cursor.execute("SELECT section_name FROM sections WHERE id = %s", (application.get('section_id') or 0,))
+            sec = cursor.fetchone()
+            return render_template('enrollment_form.html', application=application, calculated_age=application.get('inventory_age') or '',
+                                   docs_submitted={}, programs=[], active_term=_get_active_term(), student_logged_in=True,
+                                   update_only=True, can_upload=can['upload'], section_name=sec['section_name'] if sec else None)
+
         allowed_statuses = ['Passed', 'Enrolling', 'Eligible for Enrollment']
         if application['application_status'] not in allowed_statuses:
             flash(f"This application is not ready for enrollment (Status: {application['application_status']}).", "warning")

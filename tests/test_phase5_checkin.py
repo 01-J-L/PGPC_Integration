@@ -244,9 +244,13 @@ def test_after_check_in_everything_is_locked_until_undo(app, client, dbx, world,
     with pytest.raises(svc().CheckinError, match='Undo the check-in first'):
         run(app, lambda: svc().revoke_item(A(*REG), s['applicant_id'], world['t1'], 'documents', 'x'))
     login_as(client, 'registrar')
-    client.post('/admin/registration/forms/%d/reopen' % s['form_id'], data={'reason': 'add subject'})
-    assert 'Undo the check-in' in flashes(client)
+    # since 2026-12-D (F11) a form CAN be reopened after check-in: with a reason, flagged for Accounting, the check-in stays
+    client.post('/admin/registration/forms/%d/reopen' % s['form_id'], data={'reason': ''})
     assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (s['form_id'],))['status'] == 'finalized'
+    client.post('/admin/registration/forms/%d/reopen' % s['form_id'], data={'reason': 'add subject'})
+    assert dbx.one("SELECT status FROM registration_forms WHERE id=%s", (s['form_id'],))['status'] == 'draft'
+    assert dbx.one("SELECT 1 x FROM regform_post_checkin_changes WHERE registration_form_id=%s", (s['form_id'],))
+    assert dbx.one("SELECT active FROM enrollment_checkins WHERE student_user_id=%s", (s['student_user_id'],))['active'] == 1
     r = client.post('/admin/enrollment/%d/action' % s['applicant_id'], json={'action': 'reject', 'term_id': world['t1'], 'reason': 'x'})
     assert r.status_code == 400 and 'Undo the check-in' in r.get_json()['message']
 
@@ -292,7 +296,7 @@ def test_status_dropdown_and_bulk_update_go_through_check_in(app, client, dbx, w
     assert app_row(dbx, not_ready)['application_status'] == 'Enrolling'
     assert dbx.one("SELECT active FROM enrollment_checkins WHERE student_user_id=%s", (ready['student_user_id'],))['active'] == 1
     # other statuses still work as before
-    r = client.post('/admin/application/%d/status' % not_ready['applicant_id'], data={'status': 'Dropped'})
+    r = client.post('/admin/application/%d/status' % not_ready['applicant_id'], data={'status': 'Dropped', 'reason': 'no longer continuing'})
     assert r.get_json()['success'] and app_row(dbx, not_ready)['application_status'] == 'Dropped'
 
 

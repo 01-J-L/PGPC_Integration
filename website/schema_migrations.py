@@ -328,6 +328,24 @@ def _create_and_seed_form_settings(cur):
     return out
 
 
+def _create_and_link_grade_terms(cur):
+    from website.grading.linking import statements
+    return _create_model_tables(['grade_terms', 'class_term_settings'])(cur) + statements(cur)
+
+
+def formula_seed_sql():
+    """Version 1 of the grading formula (also in full.sql)."""
+    import json
+    from website.grading.formula import V1, normalized
+    return ("INSERT IGNORE INTO grading_formulas (version_no, effective_term_id, definition, reason, created_by) VALUES "
+            "(1, NULL, %s, 'The formula that was written in the program before 2026-12-H', 'migration 0036')"
+            % _sql_literal(json.dumps(normalized(V1))))
+
+
+def _create_and_seed_formulas(cur):
+    return _create_model_tables(['grading_formulas'])(cur) + [formula_seed_sql()]
+
+
 MIGRATIONS = [
     {
         'id': '0001_enrollment_shs_document_columns',
@@ -706,6 +724,61 @@ MIGRATIONS = [
         'build': _create_model_tables(['receipt_number_guards']),
         'rollback_guard': "SELECT 0",
         'rollback': ["DROP TABLE IF EXISTS `receipt_number_guards`"],
+    },
+    # --- round 2026-12-H: new tables and INSERT IGNORE only -------------------------------------
+    {
+        'id': '0033_status_snapshots',
+        'description': ("2026-12-H (CR-4): status_snapshots - the state of a student right before staff set 'Dropped' or "
+                        "'Not Enrolled', so the change can be undone exactly. New table only."),
+        'build': _create_model_tables(['status_snapshots']),
+        'rollback_guard': "SELECT COUNT(*) FROM status_snapshots",
+        'rollback': ["DROP TABLE IF EXISTS `status_snapshots`"],
+    },
+    {
+        'id': '0034_academic_term_dates',
+        'description': ("2026-12-H (CR-7): academic_term_dates - start and end date of each academic term, used by the "
+                        "optional automatic term change (OFF until an administrator turns it on). New table only."),
+        'build': _create_model_tables(['academic_term_dates']),
+        'rollback_guard': "SELECT COUNT(*) FROM academic_term_dates",
+        'rollback': ["DROP TABLE IF EXISTS `academic_term_dates`"],
+    },
+    {
+        'id': '0035_grade_terms',
+        'description': ("2026-12-H (CR-6): grade_terms and class_term_settings - the academic term of a class-record row and of a "
+                        "class's perfect scores. Existing rows are linked only where the schedule leaves exactly one possible term "
+                        "(website/grading/linking.py); the others are left as they are. New tables and INSERT IGNORE only; `grades` "
+                        "and `faculty_assignments` are not changed."),
+        'build': _create_and_link_grade_terms,
+        'rollback_guard': ("SELECT (SELECT COUNT(*) FROM grade_terms WHERE linked_by <> 'migration 0035') + "
+                           "(SELECT COUNT(*) FROM class_term_settings WHERE updated_by <> 'migration 0035')"),
+        'rollback': ["DROP TABLE IF EXISTS `class_term_settings`", "DROP TABLE IF EXISTS `grade_terms`"],
+    },
+    {
+        'id': '0036_grading_formulas',
+        'description': ("2026-12-H (CR-8): grading_formulas - versions of the grading formula, seeded with version 1 = the formula "
+                        "that was written in the program (same numbers, same rounding). New table + INSERT IGNORE only."),
+        'build': _create_and_seed_formulas,
+        'rollback_guard': "SELECT COUNT(*) FROM grading_formulas WHERE version_no > 1",
+        'rollback': ["DROP TABLE IF EXISTS `grading_formulas`"],
+    },
+    {
+        'id': '0037_grade_submission',
+        'description': ("2026-12-H (CR-6): grade_windows, grade_extensions, class_submissions - the grade submission switch, "
+                        "deadline, extensions and the state of each class. Not used until an administrator turns the feature on. "
+                        "New tables only."),
+        'build': _create_model_tables(['grade_windows', 'grade_extensions', 'class_submissions']),
+        'rollback_guard': ("SELECT (SELECT COUNT(*) FROM grade_windows) + (SELECT COUNT(*) FROM grade_extensions) + "
+                           "(SELECT COUNT(*) FROM class_submissions)"),
+        'rollback': ["DROP TABLE IF EXISTS `class_submissions`", "DROP TABLE IF EXISTS `grade_extensions`",
+                     "DROP TABLE IF EXISTS `grade_windows`"],
+    },
+    {
+        'id': '0038_section_assignment_snapshots',
+        'description': ("2026-12-H (CR-3): section_assignment_snapshots - the registration form and the 'permanent section' mark of "
+                        "each student right before an Equalize / Shuffle / Rank, so Undo restores them exactly. New table only."),
+        'build': _create_model_tables(['section_assignment_snapshots']),
+        'rollback_guard': "SELECT COUNT(*) FROM section_assignment_snapshots",
+        'rollback': ["DROP TABLE IF EXISTS `section_assignment_snapshots`"],
     },
 ]
 

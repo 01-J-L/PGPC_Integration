@@ -19,6 +19,11 @@ Rules
 * `enrolled_documents_upload` (system_settings, '1' = on, default on): when off, a student whose
   application is already 'Enrolled' can no longer add or replace documents on My Documents.
 
+2026-12-H (CR-1), flag `h1_student_edit_extended`: the three settings above become the switches **Edit Admission Form**,
+**Edit Enrollment Form** and **Upload Files**. `student_can(action, application)` is the only place that decides; the
+templates, the GET routes and the POST routes all ask it. ON = at every open stage, also Enrolling and Enrolled.
+OFF = the button disappears, the old address redirects and a POST saves nothing. With the flag off `student_can` answers as before.
+
 The settings are read per request (no cache), so a change takes effect immediately.
 """
 
@@ -264,6 +269,135 @@ def student_upload_allowed(application_status):
     return application_status == 'Enrolled' and enrolled_uploads_allowed()
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-H (CR-1): one decision for the three switches
+# ---------------------------------------------------------------------------
+
+EXTENDED_FLAG = 'h1_student_edit_extended'
+SWITCHES = {'admission': ('admission_form_editable', 'Edit Admission Form',
+                          'Students may correct an admission form they already submitted.'),
+            'enrollment': ('enrollment_form_editable', 'Edit Enrollment Form',
+                           'Students may correct the enrollment form (student inventory) they already submitted.'),
+            'upload': (ENROLLED_UPLOAD_KEY, 'Upload Files',
+                       'Students may add or replace files in My Documents, on the edit pages and the 2x2 photo. '
+                       'Files already uploaded stay visible. The required uploads of a NEW application are not affected.')}
+CLOSED_STATUSES = ('Rejected', 'Failed', 'Dropped', 'Not Enrolled')
+OFF_MESSAGES = {
+    'admission': "Editing of submitted admission forms is turned off by the school. Contact the Registrar's Office for changes.",
+    'enrollment': "Editing of submitted enrollment forms is turned off by the school. Contact the Registrar's Office for changes.",
+    'upload': "Uploading files is turned off by the school. Please see the Registrar's Office."}
+
+
+def decide(status, switches):
+    """Pure rule of the extended switches: {'admission', 'enrollment', 'upload'} for one application status."""
+    status = (status or '').strip()
+    is_open = bool(status) and status not in CLOSED_STATUSES
+    return {'admission': is_open and switches['admission'],
+            'enrollment': status in ('Enrolling', 'Enrolled') and switches['enrollment'],     # earlier there is nothing submitted to edit
+            'upload': is_open and switches['upload']}
+
+
+_SWITCH_SQL = text("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN (%s)"
+                   % ', '.join("'%s'" % k for k in [EXTENDED_FLAG] + [v[0] for v in SWITCHES.values()]))          # fixed names only
+
+
+def _switch_values():
+    """(extended?, {action: on?}) with one query per request. A missing row means ON, as before; the flag is OFF by default."""
+    from flask import g, has_request_context
+    from website.feature_flags import FLAGS
+    if has_request_context() and '_student_switches' in g:
+        return g._student_switches
+    rows = dict(_session().execute(_SWITCH_SQL).fetchall())
+    flag = rows.get(EXTENDED_FLAG)
+    extended = str(FLAGS[EXTENDED_FLAG][0] if flag is None else flag).strip() == '1'
+    out = extended, {a: str(rows.get(v[0]) if rows.get(v[0]) is not None else '1').strip() != '0' for a, v in SWITCHES.items()}
+    if has_request_context():
+        g._student_switches = out
+    return out
+
+
+def student_permissions(application):
+    """{'admission', 'enrollment', 'upload', 'extended'} for one application (dict or model), with one query."""
+    status = application.get('application_status') if isinstance(application, dict) else getattr(application, 'application_status', None)
+    extended, on = _switch_values()
+    if extended:
+        return dict(decide(status, on), extended=True)
+    from website import documents as docs
+    from website.enrollment_status import can_student_edit_application
+    return {'admission': can_student_edit_application(status), 'enrollment': status == 'Enrolling',
+            'upload': status in docs.STUDENT_UPLOAD_STATUSES or (status == 'Enrolled' and on['upload']), 'extended': False}
+
+
+def student_can(action, application):
+    """May the student do `action` ('admission', 'enrollment' or 'upload') with this application now?"""
+    return student_permissions(application)[action]
+
+
+def refusal(action, application):
+    """Why not, for the student."""
+    status = (application.get('application_status') or '').strip()
+    if status in CLOSED_STATUSES:
+        return "This application cannot be edited because its status is '%s'." % status
+    if action == 'enrollment' and status not in ('Enrolling', 'Enrolled'):
+        return 'This application is not ready for enrollment (Status: %s).' % status
+    return OFF_MESSAGES[action]
+
+
+def sidebar_links():
+    """[(key, url, icon, label)] of the edit pages the signed-in student may open now (student sidebar). Empty with the flag off."""
+    from flask import g, session, url_for
+    if 'student_id' not in session:
+        return []
+    if not hasattr(g, '_student_edit_links'):
+        g._student_edit_links = []
+        extended, on = _switch_values()
+        if extended:
+            a = _session().execute(text("SELECT applicant_id, application_status FROM applicants WHERE student_user_id = :s "
+                                        "ORDER BY submitted_at DESC LIMIT 1"), {'s': session['student_id']}).mappings().first()
+            can = decide(a['application_status'], on) if a else {}
+            if can.get('admission'):
+                g._student_edit_links.append(('edit-admission', url_for('auth.edit_application_page', applicant_id=a['applicant_id']),
+                                              'ri-edit-2-line', 'Edit Admission Form'))
+            if can.get('enrollment'):
+                g._student_edit_links.append(('edit-enrollment', url_for('views.enrollment_form_page', applicant_id=a['applicant_id']),
+                                              'ri-file-edit-line', 'Edit Enrollment Form'))
+    return g._student_edit_links
+
+
+def switch_panel():
+    """For Form Settings: [{'action','label','help','on','by','at'}] with who changed each switch last."""
+    _, on = _switch_values()
+    out = []
+    for action, (key, label, help_) in SWITCHES.items():
+        like = {'admission': ('%"form": "admission"%"editing": {%',), 'enrollment': ('%"form": "enrollment"%"editing": {%',),
+                'upload': ('%"enrolled_uploads": {%',)}[action][0]
+        last = _session().execute(text("SELECT performed_by, performed_role, performed_at FROM enrollment_audit_log WHERE action = 'form_settings' "
+                                       "AND (details LIKE :new OR details LIKE :old) ORDER BY id DESC LIMIT 1"),
+                                  {'new': '%%"switch": "%s"%%' % action, 'old': like}).first()
+        out.append({'action': action, 'label': label, 'help': help_, 'on': on[action],
+                    'by': last[0] if last else None, 'role': last[1] if last else None, 'at': last[2] if last else None})
+    return out
+
+
+def set_switch(actor, action, on):
+    """Save one of the three switches (audited). Returns True when it changed. Caller commits."""
+    from website import db
+    from website.models import EnrollmentAuditLog
+    from flask import g, has_request_context
+    if has_request_context():
+        g.pop('_student_switches', None)
+    key, label, _ = SWITCHES[action]
+    db.session.execute(text("INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES (:k, '1')"), {'k': key})
+    was = str(db.session.execute(text("SELECT setting_value FROM system_settings WHERE setting_key = :k FOR UPDATE"), {'k': key}).scalar()).strip() != '0'
+    if was == bool(on):
+        return False
+    db.session.execute(text("UPDATE system_settings SET setting_value = :v WHERE setting_key = :k"), {'k': key, 'v': '1' if on else '0'})
+    db.session.add(EnrollmentAuditLog(action='form_settings', details=json.dumps({'switch': action, 'label': label, 'before': was, 'after': bool(on)}),
+                                      performed_by=actor.name, performed_role=actor.role, performed_at=datetime.now()))
+    db.session.flush()
+    return True
+
+
 NEW_STUDENT_ONLY_UPLOADS = ('shs_diploma_file_input', 'shs_card_file_input', 'birth_certificate_file_input',
                             'pwd_id_file_input')
 
@@ -352,14 +486,14 @@ def save(actor, form_key, posted, editable=None):
             continue
         f = known[key]
         visible = True if (f is not None and f.core) else bool(sw.get('visible'))
-        editable = bool(sw.get('editable', True))
+        may_edit = bool(sw.get('editable', True))     # 2026-12-H: was named `editable` and overwrote the form's own switch below
         row = FormFieldSetting.query.filter_by(form_key=form_key, field_key=key).first()
         default = (True, bool(f.required) if f is not None else False, True)
         old = before.get(key, default)
         # A hidden field is never required (effective() ignores the flag) but the stored flag is
         # kept, so showing the field again restores exactly the earlier behaviour.
         required = (bool(sw.get('required')) if visible else bool(old[1])) and f is not None
-        new = (visible, required, editable)
+        new = (visible, required, may_edit)
         if tuple(bool(x) for x in old) == new and row is not None:
             continue
         if row is None:

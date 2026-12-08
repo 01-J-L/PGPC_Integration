@@ -143,6 +143,19 @@ def _lock_id_counter():
 
 
 def edit_student(actor, applicant_id, form, reason=None, address=None, street=None):
+    """See _edit_student. 2026-12-H: two staff saving at the same moment can deadlock on the ID counter; the one the database
+    stops gets a message instead of an error page. Nothing of that save is stored."""
+    from sqlalchemy.exc import DBAPIError
+    try:
+        return _edit_student(actor, applicant_id, form, reason, address, street)
+    except DBAPIError as e:
+        if getattr(e.orig, 'errno', None) not in (1205, 1213):           # lock wait timeout, deadlock
+            raise
+        db.session.rollback()
+        raise AdminToolError('Another staff member saved at the same moment, so nothing was changed. Please save again.')
+
+
+def _edit_student(actor, applicant_id, form, reason=None, address=None, street=None):
     """Apply the posted Edit Student form. `form` maps column -> new value (only posted columns are
     considered), plus 'old_student_id'. `address`/`street`: a resolved PSGC address (website.psgc),
     or None to keep the typed address fields. Returns {'changed': [...], 'id_change': (old, new) | None}.

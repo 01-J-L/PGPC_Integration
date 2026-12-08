@@ -6,6 +6,7 @@ from website import db
 from website.mailer import send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
+from website.faculty import accounts, permissions
 
 from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SubstitutionRequestForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
 
@@ -46,23 +47,19 @@ def section_display_name(section_name, program_code):
 
 DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
-DEPARTMENT_MAP = {
-    'Dean - CCBA': ['BSCS', 'BSMA', 'BPA'],
-    'Dean - COC': ['BSCRIM']
-}
+# Filter labels of the department dropdowns; the map itself is permissions.DEPARTMENT_PROGRAMS
+DEPARTMENT_MAP = {'Dean - %s' % dept: list(codes) for dept, codes in permissions.DEPARTMENT_PROGRAMS.items()}
 
-# The system admin outranks the CCBA & COC admins (deans): full access to
-# both the faculty system and the grading system, across every department.
-FACULTY_ADMIN_ROLES = ('admin', 'superadmin')
-FACULTY_MANAGER_ROLES = ('dean', 'admin', 'superadmin')
+# 2026-12-H (CR-5): roles and program scope live in website/faculty/permissions.py
+permissions.init_blueprint(main)
 
 
 def is_faculty_admin():
-    return current_user.is_authenticated and current_user.role in FACULTY_ADMIN_ROLES
+    return current_user.is_authenticated and permissions.role_of() in permissions.ADMIN_ROLES
 
 
 def can_manage_faculty_system():
-    return current_user.is_authenticated and current_user.role in FACULTY_MANAGER_ROLES
+    return permissions.can('schedule.manage')
 
 
 def _natural_sort_key(value):
@@ -127,20 +124,30 @@ def term_closed_response(endpoint='faculty_main.manage_section_schedule_hub', **
 
 
 def get_faculty_program_scope():
-    """Programs the current admin/dean may manage.
-
-    CCBA/COC accounts only see their own department; the system admin
-    (no department) outranks them and sees every program.
-    """
-    if not current_user.is_authenticated or current_user.role not in FACULTY_MANAGER_ROLES:
+    """Program codes the signed-in manager may see (every program for the administrator)."""
+    if not can_manage_faculty_system():
         return []
-    if current_user.department == 'CCBA':
-        return DEPARTMENT_MAP.get('Dean - CCBA', [])
-    if current_user.department == 'COC':
-        return DEPARTMENT_MAP.get('Dean - COC', [])
-    if current_user.role in FACULTY_ADMIN_ROLES:
-        return [code for codes in DEPARTMENT_MAP.values() for code in codes]
-    return []
+    scope = permissions.program_scope()
+    codes = [c for (c,) in db.session.query(Program.program_code).order_by(Program.program_code).all() if c]
+    return codes if scope is None else [c for c in codes if c.upper() in scope]
+
+
+def department_filter_choices(all_label='All Departments'):
+    """Department / program filter of the list screens, limited to the user's own programs."""
+    allowed = {c.upper() for c in get_faculty_program_scope()}
+    depts = [d for d, codes in DEPARTMENT_MAP.items() if {c.upper() for c in codes} & allowed]
+    if not is_faculty_admin():
+        depts = [d for d in depts if {c.upper() for c in DEPARTMENT_MAP[d]} <= permissions.program_scope()]
+    return [('', all_label)] + [(d, d) for d in depts] + [(c, c) for c in get_faculty_program_scope()]
+
+
+def department_filter_codes(selected):
+    """The program codes a chosen filter stands for, never outside the user's scope."""
+    allowed = get_faculty_program_scope()
+    if not selected:
+        return allowed
+    wanted = {c.upper() for c in DEPARTMENT_MAP.get(selected, [selected])}
+    return [c for c in allowed if c.upper() in wanted]
 
 
 def send_schedule_update_email(faculty, schedule_details, action):
@@ -199,7 +206,7 @@ def send_substitution_notification_emails(substitution_request):
     # --- END: MODIFIED DEAN NOTIFICATION LOGIC ---
 
     # --- START: MODIFIED FACULTY NOTIFICATION LOGIC ---
-    other_faculty = User.query.filter(User.id != load.user_id, User.role == 'faculty', User.status == 'active').all()
+    other_faculty = User.query.filter(User.id != load.user_id, User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').all()
     for faculty in other_faculty:
         # Create in-app notification for other faculty
         faculty_message = (f"An opportunity to substitute for {load.teacher.full_name}'s "
@@ -458,63 +465,51 @@ def dashboard():
 @main.route('/users', methods=['GET', 'POST'])
 @login_required
 def user_management():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     add_user_form = AdminAddUserForm()
     filter_form = UserFilterForm(request.args)
 
     all_programs = Program.query.order_by(Program.program_code).all()
     add_user_form.program.choices = [(p.id, p.program_code) for p in all_programs]
-    
-    # Populate Department Filter Choices
-    department_choices = [('', 'All Departments'), ('Dean - CCBA', 'Dean - CCBA'), ('Dean - COC', 'Dean - COC')]
-    program_depts = db.session.query(Program.program_code).distinct().all()
-    department_choices.extend([(dept[0], dept[0]) for dept in program_depts])
-    filter_form.department.choices = department_choices
+    filter_form.department.choices = department_filter_choices()
 
     # --- HANDLE USER CREATION (POST) ---
-    if add_user_form.validate_on_submit():
-        # Check duplicates
-        if User.query.filter_by(email=add_user_form.email.data).first():
-            flash('This email is already registered.', 'error')
-        elif add_user_form.role.data == 'dean' and add_user_form.username.data and User.query.filter_by(username=add_user_form.username.data).first():
-            flash('This admin username is already taken.', 'error')
-        else:
-            # Create new user instance (Contact Number is omitted here)
-            new_user = User(
-                full_name=add_user_form.full_name.data, 
-                email=add_user_form.email.data
-            )
-            
+    if request.method == 'POST' and not add_user_form.validate():
+        for errors in add_user_form.errors.values():
+            flash(errors[0], 'error')
+        return redirect(url_for('faculty_main.user_management'))
+    if request.method == 'POST':
+        role = add_user_form.role.data
+        username = (add_user_form.username.data or '').strip() or None
+        try:
+            if User.query.filter_by(email=add_user_form.email.data).first():
+                raise accounts.AccountError('This email is already registered.')
+            if username and User.query.filter_by(username=username).first():
+                raise accounts.AccountError('This admin username is already taken.')
+            if role == permissions.DEAN and not username:
+                raise accounts.AccountError('Admin Username is required when creating a new Dean.')
+            expertise = add_user_form.expertise_type.data or None
+            program = add_user_form.program.data
+            if role == permissions.TEACHER:
+                if expertise == 'PROFED' and not program:
+                    raise accounts.AccountError('You must select a program for PROFED faculty.')
+                if expertise != 'PROFED':
+                    program = None                     # GENED teachers do not belong to one program
+            elif role == permissions.CHAIR:
+                expertise = 'PROFED'
+            department, program_id = accounts.role_fields(role, add_user_form.department.data, program)
+            new_user = User(full_name=add_user_form.full_name.data, email=add_user_form.email.data, role=role,
+                            status='active', system='faculty', username=username, department=department,
+                            program_id=program_id, expertise_type=expertise if role != permissions.DEAN else None)
             new_user.set_password(add_user_form.password.data)
-            new_user.role = add_user_form.role.data
-            new_user.status = 'active' # Admin-created users are active immediately
-            
-            # Specific logic based on Role
-            if new_user.role == 'dean':
-                if add_user_form.username.data:
-                    new_user.username = add_user_form.username.data
-                else:
-                    flash('Admin Username is required when creating a new Dean.', 'error')
-                    return redirect(url_for('faculty_main.user_management'))
-            else:
-                # Logic for Faculty (PROFED vs GENED)
-                new_user.expertise_type = add_user_form.expertise_type.data
-                
-                if new_user.expertise_type == 'PROFED':
-                    if not add_user_form.program.data:
-                        flash('You must select a program for PROFED faculty.', 'error')
-                        return redirect(url_for('faculty_main.user_management'))
-                    new_user.program_id = add_user_form.program.data.id
-                else:
-                    # GENED or others don't belong to a specific program
-                    new_user.program_id = None
-            
             db.session.add(new_user)
+            db.session.flush()
+            accounts._audit('faculty_account_add', accounts.actor_from(current_user), new_user, {})
             db.session.commit()
             flash(f'User "{new_user.full_name}" has been created successfully.', 'success')
+        except accounts.AccountError as e:
+            db.session.rollback()
+            flash(str(e), 'error')
         return redirect(url_for('faculty_main.user_management'))
 
     # --- HANDLE FILTERING AND LIST DISPLAY (GET) ---
@@ -527,7 +522,8 @@ def user_management():
     else:
         selected_department = session.get('selected_department_users', '') 
     
-    query = User.query.outerjoin(Program, User.program_id == Program.id)
+    # Dean, Program Chair and Teacher only: enrollment staff never appear here
+    query = accounts.managed_query().outerjoin(Program, User.program_id == Program.id)
 
     role_filter = filter_form.role.data
     dept_filter = selected_department
@@ -538,7 +534,7 @@ def user_management():
     if dept_filter:
         dept_conditions = []
 
-        if role_filter != 'dean':
+        if role_filter not in ('dean', 'program_chair'):
             # Include GENED and Minor in filters if specific program isn't strictly required by logic, 
             # or adjust based on your preference. Usually generic filters include generic faculty.
             dept_conditions.append(User.expertise_type == 'GENED') 
@@ -549,8 +545,10 @@ def user_management():
             program_codes = DEPARTMENT_MAP[dept_filter]
             dean_department_key = dept_filter.split(' - ')[1]
             
-            if role_filter != 'faculty':
+            if role_filter in (None, '', 'dean'):
                 dept_conditions.append(and_(User.role == 'dean', User.department == dean_department_key))
+            if role_filter in (None, '', 'program_chair'):
+                dept_conditions.append(and_(User.role == 'program_chair', Program.program_code.in_(program_codes)))
             
             if role_filter != 'dean':
                 # Include PROFEDs belonging to programs under this Dean
@@ -563,7 +561,7 @@ def user_management():
             # If filtering by a specific Program (e.g., "BSCS")
             if role_filter != 'dean':
                 dept_conditions.append(and_(
-                    or_(User.expertise_type == 'PROFED', User.expertise_type == 'Major'), 
+                    or_(User.expertise_type == 'PROFED', User.expertise_type == 'Major', User.role == 'program_chair'),
                     Program.program_code == dept_filter
                 ))
 
@@ -577,32 +575,23 @@ def user_management():
 
     filter_form.department.data = selected_department
 
-    return render_template('faculty/user_management.html', title='User Management', user_list=user_list, form=add_user_form, filter_form=filter_form)
+    return render_template('faculty/user_management.html', title='User Management', user_list=user_list, form=add_user_form, filter_form=filter_form,
+                           programs=all_programs, role_choices=accounts.ROLE_CHOICES,
+                           departments=list(permissions.DEPARTMENT_PROGRAMS),
+                           has_history=accounts.ids_with_history([u.id for u in user_list]))
 
 @main.route('/scheduling')
 @login_required
 def scheduling():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     filter_form = UserFilterForm(request.args)
     
     # Setup Department Choices
-    department_choices = [('', 'All Departments'), ('Dean - CCBA', 'Dean - CCBA'), ('Dean - COC', 'Dean - COC')]
-    program_depts = db.session.query(Program.program_code).distinct().all()
-    department_choices.extend([(dept[0], dept[0]) for dept in program_depts])
-    filter_form.department.choices = department_choices
+    filter_form.department.choices = department_filter_choices()
     
     # Determine Filter
     selected_department = request.args.get('department', '')
-    program_codes_to_query = []
-    
-    if selected_department:
-        if selected_department in DEPARTMENT_MAP:
-            program_codes_to_query = DEPARTMENT_MAP[selected_department]
-        elif selected_department != '':
-             program_codes_to_query = [selected_department]
+    program_codes_to_query = department_filter_codes(selected_department)
 
     # --- 1. GET GENED FACULTY (Visible to Everyone) ---
     # Includes 'GENED' (New) and 'Minor' (Old)
@@ -621,11 +610,18 @@ def scheduling():
     )
     
     # Apply Department/Program Filter
-    if program_codes_to_query:
-        profed_faculty_query = profed_faculty_query.join(Program, User.program_id == Program.id)\
-                                                 .filter(Program.program_code.in_(program_codes_to_query))
+    profed_faculty_query = profed_faculty_query.join(Program, User.program_id == Program.id)\
+                                             .filter(Program.program_code.in_(program_codes_to_query or ['']))
 
     profed_faculty = profed_faculty_query.all()
+    if is_faculty_admin() and not selected_department:      # teachers whose program is not set yet
+        profed_faculty += User.query.filter(User.role == 'faculty', User.status == 'active', User.program_id.is_(None),
+                                            or_(User.expertise_type == 'PROFED', User.expertise_type == 'Major')).all()
+
+    # 2026-12-H (CR-5): deans and program chairs may teach too
+    leaders = User.query.filter(User.role.in_((permissions.DEAN, permissions.CHAIR)), User.status == 'active').all()
+    wanted = {c.upper() for c in program_codes_to_query}
+    profed_faculty += [u for u in leaders if permissions.program_scope(u) & wanted]
 
     # --- 3. COMBINE & SORT ---
     # Use a dictionary to remove duplicates if a user accidentally appears in both lists
@@ -636,67 +632,10 @@ def scheduling():
     
     term_ended, term_ended_message = academic_term_status()
     return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message)
-    
-    filter_form = UserFilterForm(request.args)
-    
-    department_choices = [('', 'All Departments'), ('Dean - CCBA', 'Dean - CCBA'), ('Dean - COC', 'Dean - COC')]
-    program_depts = db.session.query(Program.program_code).distinct().all()
-    department_choices.extend([(dept[0], dept[0]) for dept in program_depts])
-    filter_form.department.choices = department_choices
-    
-    USER_DEPT_TO_FILTER_MAP = {'CCBA': 'Dean - CCBA', 'COC': 'Dean - COC'}
-    default_department = USER_DEPT_TO_FILTER_MAP.get(current_user.department)
-    selected_department = request.args.get('department', '')
-
-    # --- START: CORRECTED FILTERING LOGIC ---
-    
-    # Always get all active "Minor" faculty
-    minor_faculty = User.query.filter(
-        User.role == 'faculty', 
-        User.status == 'active', 
-        User.expertise_type == 'Minor'
-    ).all()
-
-    # Base query for all active "Major" faculty
-    major_faculty_query = User.query.filter(
-        User.role == 'faculty', 
-        User.status == 'active', 
-        User.expertise_type == 'Major'
-    )
-
-    program_codes_to_query = []
-    if selected_department:
-        if selected_department in DEPARTMENT_MAP:
-            program_codes_to_query = DEPARTMENT_MAP[selected_department]
-        elif selected_department != '': # Handle 'All Departments' case
-             program_codes_to_query = [selected_department]
-    
-    # If a filter is active, apply it ONLY to the major_faculty_query
-    if program_codes_to_query:
-        major_faculty_query = major_faculty_query.join(Program, User.program_id == Program.id)\
-                                                 .filter(Program.program_code.in_(program_codes_to_query))
-
-    # Execute the query for major faculty
-    major_faculty = major_faculty_query.all()
-
-    # Combine the two lists of User objects
-    # Use a dictionary to ensure no duplicates if a user somehow ends up in both lists
-    all_faculty = {user.id: user for user in minor_faculty + major_faculty}
-    
-    # Get the final list of unique User objects and sort it
-    faculty_list = sorted(all_faculty.values(), key=lambda x: x.full_name)
-    
-    
-    filter_form.department.data = selected_department
-
-    term_ended, term_ended_message = academic_term_status()
-    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message)
 
 @main.route('/schedule-grid/<int:faculty_id>/sem/<int:semester>', methods=['GET', 'POST'])
 @login_required
 def schedule_grid(faculty_id, semester):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
         
     faculty_member = User.query.get_or_404(faculty_id)
     schedule_id_to_edit = request.args.get('edit', type=int)
@@ -739,7 +678,8 @@ def schedule_grid(faculty_id, semester):
     # --- DYNAMIC CHOICES (FIXED) ---
     # We allow ALL programs to be selected. 
     # This prevents the issue where "BSCS" (ID 4) is hidden because the faculty is "General Ed".
-    program_query = Program.query.filter(Program.courses.any(Course.semester == semester))
+    program_query = Program.query.filter(Program.courses.any(Course.semester == semester),
+                                         Program.program_code.in_(get_faculty_program_scope() or ['']))
     form.program.query = program_query.order_by(Program.program_code)
 
     # Dynamic choices update on POST
@@ -781,6 +721,9 @@ def schedule_grid(faculty_id, semester):
                 flash('Invalid time format.', 'error')
                 return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
 
+            permissions.require_program(form.program.data)
+            if schedule_to_edit is not None:
+                permissions.require_label(schedule_to_edit.section)
             schedule = schedule_to_edit or TeachingLoad(teacher=faculty_member)
             selected_course = Course.query.get(form.course.data)
             
@@ -974,12 +917,10 @@ def schedule_grid(faculty_id, semester):
 @main.route('/section-grid/prog<program_id>/sec<section_name>/sem<int:semester>', methods=['GET', 'POST'])
 @login_required
 def section_schedule_grid(program_id, section_name, semester):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     # --- 1. SETUP VARIABLES ---
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     # Sections created by the admin "Manage Sections" page store their name with
     # the program code prefix (e.g. "bscs 1A"). Strip it so the grid uses the
     # same "<program_code> <name>" convention (e.g. "BSCS 1A").
@@ -1014,7 +955,7 @@ def section_schedule_grid(program_id, section_name, semester):
     delete_form = DeleteScheduleForm()
 
     # --- 2. POPULATE DROPDOWNS ---
-    relevant_faculty = User.query.filter(User.role == 'faculty', User.status == 'active').order_by(User.full_name).all()
+    relevant_faculty = User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').order_by(User.full_name).all()
     faculty_choices = [(str(f.id), f.full_name) for f in relevant_faculty]
 
     # Subjects come from the chosen curriculum version. Loads that are already
@@ -1081,7 +1022,9 @@ def section_schedule_grid(program_id, section_name, semester):
                     if resolved is None:
                         flash('That subject is not part of the selected curriculum.', 'error')
                         raise ValueError('unknown subject')
-                    faculty_member = User.query.get(int(add_form.faculty.data))
+                    faculty_member = next((u for u in relevant_faculty if str(u.id) == str(add_form.faculty.data)), None)
+                    if faculty_member is None:
+                        raise ValueError('choose a teacher from the list')
 
                     # Overlap checks are scoped to this semester as well as the
                     # school year so the two semesters do not block each other.
@@ -1148,6 +1091,7 @@ def section_schedule_grid(program_id, section_name, semester):
 
         if edit_form.validate():
             schedule_to_edit = TeachingLoad.query.get_or_404(edit_form.schedule_id.data)
+            permissions.require_label(schedule_to_edit.section)      # the id comes from the form
             try:
                 time_start = parse_time_input(request.form.get('time_start'))
                 time_end = parse_time_input(request.form.get('time_end'))
@@ -1160,7 +1104,9 @@ def section_schedule_grid(program_id, section_name, semester):
                 if resolved is None:
                     flash('That subject is not part of the selected curriculum.', 'error')
                     raise ValueError('unknown subject')
-                faculty_member = User.query.get(int(edit_form.faculty.data))
+                faculty_member = next((u for u in relevant_faculty if str(u.id) == str(edit_form.faculty.data)), None)
+                if faculty_member is None:
+                    raise ValueError('choose a teacher from the list')
                 new_room = edit_form.room.data
                 new_day = edit_form.day.data or schedule_to_edit.day
                 if new_day not in DAYS_OF_WEEK:
@@ -1453,8 +1399,6 @@ def get_courses(program_id, semester):
 @main.route('/delete-time-slot/<int:slot_id>', methods=['POST'])
 @login_required
 def delete_time_slot(slot_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
     slot_to_delete = TimeSlot.query.get_or_404(slot_id)
     if TeachingLoad.query.filter(TeachingLoad.time_start >= slot_to_delete.start_time, TeachingLoad.time_end <= slot_to_delete.end_time).first():
         flash('Cannot delete a time row that contains scheduled classes.', 'error')
@@ -1469,9 +1413,6 @@ def delete_time_slot(slot_id):
 @main.route('/my-schedule')
 @login_required
 def my_schedule():
-    if current_user.role != 'faculty':
-        flash('This page is for faculty members only.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     request_mode = request.args.get('request_sub', 'false').lower() == 'true'
 
@@ -1604,9 +1545,6 @@ def my_schedule():
 @main.route('/section-schedule-hub', methods=['GET', 'POST'])
 @login_required
 def manage_section_schedule_hub():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     form = CreateSectionForm() 
     delete_form = DeleteSectionForm() 
@@ -1624,6 +1562,7 @@ def manage_section_schedule_hub():
             return redirect(url_for('faculty_main.manage_section_schedule_hub'))
         
         program = form.program.data
+        permissions.require_program(program)
         name = form.section_name.data.upper().strip()
         semester = int(form.semester.data)
         
@@ -1693,7 +1632,7 @@ def manage_section_schedule_hub():
         for sec in all_sections_this_year:
             sections_by_program[sec.program_id].append(sec)
             
-        all_programs = Program.query.order_by(Program.program_code).all()
+        all_programs = Program.query.filter(Program.program_code.in_(get_faculty_program_scope() or [''])).order_by(Program.program_code).all()
         for program in all_programs:
             program_sections = sections_by_program.get(program.id, [])
             
@@ -1757,12 +1696,9 @@ def manage_section_schedule_hub():
 @main.route('/approvals')
 @login_required
 def pending_approvals():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     # Two ways an account can await approval: registration left it 'pending',
     # or a legacy grading account was created without edit rights.
-    pending_list = User.query.filter(
+    pending_list = accounts.managed_query().filter(
         db.or_(User.status == 'pending', User.can_edit.is_(False))
     ).order_by(User.full_name).all()
     return render_template('faculty/approvals.html', title='Pending Approvals', pending_list=pending_list)
@@ -1770,20 +1706,12 @@ def pending_approvals():
 @main.route('/approve/<int:user_id>', methods=['POST'])
 @login_required
 def approve_faculty(user_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
-    user_to_approve = User.query.get_or_404(user_id)
-    user_to_approve.status = 'active'
-    user_to_approve.can_edit = True
-    db.session.commit()
-    flash(f'Faculty member "{user_to_approve.full_name}" has been approved.', 'success')
-    return redirect(url_for('faculty_main.pending_approvals'))
+    return _account_action('faculty_main.pending_approvals', accounts.approve, user_id,
+                           done='Faculty member "%s" has been approved.')
 
 @main.route('/delete-schedule/<int:schedule_id>/sem/<int:semester>', methods=['POST'])
 @login_required
 def delete_schedule(schedule_id, semester):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
 
     blocked = term_closed_response()
     if blocked:
@@ -1792,6 +1720,7 @@ def delete_schedule(schedule_id, semester):
     form = DeleteScheduleForm()
     if form.validate_on_submit():
         schedule_to_delete = TeachingLoad.query.get_or_404(schedule_id)
+        permissions.require_label(schedule_to_delete.section)
         faculty_member = schedule_to_delete.teacher
         faculty_id = faculty_member.id
 
@@ -1823,17 +1752,34 @@ def delete_schedule(schedule_id, semester):
 @main.route('/profile/<int:user_id>', methods=['GET', 'POST'])
 @login_required
 def faculty_profile(user_id):
-    faculty = User.query.get_or_404(user_id)
+    # 2026-12-H (CR-5): this page let ANY signed-in user edit ANY account, enrollment staff and the
+    # administrator included (change the e-mail, then reset the password). Now: your own profile, the
+    # administrator for dean / chair / teacher accounts, and a read-only view for deans and chairs.
+    is_self = user_id == current_user.id
+    faculty = current_user._get_current_object() if is_self else accounts.get_managed(user_id)
+    may_edit = is_self or permissions.can('users.manage')
+    if not may_edit and not permissions.can('schedule.manage'):
+        return permissions.denied('You can only open your own profile.')
+    if not may_edit and (request.method == 'POST' or request.args.get('edit') == 'true'):
+        return permissions.denied('Only the administrator or the owner can edit this profile.')
     form = EditProfileForm(obj=faculty)
 
     # 1. Handle Saving the Form (POST)
     if form.validate_on_submit():
+        other = User.query.filter(User.email == form.email.data, User.id != faculty.id).first()
+        if other is not None:
+            flash('That email address is already used by another account.', 'error')
+            return redirect(url_for('faculty_main.faculty_profile', user_id=faculty.id, edit='true'))
         # This saves simple fields like name, email, contact_number
+        keep_program = faculty.program if faculty.role in (permissions.CHAIR, permissions.DEAN) else None
         form.populate_obj(faculty)
         
         # --- FIX START: Manually Save Program ---
         # Because form.major_program doesn't match user.program automatically
-        if form.expertise_type.data == 'PROFED':
+        if faculty.role in (permissions.CHAIR, permissions.DEAN):
+            # the program of a Program Chair is the access scope: only User Management changes it
+            faculty.program = keep_program
+        elif form.expertise_type.data == 'PROFED':
             if form.major_program.data:
                 faculty.program = form.major_program.data
             else:
@@ -1862,15 +1808,15 @@ def faculty_profile(user_id):
         return render_template('faculty/edit_profile.html', title='Edit Profile', user=faculty, form=form)
 
     # 3. Default: Show the View-Only Page
-    return render_template('faculty/profile.html', title='Faculty Profile', faculty=faculty)
+    return render_template('faculty/profile.html', title='Faculty Profile', faculty=faculty, may_edit=may_edit)
 
 @main.route('/substitute/new/<int:teaching_load_id>', methods=['GET', 'POST'])
 @login_required
 def create_substitution_request(teaching_load_id):
     load = TeachingLoad.query.get_or_404(teaching_load_id)
     
-    # --- FIX: ALLOW DEANS TO ACCESS ---
-    if current_user.role not in ('dean', 'admin', 'superadmin') and load.user_id != current_user.id:
+    # the teacher of the class, or a manager of its program
+    if load.user_id != current_user.id and not (permissions.can('schedule.manage') and permissions.label_in_scope(load.section)):
         flash('You do not have permission to request a substitute for this class.', 'error')
         return redirect(url_for('faculty_main.dashboard'))
 
@@ -1922,16 +1868,14 @@ def create_substitution_request(teaching_load_id):
 @main.route('/substitute/select/<int:sub_request_id>', methods=['GET'])
 @login_required
 def select_substitutes(sub_request_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     sub_request = SubstitutionRequest.query.get_or_404(sub_request_id)
     load = sub_request.teaching_load
+    permissions.require_label(load.section)
     course = Course.query.filter_by(course_code=load.course_code).first()
     description = course.course_description if course else (load.course_description or '')
     load_sem = load_semester(load)
     semester_ids = load_ids_for_semester(load_sem)
-    all_potential_substitutes = User.query.filter(User.id != load.user_id, User.role == 'faculty', User.status == 'active').all()
+    all_potential_substitutes = User.query.filter(User.id != load.user_id, User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').all()
     available_faculty = []
     conflicted_faculty = []
     for faculty in all_potential_substitutes:
@@ -1953,11 +1897,9 @@ def select_substitutes(sub_request_id):
 @main.route('/substitute/notify/<int:sub_request_id>', methods=['POST'])
 @login_required
 def send_notifications(sub_request_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     sub_request = SubstitutionRequest.query.get_or_404(sub_request_id)
     load = sub_request.teaching_load
+    permissions.require_label(load.section)
     faculty_ids_to_notify = request.form.getlist('faculty_ids')
     if not faculty_ids_to_notify:
         flash('You did not select any faculty to notify.', 'warning')
@@ -2019,9 +1961,6 @@ def clear_all_notifications():
 @main.route('/substitute/accept/<int:notification_id>', methods=['POST'])
 @login_required
 def accept_substitution(notification_id):
-    if current_user.role != 'faculty':
-        flash('Only faculty members can accept substitution requests.', 'error')
-        return redirect(url_for('faculty_main.view_notifications'))
     notification = Notification.query.get_or_404(notification_id)
     if notification.user_id != current_user.id:
         return redirect(url_for('faculty_main.view_notifications'))
@@ -2064,59 +2003,20 @@ def _setting_date(key):
         return None
 
 
-def _set_setting(key, value):
-    row = SystemSetting.query.filter_by(key=key).first()
-    if row:
-        row.value = str(value)
-    else:
-        db.session.add(SystemSetting(key=key, value=str(value)))
-
-
-def _sync_academic_term(school_year, semester):
-    """Sync the faculty System Settings with the admission system's academic_terms table
-    and the grading system's active settings."""
-    sem_map = {'1': '1st Semester', '2': '2nd Semester'}
-    sem_label = sem_map.get(semester, semester)
-
-    existing = db.session.execute(
-        text("SELECT id FROM academic_terms WHERE year_name = :y AND semester = :s"),
-        {'y': school_year, 's': sem_label}
-    ).fetchone()
-
-    if existing:
-        term_id = existing[0]
-    else:
-        result = db.session.execute(
-            text("INSERT INTO academic_terms (year_name, semester, is_active, max_units) VALUES (:y, :s, 1, 26)"),
-            {'y': school_year, 's': sem_label}
-        )
-        term_id = result.lastrowid
-
-    db.session.execute(text("UPDATE academic_terms SET is_active = FALSE"))
-    db.session.execute(text("UPDATE academic_terms SET is_active = TRUE WHERE id = :tid"), {'tid': term_id})
-
-    # Sync the grading system's active school year + semester (single row in grading_settings)
-    grading_row = db.session.execute(text("SELECT id FROM grading_settings LIMIT 1")).fetchone()
-    if grading_row:
-        db.session.execute(
-            text("UPDATE grading_settings SET active_school_year = :y, active_semester = :s WHERE id = :gid"),
-            {'y': school_year, 's': sem_label, 'gid': grading_row[0]}
-        )
-    else:
-        db.session.execute(
-            text("INSERT INTO grading_settings (active_school_year, active_semester) VALUES (:y, :s)"),
-            {'y': school_year, 's': sem_label}
-        )
+def _term_cursor():
+    """A mysql-connector cursor inside the session's transaction (website/terms.py works on cursors)."""
+    return db.session.connection().connection.cursor(dictionary=True, buffered=True)
 
 
 @main.route('/system-settings', methods=['GET', 'POST'])
 @login_required
 def system_settings():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
+
+    if request.method == 'POST':
+        permissions.require('terms.manage')
 
     form = SystemSettingsForm()
+    confirm = None
 
     # --- 1. THE TERM CURRENTLY IN USE ---
     current_year = _setting_value('school_year')
@@ -2196,24 +2096,39 @@ def system_settings():
         else:
             school_year = re.sub(r'\s*-\s*', '-', new_year) if new_year else selected_year
 
-            _set_setting('school_year', school_year)
-            _set_setting('current_semester', semester)
-            _set_setting('school_year_start', sy_start)
-            _set_setting('school_year_end', sy_end)
-            _set_setting('semester_start_date', sem_start)
-            _set_setting('semester_end_date', sem_end)
-
-            if school_year not in history_list:
-                history_list.append(school_year)
-                history_list.sort(reverse=True)
-            _set_setting('school_year_history', json.dumps(history_list))
-
-            _sync_academic_term(school_year, semester)
-            db.session.commit()
-
-            semester_label = '1st Semester' if str(semester) == '1' else '2nd Semester'
-            flash(f'Academic term set to {school_year} — {semester_label}.', 'success')
-            return redirect(url_for('faculty_main.system_settings'))
+            # 2026-12-H (CR-7): the same service as Enrollment -> Academic Term. Changing the term moves the
+            # Enrolled students too, so the effects are shown first and the change needs a confirmation.
+            from website import terms
+            db.session.rollback()
+            cur = _term_cursor()
+            try:
+                term_id = terms.ensure_term(cur, school_year, semester)
+                active = next((t for t in terms.all_terms(cur) if t['is_active']), None)
+                is_change = active is None or active['id'] != term_id
+                if is_change and request.form.get('confirm_change') != str(term_id):
+                    effects = terms.effects(cur, term_id)
+                    db.session.commit()                      # a new school year is kept (inactive) while confirming
+                    confirm = {'fx': effects, 'fields': {k: v for k, v in request.form.items()
+                                                         if k not in ('csrf_token', 'confirm_change')}}
+                else:
+                    who = (current_user.full_name, current_user.role)
+                    if terms.dates_ready(cur):
+                        terms.save_dates(cur, term_id, sem_start, sem_end, *who)
+                    moved = terms.change(cur, 'open', term_id, *who, trigger='faculty')['moved'] if is_change else None
+                    for key, value in (('school_year', school_year), ('current_semester', semester),
+                                       ('school_year_start', sy_start), ('school_year_end', sy_end),
+                                       ('semester_start_date', sem_start), ('semester_end_date', sem_end)):
+                        terms._set(cur, key, value)
+                    db.session.commit()
+                    semester_label = '1st Semester' if str(semester) == '1' else '2nd Semester'
+                    flash(f'Academic term set to {school_year} — {semester_label}.' + (
+                        f" {moved} student(s) moved to 'Eligible for Enrollment'." if moved is not None else ' Dates saved.'), 'success')
+                    return redirect(url_for('faculty_main.system_settings'))
+            except terms.TermError as e:
+                db.session.rollback()
+                flash(str(e), 'error')
+            finally:
+                cur.close()
 
     # --- 4. PRE-FILL THE FORM (only when opening the page) ---
     if request.method == 'GET':
@@ -2234,8 +2149,12 @@ def system_settings():
     term_ended, term_ended_message = academic_term_status()
     semester_label = '1st Semester' if current_semester == '1' else '2nd Semester'
 
+    from website import terms as _terms
+    _cur = _term_cursor()
+    overview = _terms.overview(_cur)
+    _cur.close()
     return render_template('faculty/system_settings.html',
-                           title='System Settings',
+                           title='System Settings', confirm=confirm, ov=overview,
                            form=form,
                            current_sy=current_year or 'Not Set',
                            current_semester_label=semester_label,
@@ -2249,16 +2168,10 @@ def system_settings():
 @main.route('/analytics')
 @login_required
 def analytics():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     filter_form = UserFilterForm(request.args)
     
-    department_choices = [('', 'All Departments'), ('Dean - CCBA', 'Dean - CCBA'), ('Dean - COC', 'Dean - COC')]
-    program_depts = db.session.query(Program.program_code).distinct().all()
-    department_choices.extend([(dept[0], dept[0]) for dept in program_depts])
-    filter_form.department.choices = department_choices
+    filter_form.department.choices = department_filter_choices()
 
     selected_department = request.args.get('department', default='')
     
@@ -2291,7 +2204,7 @@ def analytics():
      .filter(
         TeachingLoad.school_year == active_school_year,
         TeachingLoad.is_published == True,
-        User.role == 'faculty',
+        User.role.in_(permissions.TEACHING_ROLES),
         User.status == 'active'
      )
 
@@ -2363,9 +2276,6 @@ def analytics():
 @main.route('/absence-reports')
 @login_required
 def absence_reports_list():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     # 1. Get Active School Year
     sy_setting = SystemSetting.query.filter_by(key='school_year').first()
@@ -2377,7 +2287,9 @@ def absence_reports_list():
     )
     
     # Get all records for processing
-    all_reports = query.order_by(SubstitutionRequest.timestamp.desc()).all()
+    all_reports = [r for r in query.options(joinedload(SubstitutionRequest.teaching_load))
+                   .order_by(SubstitutionRequest.timestamp.desc()).all()
+                   if permissions.label_in_scope(r.teaching_load.section)]
 
     # --- 3. CALCULATE KPIS ---
     total_requests = len(all_reports)
@@ -2448,11 +2360,9 @@ def absence_reports_list():
 @main.route('/absence-report/complete/<int:report_id>', methods=['POST'])
 @login_required
 def mark_report_completed(report_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
         
     report = SubstitutionRequest.query.get_or_404(report_id)
+    permissions.require_label(report.teaching_load.section)
     report.status = 'completed'
     db.session.commit()
     
@@ -2462,9 +2372,6 @@ def mark_report_completed(report_id):
 @main.route('/schedule-for/<int:faculty_id>')
 @login_required
 def schedule_dispatcher(faculty_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     # Get the active semester from the database setting
     current_semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
@@ -2564,9 +2471,6 @@ def _format_faculty_name(full_name):
 @main.route('/schedule/print/<int:faculty_id>')
 @login_required
 def print_faculty_schedule(faculty_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     faculty_member = User.query.get_or_404(faculty_id) 
     faculty_data = _get_schedule_data([faculty_member]) # Pass as a list
@@ -2576,9 +2480,6 @@ def print_faculty_schedule(faculty_id):
 @main.route('/scheduling/print-all')
 @login_required
 def print_all_schedules():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
 
     # Get the selected department from the URL's query parameter
@@ -2588,21 +2489,13 @@ def print_all_schedules():
     department_name = selected_department if selected_department else "All Departments"
 
 
-    faculty_departments_to_query = []
-    if selected_department:
-        if selected_department in DEPARTMENT_MAP:
-            faculty_departments_to_query = [selected_department]
-        else:
-            # This handles both specific program codes and dean departments
-            faculty_departments_to_query = [selected_department]
-            
-
-    faculty_query = User.query.filter_by(role='faculty', status='active')
-    if faculty_departments_to_query:
-        
-        faculty_query = faculty_query.filter(User.department.in_(faculty_departments_to_query))
-    
-    faculty_list = faculty_query.order_by(User.full_name).all()
+    faculty_query = User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.status == 'active')
+    codes = {c.upper() for c in department_filter_codes(selected_department)}
+    everyone = is_faculty_admin() and not selected_department
+    faculty_list = [u for u in faculty_query.order_by(User.full_name).all()
+                    if everyone or permissions.program_scope(u) & codes
+                    or (u.program is not None and (u.program.program_code or '').upper() in codes)
+                    or u.expertise_type in ('GENED', 'Minor')]
     all_faculty_data = _get_schedule_data(faculty_list)
 
     return render_template('faculty/print_schedule.html', all_faculty_data=all_faculty_data, department_name=department_name)
@@ -2616,13 +2509,10 @@ def manage_programs():
     /admin/curriculum. The faculty side only displays that source of truth so
     the two systems can never disagree about what a program contains.
     """
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     from website.curriculum import service as curriculum_service
 
-    programs = Program.query.order_by(Program.program_code).all()
+    programs = Program.query.filter(Program.program_code.in_(get_faculty_program_scope() or [''])).order_by(Program.program_code).all()
     selected = (request.args.get('program') or '').strip()
 
     rows = []
@@ -2643,14 +2533,12 @@ def manage_programs():
 @login_required
 def view_program_curriculum(version_id):
     """Read-only view of one curriculum version owned by the registrar."""
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     from website.curriculum import service as curriculum_service
     from website.models import SEMESTER_LABELS, YEAR_LABELS
 
     version = CurriculumVersion.query.get_or_404(version_id)
+    permissions.require_program(db.session.get(Program, version.program_id))
     return render_template('faculty/curriculum_view.html',
                            title=f'{version.name} - Curriculum',
                            version=version,
@@ -2661,10 +2549,9 @@ def view_program_curriculum(version_id):
 @main.route('/edit-program/<program_id>', methods=['GET', 'POST'])
 @login_required
 def edit_program(program_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
         
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     form = ProgramForm(obj=program)
     
     if form.validate_on_submit():
@@ -2684,10 +2571,9 @@ def edit_program(program_id):
 @main.route('/delete-program/<program_id>', methods=['POST'])
 @login_required
 def delete_program(program_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
         
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     
     # Safety check: Do not allow deletion if courses are associated with this program
     from website.sections import protection
@@ -2710,11 +2596,9 @@ def delete_program(program_id):
 @main.route('/program/<program_id>/courses', methods=['GET', 'POST'])
 @login_required
 def manage_program_courses(program_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     form = CourseForm()
 
     if form.validate_on_submit():
@@ -2747,11 +2631,9 @@ def manage_program_courses(program_id):
 @main.route('/delete-course/<int:course_id>', methods=['POST'])
 @login_required
 def delete_course(course_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
         
     course = Course.query.get_or_404(course_id)
+    permissions.require_program(course.program)
     program_id = course.program_id # Save the program_id before deleting
 
     # Safety Check: Do not delete a course if it's currently in a teaching load
@@ -2768,9 +2650,6 @@ def delete_course(course_id):
 @main.route('/school-year-analytics', methods=['GET', 'POST'])
 @login_required
 def school_year_analytics():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     form = SchoolYearAnalyticsForm()
 
@@ -2842,7 +2721,7 @@ def school_year_analytics():
                 User.full_name, func.sum(course_subquery.c.units).label('total_units')
             ).join(TeachingLoad, User.id == TeachingLoad.user_id)\
              .join(course_subquery, TeachingLoad.course_code == course_subquery.c.course_code)\
-             .filter(TeachingLoad.school_year == selected_school_year, TeachingLoad.is_published == True, User.role == 'faculty')\
+             .filter(TeachingLoad.school_year == selected_school_year, TeachingLoad.is_published == True, User.role.in_(permissions.TEACHING_ROLES))\
              .group_by(User.id).all()
 
             for full_name, total_units in loads:
@@ -2882,9 +2761,6 @@ def school_year_analytics():
 @main.route('/my-analytics')
 @login_required
 def my_analytics():
-    if current_user.role != 'faculty':
-        flash('This page is for faculty members only.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     # Query all teaching loads for the current user across all time
     all_loads = db.session.query(
@@ -2914,8 +2790,6 @@ def my_analytics():
 @main.route('/request-substitution')
 @login_required
 def request_substitution():
-    if current_user.role != 'faculty':
-        return redirect(url_for('faculty_main.dashboard'))
     
     # This route now simply redirects to the schedule page in "request mode"
     return redirect(url_for('faculty_main.my_schedule', request_sub='true'))
@@ -2923,9 +2797,6 @@ def request_substitution():
 @main.route('/substitution/accept/<int:request_id>')
 @login_required
 def accept_substitution_request(request_id):
-    if current_user.role != 'faculty':
-        flash('Only faculty members can accept substitution requests.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     sub_request = SubstitutionRequest.query.get_or_404(request_id)
 
@@ -2953,9 +2824,6 @@ def delete_section_schedule(schedule_id):
     Deletes a schedule and ensures redirection back to the correct Section Grid
     by parsing the Section Name instead of the Course Program.
     """
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to perform this action.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     blocked = term_closed_response()
     if blocked:
@@ -2964,6 +2832,7 @@ def delete_section_schedule(schedule_id):
     delete_form = DeleteScheduleForm()
     if delete_form.validate_on_submit():
         schedule_to_delete = TeachingLoad.query.get_or_404(schedule_id)
+        permissions.require_label(schedule_to_delete.section)
 
         # 1. Capture the Full Section String (e.g., "BSCS 1A")
         full_section_name = schedule_to_delete.section
@@ -3031,11 +2900,10 @@ def restore_section(section_id):
 
 
 def _section_action(section_id, action):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to access this page.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     from website.curriculum.service import Actor
     from website.sections import protection
+    section = Section.query.get_or_404(section_id)
+    permissions.require_program(section.program)
     actor = Actor(current_user.full_name, current_user.role)
     try:
         if action == 'delete':
@@ -3102,11 +2970,10 @@ def get_sections(program_id, semester):
 @main.route('/manage-rooms', methods=['GET', 'POST'])
 @login_required
 def manage_rooms():
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('Access denied.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     form = RoomForm()
+    if request.method == 'POST':
+        permissions.require('rooms.manage')
     if form.validate_on_submit():
         # Check if exists (Case insensitive check)
         existing = Room.query.filter(func.lower(Room.room_name) == func.lower(form.room_name.data)).first()
@@ -3132,9 +2999,6 @@ def manage_rooms():
 @main.route('/delete-room/<int:room_id>', methods=['POST'])
 @login_required
 def delete_room(room_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('Access denied.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
     
     room = Room.query.get_or_404(room_id)
 
@@ -3155,7 +3019,6 @@ def delete_room(room_id):
 @main.route('/reset-slots')
 @login_required
 def reset_time_slots():
-    if current_user.role not in ('dean', 'admin', 'superadmin'): return "Unauthorized"
     
     # 1. Clear existing slots
     TimeSlot.query.delete()
@@ -3251,9 +3114,6 @@ def check_availability():
 @main.route('/room-schedule/<int:room_id>')
 @login_required
 def room_schedule(room_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('Access denied.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
 
     # 1. Get System Settings
     semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
@@ -3362,8 +3222,6 @@ def room_schedule(room_id):
 @main.route('/section-grid/publish/<program_id>/sec<section_name>/sem<int:semester>', methods=['POST'])
 @login_required
 def publish_section_schedule(program_id, section_name, semester):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        return redirect(url_for('faculty_main.dashboard'))
 
     blocked = term_closed_response(
         'faculty_main.section_schedule_grid',
@@ -3372,6 +3230,7 @@ def publish_section_schedule(program_id, section_name, semester):
         return blocked
 
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     full_section_name = f"{program.program_code} {section_name}"
     
     # Get all DRAFTS for this section
@@ -3410,8 +3269,6 @@ def publish_section_schedule(program_id, section_name, semester):
 @main.route('/my-salary', methods=['GET', 'POST'])
 @login_required
 def my_salary():
-    if current_user.role != 'faculty':
-        return redirect(url_for('faculty_main.dashboard'))
 
     # 1. Handle Rate Update
     form = UpdateRateForm()
@@ -3584,43 +3441,46 @@ def upload_proof(request_id):
 
     return render_template('faculty/upload_proof.html', title='Upload Proof', form=form, sub_request=sub_request)
 
+def _account_action(back, action, user_id, *args, done='%s'):
+    """Run one account change of website/faculty/accounts.py: commit, or change nothing."""
+    try:
+        res = action(accounts.actor_from(current_user), user_id, *args)
+        db.session.commit()
+        flash(done % (res if isinstance(res, str) else res.full_name), 'success')
+    except accounts.AccountError as e:
+        db.session.rollback()
+        flash(str(e), 'error')
+    return redirect(url_for(back))
+
+
+@main.route('/user/<int:user_id>/role', methods=['POST'])
+@login_required
+def edit_user_role(user_id):
+    program = db.session.get(Program, request.form.get('program_id') or '')
+    return _account_action('faculty_main.user_management', accounts.change_role, user_id, request.form.get('role'),
+                           request.form.get('department'), program, request.form.get('reason'),
+                           done='The role of "%s" was changed.')
+
+
+@main.route('/user/<int:user_id>/deactivate', methods=['POST'])
+@login_required
+def deactivate_user(user_id):
+    return _account_action('faculty_main.user_management', accounts.deactivate, user_id, request.form.get('reason'),
+                           done='"%s" was deactivated and can no longer sign in. Grades and schedules are kept.')
+
+
+@main.route('/user/<int:user_id>/reactivate', methods=['POST'])
+@login_required
+def reactivate_user(user_id):
+    return _account_action('faculty_main.user_management', accounts.reactivate, user_id,
+                           done='"%s" can sign in again.')
+
+
 @main.route('/user/delete/<int:user_id>', methods=['POST'])
 @login_required
 def delete_user(user_id):
-    if current_user.role not in ('dean', 'admin', 'superadmin'):
-        flash('You do not have permission to perform this action.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
-
-    user_to_delete = User.query.get_or_404(user_id)
-
-    # 1. Prevent deleting yourself
-    if user_to_delete.id == current_user.id:
-        flash('You cannot delete your own account.', 'error')
-        return redirect(url_for('faculty_main.user_management'))
-
-    # 2. (Optional) Prevent deleting other Deans if you want strict hierarchy
-    # if user_to_delete.role == 'dean':
-    #     flash('You cannot delete another Dean.', 'error')
-    #     return redirect(url_for('faculty_main.user_management'))
-
-    try:
-        # 3. Remove the rows that reference this user directly. Faculty
-        # assignments and grades have no ON DELETE CASCADE, so they must go
-        # first or the delete fails.
-        FacultyAssignment.query.filter_by(faculty_id=user_id).delete()
-        Grade.query.filter_by(faculty_id=user_id).delete()
-
-        # 4. Delete the user
-        # Note: Because of cascading rules in models.py, this should also 
-        # delete their teaching loads and schedules automatically.
-        db.session.delete(user_to_delete)
-        db.session.commit()
-        flash(f'User "{user_to_delete.full_name}" deleted successfully.', 'success')
-    except Exception as e:
-        db.session.rollback()
-        flash(f'Error deleting user: {str(e)}', 'error')
-
-    return redirect(url_for('faculty_main.user_management'))
+    """2026-12-H (CR-5): only an account without grades, classes, schedule or payroll records."""
+    return _account_action('faculty_main.user_management', accounts.delete, user_id, done='User "%s" deleted successfully.')
 
 # ===========================================================================
 # GRADING SYSTEM (merged from grading blueprint)
@@ -3637,39 +3497,29 @@ def grading_check_prerequisites(student_id, subject_id):
         return True, "Allowed"
     for prereq in target_subject.prerequisites:
         passed = False
-        grade_record = Grade.query.filter_by(
-            student_id=student.applicant_id, subject_id=prereq.id
-        ).first()
-        if grade_record and grade_record.final_grade_point is not None:
-            if grade_record.final_grade_point <= 3.0:
-                passed = True
+        # any passing attempt counts (a retake has its own row since 2026-12-H)
+        passed = Grade.query.filter(Grade.student_id == student.applicant_id, Grade.subject_id == prereq.id,
+                                    Grade.final_grade_point <= 3.0).first() is not None
         if not passed:
             return False, f"Missing Prerequisite: {prereq.subject_code} - {prereq.subject_title}"
     return True, "Allowed"
 
 
 def grading_get_admin_program_scope():
-    # Deans (CCBA/COC admins) and grading admins share this route set.
-    # Scope follows the department: CCBA & COC are limited, the system
-    # admin (no department) outranks them and sees every program.
-    if not current_user.is_authenticated or current_user.role not in ('dean', 'admin', 'superadmin'):
-        return []
-    if current_user.department == 'CCBA':
-        return ['BPA', 'BSCS', 'BSMA']
-    elif current_user.department == 'COC':
-        return ['BSCRIM']
-    return None
+    """None = every program; else the list of program codes (an empty scope matches nothing)."""
+    return permissions.scope_codes_sql()
 
 
 def grading_admin_required(f):
-    from functools import wraps
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if not current_user.is_authenticated or current_user.role not in ('dean', 'admin', 'superadmin'):
-            flash('You do not have permission to access this page.', 'danger')
-            return redirect(url_for('faculty_auth.login'))
-        return f(*args, **kwargs)
-    return decorated_function
+    """Kept as a marker of the grading records screens; the rule itself is in permissions.ENDPOINTS."""
+    return f
+
+
+def grading_require_student(student):
+    """A dean / program chair only opens students of the own programs - also by typing an ID."""
+    program = db.session.get(Program, grading_student_program_id(student) or '')
+    if permissions.program_scope() is not None:
+        permissions.require_program(program)
 
 
 def grading_faculty_id():
@@ -3693,128 +3543,10 @@ def grading_active_term():
     return school_year, semester
 
 
-def grading_section_from_label(section_label):
-    """Resolve a schedule label such as 'BSCS 3A' to its Section row."""
-    if not section_label:
-        return None
-    parts = section_label.strip().split(None, 1)
-    if len(parts) != 2:
-        return None
-    program_code, section_name = parts[0].upper(), parts[1].upper()
-    return (
-        Section.query.join(Program)
-        .filter(func.upper(Program.program_code) == program_code,
-                func.upper(Section.name) == section_name)
-        .first()
-    )
-
-
-def grading_assignments_for(faculty_id):
-    """The faculty member's grading classes, taken from the section schedule.
-
-    There is no separate "assign loads" step: a class is gradable exactly when
-    it is scheduled for that teacher and published. The FacultyAssignment row
-    is only a per-class grading settings record, so it is created on demand the
-    first time the class is opened for grading.
-    """
-    if not faculty_id:
-        return []
-
-    school_year, semester = grading_active_term()
-    query = TeachingLoad.query.filter_by(user_id=faculty_id, is_published=True)
-    if school_year:
-        query = query.filter(TeachingLoad.school_year == school_year)
-    loads = query.order_by(TeachingLoad.course_code, TeachingLoad.section).all()
-
-    course_semesters = {}
-    if semester is not None:
-        for course in Course.query.filter_by(semester=semester).all():
-            course_semesters[course.course_code] = course
-
-    assignments = []
-    seen = set()
-    created = False
-    for load in loads:
-        if semester is not None and load.course_code not in course_semesters:
-            continue
-        subject = Subject.query.filter_by(subject_code=load.course_code).first()
-        section = grading_section_from_label(load.section)
-        if not subject or not section:
-            continue
-        key = (subject.id, section.id)
-        if key in seen:
-            continue
-        seen.add(key)
-
-        assignment = FacultyAssignment.query.filter_by(
-            faculty_id=faculty_id, subject_id=subject.id, section_id=section.id
-        ).first()
-        if not assignment:
-            assignment = FacultyAssignment(
-                faculty_id=faculty_id, subject_id=subject.id, section_id=section.id
-            )
-            db.session.add(assignment)
-            db.session.flush()
-            created = True
-        assignments.append(assignment)
-
-    if created:
-        db.session.commit()
-    return assignments
-
-
-def grading_assignment_is_scheduled(assignment):
-    """True when the class still exists in the faculty member's schedule."""
-    if not assignment:
-        return False
-    return any(a.id == assignment.id
-               for a in grading_assignments_for(assignment.faculty_id))
-
-
 @main.route('/logout')
 def grading_logout():
     logout_user()
     return redirect(url_for('faculty_auth.login'))
-
-# (helper defined above)
-    target_subject = Subject.query.get(subject_id)
-    student = Applicant.query.get(student_id)
-    if not target_subject or not student:
-        return False, "Student or subject not found"
-    if not target_subject.prerequisites.count():
-        return True, "Allowed"
-    for prereq in target_subject.prerequisites:
-        passed = False
-        grade_record = Grade.query.filter_by(
-            student_id=student.applicant_id, subject_id=prereq.id
-        ).first()
-        if grade_record and grade_record.final_grade_point is not None:
-            if grade_record.final_grade_point <= 3.0:
-                passed = True
-        if not passed:
-            return False, f"Missing Prerequisite: {prereq.subject_code} - {prereq.subject_title}"
-    return True, "Allowed"
-
-
-# (helper defined above)
-    if not current_user.is_authenticated or current_user.role not in ('admin', 'superadmin'):
-        return []
-    if current_user.department == 'CCBA':
-        return ['BPA', 'BSCS', 'BSMA']
-    elif current_user.department == 'COC':
-        return ['BSCRIM']
-    return None
-
-
-# (helper defined above)
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if not current_user.is_authenticated or current_user.role not in ('admin', 'superadmin'):
-            flash('You do not have permission to access this page.', 'danger')
-            return redirect(url_for('faculty_auth.login'))
-        return f(*args, **kwargs)
-    return decorated_function
-
 
 # ---------------------------------------------------------------------------
 # Admin Routes
@@ -4015,9 +3747,7 @@ def grading_student_program_id(student):
 @grading_admin_required
 def grading_view_student_grades(student_id):
     student = Applicant.query.get_or_404(student_id)
-    scope = grading_get_admin_program_scope()
-    if scope and student.section and student.section.program and student.section.program.program_code not in scope:
-        return redirect(url_for('faculty_main.grading_student_records'))
+    grading_require_student(student)
 
     selected_year = request.args.get('year', 1, type=int)
     selected_semester = request.args.get('semester', 1, type=int)
@@ -4027,8 +3757,8 @@ def grading_view_student_grades(student_id):
         year_level=selected_year, semester=selected_semester
     ).order_by(Subject.subject_title).all()
 
-    grades = Grade.query.filter_by(student_id=student.applicant_id).all()
-    grades_dict = {g.subject_id: g for g in grades}
+    from website.grading.classes import latest_by_subject
+    grades_dict = latest_by_subject(student.applicant_id)
 
     display_data = [{'subject': s, 'grade': grades_dict.get(s.id)} for s in all_subjects]
 
@@ -4060,7 +3790,7 @@ def grading_view_student_grades(student_id):
         title=f"Grades for {student.name}", student=student,
         display_data=display_data, gwa=gwa, latin_honor=latin_honor,
         selected_year=selected_year, selected_semester=selected_semester,
-        active_nav='student_records'
+        active_nav='student_records', point_of=grading_point_for_records(grades_dict)
     )
 
 
@@ -4069,9 +3799,7 @@ def grading_view_student_grades(student_id):
 @grading_admin_required
 def grading_print_student_grades(student_id):
     student = Applicant.query.get_or_404(student_id)
-    scope = grading_get_admin_program_scope()
-    if scope and student.section and student.section.program and student.section.program.program_code not in scope:
-        return "Unauthorized", 403
+    grading_require_student(student)
 
     selected_year = request.args.get('year', 1, type=int)
     selected_semester = request.args.get('semester', 1, type=int)
@@ -4081,8 +3809,8 @@ def grading_print_student_grades(student_id):
         year_level=selected_year, semester=selected_semester
     ).order_by(Subject.subject_title).all()
 
-    grades = Grade.query.filter_by(student_id=student.applicant_id).all()
-    grades_dict = {g.subject_id: g for g in grades}
+    from website.grading.classes import latest_by_subject
+    grades_dict = latest_by_subject(student.applicant_id)
 
     display_data = [{'subject': s, 'grade': grades_dict.get(s.id)} for s in all_subjects]
 
@@ -4159,8 +3887,7 @@ def grading_remove_faculty_load(assignment_id):
 @login_required
 @grading_admin_required
 def grading_delete_faculty(user_id):
-    # Phase 2: one delete path - the dean's delete_user, which now removes the
-    # faculty's assignments and grades too.
+    # One delete path (website/faculty/accounts.py); it never deletes grades.
     return delete_user(user_id)
 
 
@@ -4185,6 +3912,7 @@ def grading_add_program():
 @grading_admin_required
 def grading_view_program_subjects(program_id):
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     subjects = Subject.query.filter_by(program_id=program.id).order_by(
         Subject.year_level, Subject.semester, Subject.subject_code
     ).all()
@@ -4200,6 +3928,7 @@ def grading_view_program_subjects(program_id):
 @grading_admin_required
 def grading_add_subject(program_id):
     program = Program.query.get_or_404(program_id)
+    permissions.require_program(program)
     form = GradingSubjectForm()
     if form.validate_on_submit():
         code = form.code.data.strip().upper()
@@ -4294,6 +4023,7 @@ def grading_delete_program(program_id):
 @grading_admin_required
 def grading_delete_subject(subject_id):
     subject = Subject.query.get_or_404(subject_id)
+    permissions.require_program(db.session.get(Program, subject.program_id or ''))
     program_id = subject.program_id
     db.session.delete(subject)
     db.session.commit()
@@ -4358,736 +4088,61 @@ def grading_print_student_records():
 @grading_admin_required
 def grading_admin_add_irregular_student(assignment_id):
     assignment = FacultyAssignment.query.get_or_404(assignment_id)
+    permissions.require_program(assignment.section.program)
     student_number = request.form.get('student_number')
     student = Applicant.query.filter_by(old_student_id=student_number).first()
     if not student:
         flash('Student ID not found.', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
+        return redirect(url_for('faculty_main.grade_submission'))
 
-    existing_grade = Grade.query.filter_by(
-        student_id=student.applicant_id,
-        subject_id=assignment.subject_id,
-        faculty_id=assignment.faculty_id
-    ).first()
-    if existing_grade:
+    from website.grading import classes as gc, windows as gw
+    cls = gc.wrap([assignment], gc.current_term())[0]
+    recs = gc.records([cls], cls.term)[cls.key]
+    if student.applicant_id in recs:
         flash('Student is already in this class list.', 'warning')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
+        return redirect(url_for('faculty_main.grade_submission'))
 
     is_allowed, message = grading_check_prerequisites(student.applicant_id, assignment.subject_id)
     if not is_allowed:
         flash(f'Cannot add student: {message}', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-    new_grade = Grade(
-        student_id=student.applicant_id,
-        subject_id=assignment.subject_id,
-        faculty_id=assignment.faculty_id
-    )
-    db.session.add(new_grade)
-    db.session.commit()
-    flash(f'Irregular Student {student.name} successfully added to class.', 'success')
-    return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-
-# ---------------------------------------------------------------------------
-# Faculty Routes
-# ---------------------------------------------------------------------------
-
-@main.route("/grades/dashboard")
-@login_required
-def grading_faculty_dashboard():
-    assignments = grading_assignments_for(grading_faculty_id())
-    total_classes = len(assignments)
-    total_students = 0
-    program_counts = {}
-    total_passed = 0
-    total_failed = 0
-    class_progress = []
-
-    for assign in assignments:
-        students = Applicant.query.filter_by(section_id=assign.section_id).all()
-        count = len(students)
-        total_students += count
-        program_code = assign.section.program.program_code if assign.section and assign.section.program else 'Unknown'
-        program_counts[program_code] = program_counts.get(program_code, 0) + count
-
-        graded_count = 0
-        for student in students:
-            grade = Grade.query.filter_by(
-                student_id=student.applicant_id,
-                subject_id=assign.subject_id,
-                faculty_id=grading_faculty_id()
-            ).first()
-            if grade and grade.final_grade_point is not None:
-                graded_count += 1
-                if grade.final_grade_point > 3.0:
-                    total_failed += 1
-                else:
-                    total_passed += 1
-
-        percentage = (graded_count / count * 100) if count > 0 else 0
-        class_progress.append({
-            'subject': assign.subject.subject_code,
-            'section': f"{assign.section.program.program_code} {assign.section.name}",
-            'percentage': round(percentage),
-            'total': count,
-            'graded': graded_count
-        })
-
-    program_labels = list(program_counts.keys())
-    program_data = list(program_counts.values())
-
-    return render_template(
-        'grading/faculty/dashboard.html',
-        title='Faculty Dashboard', active_nav='dashboard',
-        total_classes=total_classes, total_students=total_students,
-        program_labels=json.dumps(program_labels),
-        program_data=json.dumps(program_data),
-        total_passed=total_passed, total_failed=total_failed,
-        class_progress=class_progress
-    )
-
-
-@main.route("/grades/manage_classes")
-@login_required
-def grading_manage_classes():
-    current_assignments = grading_assignments_for(grading_faculty_id())
-    return render_template(
-        'grading/faculty/manage_classes.html',
-        title="My Class Load", active_nav='manage_classes',
-        current_assignments=current_assignments
-    )
-
-
-@main.route("/grades/remove_assignment/<int:assignment_id>", methods=['GET'])
-@login_required
-def grading_remove_assignment(assignment_id):
-    # The schedule owns class membership now; there is nothing to unassign.
-    flash('Classes follow the section schedule. Ask your dean to change the schedule instead.', 'info')
-    return redirect(url_for('faculty_main.grading_manage_classes'))
-
-
-@main.route("/grades/grade_management", methods=['GET', 'POST'])
-@login_required
-def grading_grade_management():
-    assignments = grading_assignments_for(grading_faculty_id())
-    assignment_id = request.args.get('assignment_id') or request.form.get('assignment_id')
-
-    selected_assignment = None
-    students = []
-    grades_dict = {}
-
-    if assignment_id:
-        selected_assignment = next(
-            (a for a in assignments if str(a.id) == str(assignment_id)), None)
-        if selected_assignment:
-            regular_students = Applicant.query.filter_by(section_id=selected_assignment.section_id).all()
-            irregular_grades = Grade.query.filter_by(
-                subject_id=selected_assignment.subject_id, faculty_id=grading_faculty_id()
-            ).all()
-            irregular_student_ids = [g.student_id for g in irregular_grades]
-            irregular_students = Applicant.query.filter(Applicant.applicant_id.in_(irregular_student_ids)).all()
-            all_students_set = set(regular_students + irregular_students)
-            students = sorted(list(all_students_set), key=lambda x: x.last_name)
-
-            all_grades = Grade.query.filter_by(
-                subject_id=selected_assignment.subject_id, faculty_id=grading_faculty_id()
-            ).all()
-            grades_dict = {g.student_id: g for g in all_grades}
-
-    if request.method == 'POST' and selected_assignment:
-        def get_max(name):
-            val = request.form.get(name)
-            return int(val) if val and val.strip() else 0
-
-        selected_assignment.p_max_q1 = get_max('p_max_q1')
-        selected_assignment.p_max_q2 = get_max('p_max_q2')
-        selected_assignment.p_max_q3 = get_max('p_max_q3')
-        selected_assignment.p_max_q4 = get_max('p_max_q4')
-        selected_assignment.p_max_q5 = get_max('p_max_q5')
-        selected_assignment.p_max_act1 = get_max('p_max_act1')
-        selected_assignment.p_max_act2 = get_max('p_max_act2')
-        selected_assignment.p_max_act3 = get_max('p_max_act3')
-        selected_assignment.p_max_act4 = get_max('p_max_act4')
-        selected_assignment.p_max_act5 = get_max('p_max_act5')
-        selected_assignment.p_max_r = get_max('p_max_r')
-        selected_assignment.p_max_exam = get_max('p_max_e')
-
-        selected_assignment.m_max_q1 = get_max('m_max_q1')
-        selected_assignment.m_max_q2 = get_max('m_max_q2')
-        selected_assignment.m_max_q3 = get_max('m_max_q3')
-        selected_assignment.m_max_q4 = get_max('m_max_q4')
-        selected_assignment.m_max_q5 = get_max('m_max_q5')
-        selected_assignment.m_max_act1 = get_max('m_max_act1')
-        selected_assignment.m_max_act2 = get_max('m_max_act2')
-        selected_assignment.m_max_act3 = get_max('m_max_act3')
-        selected_assignment.m_max_act4 = get_max('m_max_act4')
-        selected_assignment.m_max_act5 = get_max('m_max_act5')
-        selected_assignment.m_max_r = get_max('m_max_r')
-        selected_assignment.m_max_exam = get_max('m_max_e')
-
-        selected_assignment.f_max_q1 = get_max('f_max_q1')
-        selected_assignment.f_max_q2 = get_max('f_max_q2')
-        selected_assignment.f_max_q3 = get_max('f_max_q3')
-        selected_assignment.f_max_q4 = get_max('f_max_q4')
-        selected_assignment.f_max_q5 = get_max('f_max_q5')
-        selected_assignment.f_max_act1 = get_max('f_max_act1')
-        selected_assignment.f_max_act2 = get_max('f_max_act2')
-        selected_assignment.f_max_act3 = get_max('f_max_act3')
-        selected_assignment.f_max_act4 = get_max('f_max_act4')
-        selected_assignment.f_max_act5 = get_max('f_max_act5')
-        selected_assignment.f_max_r = get_max('f_max_r')
-        selected_assignment.f_max_exam = get_max('f_max_e')
-
-        student_ids = request.form.getlist('student_id')
-        student_names = {s.applicant_id: s.name for s in students}
-        errors = []
-
-        def field_label(field):
-            term_map = {'p': 'Prelim', 'm': 'Midterm', 'f': 'Finals'}
-            term, rest = field.split('_', 1)
-            t = term_map.get(term, term.upper())
-            if rest == 'recit':
-                return f'{t} Recitation'
-            if rest == 'exam':
-                return f'{t} Exam'
-            if rest.startswith('q') and rest[1:].isdigit():
-                return f'{t} Quiz {rest[1:]}'
-            if rest.startswith('act') and rest[3:].isdigit():
-                return f'{t} Activity {rest[3:]}'
-            return f'{t} {rest}'
-
-        for sid in student_ids:
-            sid_int = int(sid)
-            student_name = student_names.get(sid_int, f'Student #{sid}')
-            grade = grades_dict.get(sid_int)
-            if not grade:
-                grade = Grade(student_id=sid_int, subject_id=selected_assignment.subject_id, faculty_id=grading_faculty_id())
-                db.session.add(grade)
-
-            def get_score(field, max_val):
-                val = request.form.get(f'{field}_{sid}')
-                if not val or not val.strip():
-                    return 0.0
-                try:
-                    score = float(val)
-                except ValueError:
-                    errors.append(f'{student_name} — {field_label(field)}: "{val}" is not a valid number.')
-                    return 0.0
-                if score < 0:
-                    errors.append(f'{student_name} — {field_label(field)}: {score} is negative.')
-                elif max_val > 0 and score > max_val:
-                    errors.append(f'{student_name} — {field_label(field)}: {score} exceeds max {max_val}.')
-                return score
-
-            grade.p_q1 = get_score('p_q1', selected_assignment.p_max_q1)
-            grade.p_q2 = get_score('p_q2', selected_assignment.p_max_q2)
-            grade.p_q3 = get_score('p_q3', selected_assignment.p_max_q3)
-            grade.p_q4 = get_score('p_q4', selected_assignment.p_max_q4)
-            grade.p_q5 = get_score('p_q5', selected_assignment.p_max_q5)
-            grade.p_act1 = get_score('p_act1', selected_assignment.p_max_act1)
-            grade.p_act2 = get_score('p_act2', selected_assignment.p_max_act2)
-            grade.p_act3 = get_score('p_act3', selected_assignment.p_max_act3)
-            grade.p_act4 = get_score('p_act4', selected_assignment.p_max_act4)
-            grade.p_act5 = get_score('p_act5', selected_assignment.p_max_act5)
-            grade.p_recit = get_score('p_recit', selected_assignment.p_max_r)
-            grade.p_exam = get_score('p_exam', selected_assignment.p_max_exam)
-
-            grade.m_q1 = get_score('m_q1', selected_assignment.m_max_q1)
-            grade.m_q2 = get_score('m_q2', selected_assignment.m_max_q2)
-            grade.m_q3 = get_score('m_q3', selected_assignment.m_max_q3)
-            grade.m_q4 = get_score('m_q4', selected_assignment.m_max_q4)
-            grade.m_q5 = get_score('m_q5', selected_assignment.m_max_q5)
-            grade.m_act1 = get_score('m_act1', selected_assignment.m_max_act1)
-            grade.m_act2 = get_score('m_act2', selected_assignment.m_max_act2)
-            grade.m_act3 = get_score('m_act3', selected_assignment.m_max_act3)
-            grade.m_act4 = get_score('m_act4', selected_assignment.m_max_act4)
-            grade.m_act5 = get_score('m_act5', selected_assignment.m_max_act5)
-            grade.m_recit = get_score('m_recit', selected_assignment.m_max_r)
-            grade.m_exam = get_score('m_exam', selected_assignment.m_max_exam)
-
-            grade.f_q1 = get_score('f_q1', selected_assignment.f_max_q1)
-            grade.f_q2 = get_score('f_q2', selected_assignment.f_max_q2)
-            grade.f_q3 = get_score('f_q3', selected_assignment.f_max_q3)
-            grade.f_q4 = get_score('f_q4', selected_assignment.f_max_q4)
-            grade.f_q5 = get_score('f_q5', selected_assignment.f_max_q5)
-            grade.f_act1 = get_score('f_act1', selected_assignment.f_max_act1)
-            grade.f_act2 = get_score('f_act2', selected_assignment.f_max_act2)
-            grade.f_act3 = get_score('f_act3', selected_assignment.f_max_act3)
-            grade.f_act4 = get_score('f_act4', selected_assignment.f_max_act4)
-            grade.f_act5 = get_score('f_act5', selected_assignment.f_max_act5)
-            grade.f_recit = get_score('f_recit', selected_assignment.f_max_r)
-            grade.f_exam = get_score('f_exam', selected_assignment.f_max_exam)
-
-            grading_recalculate(selected_assignment, grade)
-
-        if errors:
-            db.session.rollback()
-            for msg in errors:
-                flash(msg, 'danger')
-            flash('No grades were saved. Please correct the invalid entries above.', 'warning')
-            return redirect(url_for('faculty_main.grading_grade_management', assignment_id=selected_assignment.id))
-
-        db.session.commit()
-        flash('Grades updated successfully.', 'success')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=selected_assignment.id))
-
-    return render_template(
-        'grading/faculty/grade_management.html',
-        title='Grade Management', active_nav='grades',
-        assignments=assignments, selected_assignment=selected_assignment,
-        students=students, grades_dict=grades_dict
-    )
-
-
-# ---------------------------------------------------------------------------
-# Grade Management — Export / Import / Template
-# ---------------------------------------------------------------------------
-
-# (Excel header label, grade column field) for every raw-score column.
-GRADING_COLUMN_SPECS = []
-for _term, _label in (('p', 'PRELIM'), ('m', 'MIDTERM'), ('f', 'FINALS')):
-    for _i in range(1, 6):
-        GRADING_COLUMN_SPECS.append((f'{_label} QUIZ {_i}', f'{_term}_q{_i}'))
-    GRADING_COLUMN_SPECS.append((f'{_label} RECITATION', f'{_term}_recit'))
-    for _i in range(1, 6):
-        GRADING_COLUMN_SPECS.append((f'{_label} ACTIVITY {_i}', f'{_term}_act{_i}'))
-    GRADING_COLUMN_SPECS.append((f'{_label} EXAM', f'{_term}_exam'))
-
-# (grade field -> FacultyAssignment perfect-score column)
-GRADING_MAX_FIELDS = {}
-for _term in ('p', 'm', 'f'):
-    for _i in range(1, 6):
-        GRADING_MAX_FIELDS[f'{_term}_q{_i}'] = f'{_term}_max_q{_i}'
-        GRADING_MAX_FIELDS[f'{_term}_act{_i}'] = f'{_term}_max_act{_i}'
-    GRADING_MAX_FIELDS[f'{_term}_recit'] = f'{_term}_max_r'
-    GRADING_MAX_FIELDS[f'{_term}_exam'] = f'{_term}_max_exam'
-
-
-def grading_owned_assignment(assignment_id):
-    """Fetch an assignment only if it belongs to the logged-in faculty member
-    and the class still exists in their section schedule."""
-    assignment = FacultyAssignment.query.get(int(assignment_id))
-    if not assignment or assignment.faculty_id != grading_faculty_id():
-        flash('You do not have permission to manage this class.', 'danger')
-        return None
-    if not grading_assignment_is_scheduled(assignment):
-        flash('This class is no longer in your schedule.', 'danger')
-        return None
-    return assignment
-
-
-def grading_class_students(assignment):
-    """Regular students of the section plus any irregular students already graded."""
-    regular_students = Applicant.query.filter_by(section_id=assignment.section_id).all()
-    irregular_ids = [
-        g.student_id for g in Grade.query.filter_by(
-            subject_id=assignment.subject_id, faculty_id=grading_faculty_id()
-        ).all()
-    ]
-    irregular_students = Applicant.query.filter(Applicant.applicant_id.in_(irregular_ids)).all() if irregular_ids else []
-    merged = set(regular_students + irregular_students)
-    return sorted(merged, key=lambda s: s.last_name or '')
-
-
-def grading_recalculate(assignment, grade):
-    """Recompute prelim/midterm/final grades and the grade point from raw scores."""
-    def calc_equiv(raw, max_score):
-        if not max_score or max_score <= 0:
-            return 0
-        return (raw or 0) / max_score * 100
-
-    grade.prelim_grade = round(
-        (calc_equiv(grade.p_quiz_total, assignment.p_total_max_q) * 0.20) +
-        (calc_equiv(grade.p_recit, assignment.p_max_r) * 0.20) +
-        (calc_equiv(grade.p_act_total, assignment.p_total_max_a) * 0.10) +
-        (calc_equiv(grade.p_exam, assignment.p_max_exam) * 0.50)
-    )
-    grade.midterm_grade = round(
-        (calc_equiv(grade.m_quiz_total, assignment.m_total_max_q) * 0.20) +
-        (calc_equiv(grade.m_recit, assignment.m_max_r) * 0.10) +
-        (calc_equiv(grade.m_act_total, assignment.m_total_max_a) * 0.20) +
-        (calc_equiv(grade.m_exam, assignment.m_max_exam) * 0.50)
-    )
-    grade.final_term_grade = round(
-        (calc_equiv(grade.f_quiz_total, assignment.f_total_max_q) * 0.20) +
-        (calc_equiv(grade.f_recit, assignment.f_max_r) * 0.20) +
-        (calc_equiv(grade.f_act_total, assignment.f_total_max_a) * 0.10) +
-        (calc_equiv(grade.f_exam, assignment.f_max_exam) * 0.50)
-    )
-    grade.midterm_standing = round((grade.prelim_grade * 0.50) + (grade.midterm_grade * 0.50))
-    grade.final_grade = round((grade.midterm_standing * 0.60) + (grade.final_term_grade * 0.40))
-
-    score = grade.final_grade or 0
-    if score >= 96:
-        pt = 1.00
-    elif score >= 92:
-        pt = 1.25
-    elif score >= 88:
-        pt = 1.50
-    elif score >= 84:
-        pt = 1.75
-    elif score >= 80:
-        pt = 2.00
-    elif score >= 75:
-        pt = 2.25
-    elif score >= 70:
-        pt = 2.50
-    elif score >= 65:
-        pt = 2.75
-    elif score >= 60:
-        pt = 3.00
-    else:
-        pt = 5.00
-    grade.final_grade_point = pt
-
-
-def _grading_header_map(ws, header_row):
-    """Build {column_index: grade_field} from a header row, plus id/name columns."""
-    mapping = {}
-    id_col = None
-    name_col = None
-    for cell in ws[header_row]:
-        label = str(cell.value or '').strip().upper()
-        if not label:
-            continue
-        if label in ('STUDENT ID', 'ID', 'STUDENT NO', 'STUDENT NUMBER'):
-            id_col = cell.column
-        elif label in ('STUDENT NAME', 'NAME'):
-            name_col = cell.column
-        else:
-            for header, field in GRADING_COLUMN_SPECS:
-                if label == header:
-                    mapping[cell.column] = field
-                    break
-    return id_col, name_col, mapping
-
-
-def _grading_write_sheet(ws, assignment, students, grades_dict, include_scores):
-    """Write the shared header/metadata/table layout used by export and template."""
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-
-    subject_code = assignment.subject.subject_code if assignment.subject else ''
-    subject_title = assignment.subject.subject_title if assignment.subject else ''
-    section_name = assignment.section.name if assignment.section else ''
-    program_code = assignment.section.program.program_code if assignment.section and assignment.section.program else ''
-
-    ws['A1'] = 'GRADE MANAGEMENT SHEET'
-    ws['A1'].font = Font(bold=True, size=14)
-    ws['A2'] = f'Subject: {subject_code} - {subject_title}'
-    ws['A3'] = f'Section: {program_code} {section_name}'
-
-    headers = ['STUDENT ID', 'STUDENT NAME'] + [h for h, _ in GRADING_COLUMN_SPECS]
-    thin = Side(style='thin', color='B0B0B0')
-    border = Border(left=thin, right=thin, top=thin, bottom=thin)
-    header_fill = PatternFill('solid', fgColor='DBEAFE')
-
-    header_row = 5
-    for col, header in enumerate(headers, start=1):
-        cell = ws.cell(row=header_row, column=col, value=header)
-        cell.font = Font(bold=True, size=10)
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-        cell.border = border
-
-    for row_offset, student in enumerate(students, start=1):
-        g = grades_dict.get(student.applicant_id)
-        row = header_row + row_offset
-        ws.cell(row=row, column=1, value=student.old_student_id or '')
-        ws.cell(row=row, column=2, value=student.name)
-        for col, (_, field) in enumerate(GRADING_COLUMN_SPECS, start=3):
-            value = ''
-            if include_scores and g is not None:
-                raw = getattr(g, field, None)
-                value = raw if raw not in (None,) else ''
-            cell = ws.cell(row=row, column=col, value=value)
-            cell.alignment = Alignment(horizontal='center')
-            cell.border = border
-        ws.cell(row=row, column=1).border = border
-        ws.cell(row=row, column=2).border = border
-
-    ws.column_dimensions['A'].width = 16
-    ws.column_dimensions['B'].width = 34
-    for col in range(3, 3 + len(GRADING_COLUMN_SPECS)):
-        ws.column_dimensions[ws.cell(row=header_row, column=col).column_letter].width = 13
-    ws.row_dimensions[header_row].height = 34
-    ws.freeze_panes = ws.cell(row=header_row + 1, column=3)
-    return header_row
-
-
-@main.route("/grades/grade_management/export/<int:assignment_id>")
-@login_required
-def grading_export_grades(assignment_id):
-    from openpyxl import Workbook
-
-    assignment = grading_owned_assignment(assignment_id)
-    if not assignment:
-        return redirect(url_for('faculty_main.grading_grade_management'))
-
-    students = grading_class_students(assignment)
-    all_grades = Grade.query.filter_by(
-        subject_id=assignment.subject_id, faculty_id=grading_faculty_id()
-    ).all()
-    grades_dict = {g.student_id: g for g in all_grades}
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = 'Grades'
-    _grading_write_sheet(ws, assignment, students, grades_dict, include_scores=True)
-
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-
-    subject_code = assignment.subject.subject_code if assignment.subject else 'class'
-    section_name = assignment.section.name if assignment.section else 'section'
-    filename = f'Grades_{subject_code}_{section_name}.xlsx'.replace(' ', '')
-    return send_file(
-        output, as_attachment=True, download_name=filename,
-        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
-
-
-@main.route("/grades/grade_management/template/<int:assignment_id>")
-@login_required
-def grading_grades_template(assignment_id):
-    from openpyxl import Workbook
-
-    assignment = grading_owned_assignment(assignment_id)
-    if not assignment:
-        return redirect(url_for('faculty_main.grading_grade_management'))
-
-    students = grading_class_students(assignment)
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = 'Grades'
-    _grading_write_sheet(ws, assignment, students, {}, include_scores=False)
-
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-
-    subject_code = assignment.subject.subject_code if assignment.subject else 'class'
-    section_name = assignment.section.name if assignment.section else 'section'
-    filename = f'Template_Grades_{subject_code}_{section_name}.xlsx'.replace(' ', '')
-    return send_file(
-        output, as_attachment=True, download_name=filename,
-        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
-
-
-@main.route("/grades/grade_management/import/<int:assignment_id>", methods=['POST'])
-@login_required
-def grading_import_grades(assignment_id):
-    from openpyxl import load_workbook
-
-    assignment = grading_owned_assignment(assignment_id)
-    if not assignment:
-        return redirect(url_for('faculty_main.grading_grade_management'))
-
-    file = request.files.get('file')
-    if not file or not file.filename:
-        flash('Please choose an Excel file to import.', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-    if not file.filename.lower().endswith(('.xlsx', '.xlsm')):
-        flash('Only .xlsx Excel files are supported.', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-    students = grading_class_students(assignment)
-    by_id = {s.old_student_id: s for s in students if s.old_student_id}
-    by_name = {(s.name or '').strip().upper(): s for s in students}
-    by_last_first = {}
-    for s in students:
-        key = f"{(s.last_name or '').strip().upper()}, {(s.first_name or '').strip().upper()}"
-        by_last_first[key] = s
-    grades_dict = {
-        g.student_id: g for g in Grade.query.filter_by(
-            subject_id=assignment.subject_id, faculty_id=grading_faculty_id()
-        ).all()
-    }
-
+        return redirect(url_for('faculty_main.grade_submission'))
     try:
-        wb = load_workbook(file, data_only=True)
-        ws = wb.active
-    except Exception:
-        flash('The uploaded file could not be opened as an Excel workbook.', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-    # Locate the header row within the first 15 rows.
-    header_row = None
-    for row_idx in range(1, 16):
-        _, name_col, mapping = _grading_header_map(ws, row_idx)
-        if name_col and mapping:
-            header_row = row_idx
-            break
-    if header_row is None:
-        flash('No header row found. Please use the downloaded template file.', 'danger')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-    id_col, name_col, col_fields = _grading_header_map(ws, header_row)
-
-    errors = []
-    updated = 0
-    skipped = 0
-    touched = set()
-
-    for row in ws.iter_rows(min_row=header_row + 1, max_row=ws.max_row):
-        def cell_value(col):
-            if not col or col > len(row):
-                return None
-            return row[col - 1].value
-
-        raw_id = cell_value(id_col)
-        raw_name = cell_value(name_col)
-
-        id_str = str(raw_id).strip() if raw_id is not None else ''
-        name_str = str(raw_name).strip() if raw_name is not None else ''
-        if not id_str and not name_str:
-            continue
-
-        student = None
-        if id_str:
-            student = by_id.get(id_str)
-        if student is None and name_str:
-            upper = name_str.upper()
-            student = by_name.get(upper) or by_last_first.get(upper)
-        if student is None:
-            skipped += 1
-            errors.append(f"'{name_str or id_str}' is not in this class list — skipped.")
-            continue
-
-        if student.applicant_id in touched:
-            continue
-        touched.add(student.applicant_id)
-
-        row_has_score = False
-        for col, field in col_fields.items():
-            raw = cell_value(col)
-            if raw is None or str(raw).strip() == '':
-                continue
-            try:
-                score = float(raw)
-            except (TypeError, ValueError):
-                errors.append(f"{student.name} — {field}: '{raw}' is not a valid number.")
-                continue
-            max_val = getattr(assignment, GRADING_MAX_FIELDS[field], 0) or 0
-            if score < 0:
-                errors.append(f"{student.name} — {field}: {score} is negative.")
-                continue
-            if max_val > 0 and score > max_val:
-                errors.append(f"{student.name} — {field}: {score} exceeds max {max_val}.")
-                continue
-            grade = grades_dict.get(student.applicant_id)
-            if not grade:
-                grade = Grade(
-                    student_id=student.applicant_id,
-                    subject_id=assignment.subject_id,
-                    faculty_id=grading_faculty_id()
-                )
-                db.session.add(grade)
-                grades_dict[student.applicant_id] = grade
-            setattr(grade, field, score)
-            row_has_score = True
-
-        if row_has_score:
-            grading_recalculate(assignment, grades_dict[student.applicant_id])
-            updated += 1
-
-    if errors and not updated:
+        gw.check_editable(cls)
+        gc.row_for(cls, student.applicant_id, recs)
+        db.session.commit()
+        flash(f'Irregular Student {student.name} successfully added to class.', 'success')
+    except gw.WindowError as e:
         db.session.rollback()
-        for msg in errors[:10]:
-            flash(msg, 'danger')
-        if skipped:
-            flash(f'{skipped} row(s) did not match a student in this class.', 'warning')
-        flash('No grades were imported. Please correct the file and try again.', 'warning')
-        return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
-
-    db.session.commit()
-
-    if updated:
-        flash(f'Successfully imported grades for {updated} student(s).', 'success')
-    else:
-        flash('No grade values were found in the uploaded file.', 'warning')
-
-    if skipped:
-        flash(f'{skipped} row(s) did not match a student in this class.', 'warning')
-    for msg in errors[:10]:
-        flash(msg, 'warning')
-    if len(errors) > 10:
-        flash(f'...and {len(errors) - 10} more issues.', 'warning')
-
-    return redirect(url_for('faculty_main.grading_grade_management', assignment_id=assignment.id))
+        flash(str(e), 'danger')
+    return redirect(url_for('faculty_main.grade_submission'))
 
 
-@main.route("/grades/print_report/<int:assignment_id>/<report_type>")
-@login_required
-def grading_print_faculty_report(assignment_id, report_type):
-    assignment = grading_owned_assignment(assignment_id)
-    if not assignment:
-        return redirect(url_for('faculty_main.grading_grade_management'))
+def grading_point_for_records(grades):
+    """score, grade row -> grade point, with the formula version of the row's own class and term."""
+    from website.grading import formula as gf
+    from website.models import AcademicTerm, ClassSubmission, FacultyAssignment, GradeTerm
+    version = {}
+    ids = [g.id for g in grades.values()]
+    if ids:
+        from website.grading import classes as gc
+        rows = (db.session.query(GradeTerm, AcademicTerm, ClassSubmission.formula_id)
+                .join(AcademicTerm, AcademicTerm.id == GradeTerm.academic_term_id)
+                .outerjoin(FacultyAssignment, and_(FacultyAssignment.faculty_id == GradeTerm.faculty_id,
+                                                   FacultyAssignment.subject_id == GradeTerm.subject_id,
+                                                   FacultyAssignment.section_id == GradeTerm.section_id))
+                .outerjoin(ClassSubmission, and_(ClassSubmission.faculty_assignment_id == FacultyAssignment.id,
+                                                 ClassSubmission.academic_term_id == GradeTerm.academic_term_id,
+                                                 ClassSubmission.status == 'submitted'))
+                .filter(GradeTerm.grade_id.in_(ids)).all()) if gc.tied() else []
+        for link, term, formula_id in rows:
+            version[link.grade_id] = (gf.by_id(formula_id) if formula_id else None) or gf.for_term(term)
 
-    students = Applicant.query.filter_by(section_id=assignment.section_id).order_by(Applicant.last_name).all()
-    grades = Grade.query.filter_by(subject_id=assignment.subject_id, faculty_id=grading_faculty_id()).all()
-    grades_dict = {g.student_id: g for g in grades}
-
-    student_data = []
-    for s in students:
-        g = grades_dict.get(s.applicant_id)
-        percentage = 0
-        grade_point = 5.00
-
-        if g:
-            if report_type == 'prelim':
-                percentage = g.prelim_grade or 0
-            elif report_type == 'midterm':
-                percentage = g.midterm_grade or 0
-            elif report_type == 'finals':
-                percentage = g.final_term_grade or 0
-
-            if percentage >= 96:
-                grade_point = 1.00
-            elif percentage >= 92:
-                grade_point = 1.25
-            elif percentage >= 88:
-                grade_point = 1.50
-            elif percentage >= 84:
-                grade_point = 1.75
-            elif percentage >= 80:
-                grade_point = 2.00
-            elif percentage >= 75:
-                grade_point = 2.25
-            elif percentage >= 70:
-                grade_point = 2.50
-            elif percentage >= 65:
-                grade_point = 2.75
-            elif percentage >= 60:
-                grade_point = 3.00
-            else:
-                grade_point = 5.00
-
-            if percentage == 0:
-                grade_point = 0
-
-        student_data.append({
-            'name': s.name,
-            'percentage': percentage,
-            'grade_point': grade_point
-        })
-
-    titles = {
-        'prelim': 'PRELIM GRADE',
-        'midterm': 'MIDTERM GRADE',
-        'finals': 'FINAL TERM GRADE'
-    }
-
-    return render_template(
-        'grading/faculty/print_rog.html',
-        assignment=assignment,
-        students=student_data,
-        report_title=titles.get(report_type, 'REPORT ON GRADES'),
-        current_date=datetime.now().strftime("%Y-%m-%d")
-    )
+    def point_of(score, grade=None):
+        if score is None or score == 0:
+            return '-'
+        v = version.get(grade.id) if grade is not None else None
+        return '%.2f' % gf.grade_point((v or gf.for_term(None)).definition, score)
+    return point_of
 
 
 # ---------------------------------------------------------------------------
@@ -5123,3 +4178,6 @@ def grading_get_subjects_for_filters():
     ).order_by(Subject.subject_title).all()
     return jsonify([{'id': s.id, 'code': s.subject_code, 'description': s.subject_title} for s in subjects])
 
+
+# 2026-12-H: class records, submission window and formula (same blueprint)
+from website.faculty.main import grading_routes  # noqa: E402,F401

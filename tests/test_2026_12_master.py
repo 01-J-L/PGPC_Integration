@@ -91,7 +91,7 @@ def test_down_payment_description_is_the_same_everywhere(app, client, dbx, world
     pages['pending'] = client.get('/accounting/enrollment-finance/pending-down-payments').get_data(as_text=True)
     pages['collections'] = client.get('/accounting/enrollment-finance/collections?date=%s' % TODAY).get_data(as_text=True)
     pages['receipt'] = client.get('/accounting/enrollment-finance/receipts/%d' % pid).get_data(as_text=True)
-    pages['preprinted'] = client.get('/cashier/print-receipt/%d' % pid).get_data(as_text=True)
+    pages['preprinted'] = client.get('/cashier/print-receipt/%d?layout=movable' % pid).get_data(as_text=True)
     login_as(client, 'accounting', name='Acct One')
     pages['accounting'] = client.get('/accounting/enrollment-finance/?term_id=%d' % world['t1']).get_data(as_text=True)
     login_student(client, s['student_user_id'])

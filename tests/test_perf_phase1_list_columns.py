@@ -92,6 +92,8 @@ def test_list_rows_equal_original_rows_without_file_columns(app, students_with_f
 @pytest.mark.parametrize('url', LIST_PAGES)
 def test_list_page_html_is_identical(app, client, students_with_files, fresh_column_cache, monkeypatch, url):
     login_as(client, 'admin')
+    from website import sidebar_counts
+    sidebar_counts.invalidate()                       # the badge numbers are cached for a few seconds; they must not expire in between
     client.get(url)                                   # warm-up: one-time "missed exam" flash, if any
     new = client.get(url)
     monkeypatch.setattr(auth, '_applicant_list_select', lambda cursor: (None, ()))

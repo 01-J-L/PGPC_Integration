@@ -92,6 +92,11 @@ def login():
                 login_user(dean)
                 return redirect(url_for('faculty_main.dashboard'))
 
+        # 2026-12-H (CR-5): first deployment, no 'admin' account yet: the same bootstrap as the enrollment sign-in
+        if user is None:
+            from website.faculty import accounts
+            user = accounts.bootstrap_admin(login_identifier, password, os.getenv('ADMIN_INITIAL_PASSWORD'))
+
         if user is None or not user.check_password(password):
             security.login_failed('faculty', login_identifier)
             flash('Invalid credentials. Please check your email/username and password.', 'error')
@@ -99,17 +104,24 @@ def login():
         security.login_succeeded('faculty', login_identifier)
 
         # Portal separation: admission-side accounts use the other login page.
-        # The superadmin is the exception - it administers both systems.
-        if (user.system or 'faculty') == 'admission' and user.role != 'superadmin':
+        # The superadmin and (2026-12-H, CR-5) the administrator are the exceptions: ONE account,
+        # one password, both portals. Nothing is copied and no second 'admin' row exists.
+        from website import feature_flags
+        both_portals = user.role == 'superadmin' or (user.role == 'admin'
+                                                     and feature_flags.enabled('h5_admin_both_portals'))
+        if (user.system or 'faculty') == 'admission' and not both_portals:
             flash('That account belongs to the Admission system. Please log in at /admin_login.', 'error')
             return redirect(url_for('faculty_auth.login'))
 
         if user.status == 'unverified':
             flash('Your account has not been verified. Please check your email.', 'error')
             return redirect(url_for('faculty_auth.login'))
+        if (user.status or '').strip().lower() == 'inactive':
+            flash('This account has been deactivated. Please contact the administrator.', 'error')
+            return redirect(url_for('faculty_auth.login'))
         # Round 4: a self-registered account waits for the dean's approval before it can sign in
         if not user.may_sign_in:
-            flash('Your account is awaiting approval by the dean. You can sign in once it is approved.', 'error')
+            flash('Your account is awaiting approval by the administrator. You can sign in once it is approved.', 'error')
             return redirect(url_for('faculty_auth.login'))
         # Round 4: nothing from a previous visitor (e.g. a student or admission session) survives
         security.start_authenticated_session()
@@ -190,7 +202,7 @@ def verify_otp():
             user.status = 'pending'
             db.session.commit()
             security.Throttle.reset(otp_key)
-            flash('Congratulations, your email has been verified! Your account is now awaiting dean approval.', 'success')
+            flash('Congratulations, your email has been verified! Your account is now awaiting approval by the administrator.', 'success')
             return redirect(url_for('faculty_auth.login'))
         else:
             # Round 4: only a few guesses per code; then it is void and a new one is needed

@@ -1,0 +1,36 @@
+# Migration rehearsal: pgpc_sample_test -> pgpc_sample_test_rehearsal
+
+Copied 109 tables in 1.1s
+Rows before: 41,071
+Pending: 0033_status_snapshots, 0034_academic_term_dates, 0035_grade_terms, 0036_grading_formulas, 0037_grade_submission, 0038_section_assignment_snapshots
+
+  applied 0033_status_snapshots                        0.22s
+  applied 0034_academic_term_dates                     0.00s
+  applied 0035_grade_terms                             0.07s
+  applied 0036_grading_formulas                        0.00s
+  applied 0037_grade_submission                        0.00s
+  applied 0038_section_assignment_snapshots            0.00s
+   note (apply): empty table class_term_settings now has 72 row(s) (seed data)
+   note (apply): empty table grade_terms now has 2880 row(s) (seed data)
+   note (apply): empty table grading_formulas now has 1 row(s) (seed data)
+
+New tables: none
+Data audit: exit 1, 1 high-severity finding(s)
+    [D04] high   35 issue(s)  Assessment amount_paid differs from the sum of its payment rows
+
+Rolled back: 0038_section_assignment_snapshots, 0037_grade_submission, 0036_grading_formulas, 0035_grade_terms, 0034_academic_term_dates, 0033_status_snapshots
+   note (rollback): empty table academic_term_dates was dropped by a rollback
+   note (rollback): empty table class_submissions was dropped by a rollback
+   note (rollback): empty table class_term_settings was dropped by a rollback
+   note (rollback): empty table grade_extensions was dropped by a rollback
+   note (rollback): empty table grade_terms was dropped by a rollback
+   note (rollback): empty table grade_windows was dropped by a rollback
+   note (rollback): empty table grading_formulas was dropped by a rollback
+   note (rollback): empty table section_assignment_snapshots was dropped by a rollback
+   note (rollback): empty table status_snapshots was dropped by a rollback
+Re-applied: 0033_status_snapshots, 0034_academic_term_dates, 0035_grade_terms, 0036_grading_formulas, 0037_grade_submission, 0038_section_assignment_snapshots
+   note (re-apply): empty table class_term_settings now has 72 row(s) (seed data)
+   note (re-apply): empty table grade_terms now has 2880 row(s) (seed data)
+   note (re-apply): empty table grading_formulas now has 1 row(s) (seed data)
+
+RESULT: PASSED

@@ -187,6 +187,9 @@
             {% endfor %}
         </div>
     </div>
+    {# 2026-12-H (CR-2): the form has one "Year & Section"; a subject taken in another section says where and when #}
+    {% set elsewhere = f.lines|selectattr('section_id')|rejectattr('section_id', 'equalto', f.section_id)|list if f.section_id else [] %}
+    {% if elsewhere %}<div class="note" style="font-style: normal;"><b style="color: inherit;">Taken in another section:</b> {% for ln in elsewhere %}{{ ln.subject_code }} &ndash; {{ section_label(ln.section) }}{% if ln.schedule_text %} ({{ ln.schedule_text }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}</div>{% endif %}
     <div class="note"><b>NOTE:</b> {{ official.NOTE[6:] }}</div>
     {% if fees_provisional %}<div class="prov">Fees shown are provisional until the registration form is finalized and assessed by Accounting.</div>{% endif %}
     {% if tuition_missing %}<div class="prov" id="tuition-missing" style="color:#b91c1c;font-weight:bold">{{ tuition_missing }}: no Tuition Fee yet (Accounting &rarr; Tuition per Unit).</div>{% endif %}

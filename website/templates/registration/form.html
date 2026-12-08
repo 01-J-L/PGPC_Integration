@@ -130,9 +130,9 @@
                     {% if editable %}
                     <form method="POST" action="{{ url_for('registration.line_section', form_id=f.id, line_id=ln.id) }}">
                         <label for="sec-{{ ln.id }}" class="sr-only">Section for {{ ln.subject_code }}</label>
-                        <select id="sec-{{ ln.id }}" name="section_id" class="{{ input_class() }} min-w-[9rem] py-1 {{ 'border-red-400' if not ln.section_id }}" onchange="this.form.submit()">
+                        <select id="sec-{{ ln.id }}" name="section_id" class="{{ input_class() }} min-w-[9rem] max-w-[24rem] min-h-[44px] py-1 {{ 'border-red-400' if not ln.section_id }}" onchange="this.form.submit()">
                             <option value="">— choose —</option>
-                            {% for s in sections_by_line.get(ln.id, []) %}<option value="{{ s.id }}" {% if s.id == ln.section_id %}selected{% endif %}>{{ section_label(s) }}</option>{% endfor %}
+                            {% for s in sections_by_line.get(ln.id, []) %}<option value="{{ s.id }}" {% if s.id == ln.section_id %}selected{% elif s.full %}disabled{% endif %}>{{ s.label }}</option>{% endfor %}
                         </select>
                         <noscript><button class="text-xs text-primary">Save</button></noscript>
                     </form>
@@ -158,9 +158,10 @@
     <div class="px-5 py-3 border-b border-gray-100 flex flex-wrap gap-3 justify-between items-center">
         <h2 class="font-semibold text-gray-800">Available subjects in the curriculum</h2>
         <div class="flex gap-2 text-xs" role="group" aria-label="Filter available subjects">
-            <button type="button" class="avail-filter px-2 py-1 rounded border border-gray-300 bg-gray-100" data-filter="addable">Can be added</button>
-            <button type="button" class="avail-filter px-2 py-1 rounded border border-gray-300" data-filter="back">Back subjects</button>
-            <button type="button" class="avail-filter px-2 py-1 rounded border border-gray-300" data-filter="all">All</button>
+            <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300" data-filter="offered">Offered this semester</button>
+            <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300 bg-gray-100" data-filter="addable">Can be added</button>
+            <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300" data-filter="back">Back subjects</button>
+            <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300" data-filter="all">All</button>
         </div>
     </div>
     <div class="relative overflow-x-auto">
@@ -172,8 +173,10 @@
         <tbody class="divide-y divide-gray-100">
         {% for r in available %}
             {% set s = r.subject %}
-            <tr class="avail-row align-top {{ 'bg-gray-50 text-gray-400' if r.status == 'blocked' }}" data-status="{{ r.status }}" data-back="{{ '1' if r.back else '0' }}">
-                <td class="px-5 py-2 font-medium whitespace-nowrap">{{ s.subject_code }}</td>
+            <tr class="avail-row align-top {{ 'bg-gray-50 text-gray-400' if r.status == 'blocked' }}" data-status="{{ r.status }}" data-back="{{ '1' if r.back else '0' }}" data-offered="{{ '1' if r.offered else '0' }}">
+                <td class="px-5 py-2 font-medium whitespace-nowrap">{{ s.subject_code }}
+                    {% if r.offered %}<span class="block w-max mt-1 px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-semibold">Offered this semester</span>
+                    {% else %}<span class="block w-max mt-1 text-[11px] font-normal text-gray-500">Not offered this semester</span>{% endif %}</td>
                 <td class="px-3 py-2">{{ s.description }}</td>
                 <td class="px-3 py-2 text-right">{{ s.units|fmt_units }}</td>
                 <td class="px-3 py-2 whitespace-nowrap">{{ years.get(s.year_level) }}, {{ semesters.get(s.semester) }}{% if r.back %}<span class="block text-[11px] text-orange-700">back subject</span>{% endif %}</td>
@@ -190,9 +193,9 @@
                     <form method="POST" action="{{ url_for('registration.add', form_id=f.id) }}" class="flex gap-2">
                         <input type="hidden" name="curriculum_subject_id" value="{{ s.id }}">
                         <label for="add-sec-{{ s.id }}" class="sr-only">Section for {{ s.subject_code }}</label>
-                        <select id="add-sec-{{ s.id }}" name="section_id" class="{{ input_class() }} min-w-[8rem] py-1">
+                        <select id="add-sec-{{ s.id }}" name="section_id" class="{{ input_class() }} min-w-[8rem] max-w-[24rem] min-h-[44px] py-1">
                             <option value="">Auto</option>
-                            {% for sec in r.sections %}<option value="{{ sec.id }}">{{ section_label(sec) }}</option>{% endfor %}
+                            {% for sec in r.sections %}<option value="{{ sec.id }}" {{ 'disabled' if sec.full }}>{{ sec.label }}</option>{% endfor %}
                         </select>
                         <button class="{{ btn_primary() }} px-3 py-1 text-xs">Add</button>
                     </form>
@@ -322,7 +325,7 @@
     var buttons = document.querySelectorAll('.avail-filter');
     function apply(mode) {
         document.querySelectorAll('.avail-row').forEach(function (tr) {
-            var show = mode === 'all' || (mode === 'addable' && tr.dataset.status !== 'blocked') || (mode === 'back' && tr.dataset.back === '1');
+            var show = mode === 'all' || (mode === 'addable' && tr.dataset.status !== 'blocked') || (mode === 'offered' && tr.dataset.offered === '1' && tr.dataset.status !== 'blocked') || (mode === 'back' && tr.dataset.back === '1');
             tr.classList.toggle('hidden', !show);
         });
         buttons.forEach(function (b) { b.classList.toggle('bg-gray-100', b.dataset.filter === mode); b.setAttribute('aria-pressed', b.dataset.filter === mode); });

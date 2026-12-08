@@ -1,0 +1,15 @@
+# /etc/systemd/system/pgpc-advance-term.timer
+#   sudo systemctl daemon-reload && sudo systemctl enable --now pgpc-advance-term.timer
+#   systemctl list-timers pgpc-advance-term.timer ; journalctl -u pgpc-advance-term -n 20
+# The script works with Manila dates whatever the server clock is. Running it every hour is safe.
+# Without systemd, cron does the same:
+#   5 * * * * cd /var/www/pgpc && venv/bin/python scripts/advance_term.py >> /var/log/pgpc_advance_term.log 2>&1
+[Unit]
+Description=Run the PGPC automatic term change every hour
+
+[Timer]
+OnCalendar=*-*-* *:05:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

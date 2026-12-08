@@ -294,3 +294,65 @@ def load_ids_for_semester(semester, program_id=None):
             if normalize_code(load.course_code) in legacy_codes:
                 ids.add(load.id)
     return ids
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-H (CR-2): ONE answer to "which semester does this class belong to?"
+# ---------------------------------------------------------------------------
+
+def semesters_by_load(loads):
+    """{load id: set of semesters, or None when nothing says it}. Three queries for any number of classes.
+
+    `teaching_load_terms` (what the scheduler chose) decides; only a class without such a row falls back to the
+    semester(s) of its subject in the legacy `courses` table. Used by registration (Offerings) and by grading, so
+    a 1st-semester subject that is opened in the 2nd semester is offered and its teacher sees the class."""
+    loads = list(loads)
+    if not loads:
+        return {}
+    q = db.session.query(TeachingLoadTerm.teaching_load_id, TeachingLoadTerm.semester)
+    if len(loads) <= 200:                                 # one teacher, not the whole school
+        q = q.filter(TeachingLoadTerm.teaching_load_id.in_([l.id for l in loads]))
+    explicit = dict(q.all())
+    legacy = {}
+    if any(l.id not in explicit for l in loads):
+        for code, sem in db.session.query(Course.course_code, Course.semester).all():
+            legacy.setdefault(normalize_code(code), set()).add(sem)
+    return {l.id: ({explicit[l.id]} if l.id in explicit else legacy.get(normalize_code(l.course_code))) for l in loads}
+
+
+def loads_in_semester(loads, semester):
+    """The loads of one semester. A class whose semester is unknown counts for the semester asked (as registration did)."""
+    loads = list(loads)
+    if semester is None:
+        return loads
+    sems = semesters_by_load(loads)
+    return [l for l in loads if not sems[l.id] or semester in sems[l.id]]
+
+
+def _labels(program_code, name):
+    code, name = (program_code or '').strip().upper(), (name or '').strip().upper()
+    return ([name] if name.startswith(code + ' ') else []) + [('%s %s' % (code, name)).strip()]
+
+
+def section_ids_by_label(labels):
+    """sections_by_label() with the ids only, for these schedule labels (a teacher's pages need nothing else)."""
+    from website.models import Program
+    labels = {(x or '').strip().upper() for x in labels} or {''}
+    out, name_, code_ = {}, db.func.upper(db.func.trim(Section.name)), db.func.upper(db.func.trim(db.func.coalesce(Program.program_code, '')))
+    for sid, name, code in db.session.query(Section.id, Section.name, Program.program_code).join(Program, Program.id == Section.program_id).filter(
+            db.or_(name_.in_(labels), db.func.trim(db.func.concat(code_, ' ', name_)).in_(labels))).order_by(Section.id.desc()):
+        for label in _labels(code, name):
+            out[label] = sid
+    return out
+
+
+def sections_by_label():
+    """{'BSCS 3A': Section}: the label a class is scheduled under. Sections named "3A" and "bscs 3A" both match."""
+    from sqlalchemy.orm import joinedload
+    out = {}
+    for s in Section.query.options(joinedload(Section.program)).order_by(Section.id.desc()).all():
+        if s.program is None:
+            continue
+        for label in _labels(s.program.program_code, s.name):
+            out[label] = s
+    return out

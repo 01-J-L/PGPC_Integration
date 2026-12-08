@@ -1,0 +1,61 @@
+{% extends "admin_base.html" %}
+{% block title %}Undo Dropped / Not Enrolled{% endblock %}
+{% block page_title %}Undo Dropped / Not Enrolled{% endblock %}
+{% block breadcrumb %}Undo status{% endblock %}
+{% block content %}
+<div class="bg-white p-4 sm:p-6 rounded-lg shadow-sm border border-gray-100 max-w-5xl">
+    <div class="flex flex-wrap gap-2 mb-4 text-sm">
+        <a class="min-h-[44px] inline-flex items-center px-3 border border-gray-300 rounded" href="{{ url_for('auth.admin_dropped_applications') }}">Dropped list</a>
+        <a class="min-h-[44px] inline-flex items-center px-3 border border-gray-300 rounded" href="{{ url_for('auth.admin_not_enrolled_applications') }}">Not Enrolled list</a>
+        {% if ids %}<a class="min-h-[44px] inline-flex items-center px-3 border border-gray-300 rounded" href="{{ url_for('admin_tools.undo_status') }}">Recent changes</a>{% endif %}
+    </div>
+    {% if plans %}
+    {% set ok = plans|rejectattr('refusal')|list %}
+    <p class="text-sm text-gray-600 mb-3">Check what will be restored. No fee, payment, receipt, student number or check-in is created or changed.</p>
+    <form method="POST" id="undoForm" onsubmit="var b=this.querySelector('[data-submit]'); if (b.disabled) return false; b.disabled = true; b.textContent = 'Restoring…';">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="ids" value="{{ ids }}"><input type="hidden" name="batch" value="{{ batch }}">
+        <div class="space-y-3">
+        {% for p in plans %}
+            <div class="border rounded-lg p-3 {{ 'border-red-200 bg-red-50' if p.refusal else 'border-gray-200' }}" data-plan="{{ p.applicant_id }}">
+                <div class="flex flex-wrap justify-between gap-2">
+                    <div><span class="font-semibold text-gray-900">{{ p.name }}</span> <span class="text-xs text-gray-500">{{ p.display_id }}</span></div>
+                    {% if not p.refusal %}
+                    <div class="text-sm">{{ p.current }} <i class="ri-arrow-right-line"></i>
+                        {% if p.options|length > 1 %}
+                        <select name="status_{{ p.applicant_id }}" aria-label="Status to restore for {{ p.name }}" class="min-h-[44px] border border-gray-300 rounded px-2">
+                            {% for o in p.options %}<option value="{{ o }}" {{ 'selected' if o == p.target }}>{{ o }}{{ ' (suggested)' if o == p.suggestion }}</option>{% endfor %}
+                        </select>
+                        {% else %}<strong>{{ p.target }}</strong>{% if p.options %}<input type="hidden" name="status_{{ p.applicant_id }}" value="{{ p.target }}">{% endif %}{% endif %}
+                        {% if p.section_label %}· section {{ p.section_label }}{% endif %}</div>
+                    {% endif %}
+                </div>
+                {% if p.refusal %}<p class="text-sm text-red-700 mt-1">Cannot be undone: {{ p.refusal }}</p>{% endif %}
+                {% for n in p.notes %}<p class="text-sm text-amber-700 mt-1">{{ n }}</p>{% endfor %}
+                {% if p.snapshot %}<p class="text-xs text-gray-500 mt-1">Set {{ p.snapshot.new_status }} by {{ p.snapshot.created_by }} on {{ p.snapshot.created_at.strftime('%b %d, %Y %I:%M %p') }}{% if p.snapshot.reason %} — “{{ p.snapshot.reason }}”{% endif %}</p>{% endif %}
+            </div>
+        {% endfor %}
+        </div>
+        {% if ok %}
+        <label class="block text-sm text-gray-700 mt-4">Reason for the undo
+            <textarea name="reason" required minlength="5" maxlength="500" rows="2" class="mt-1 w-full border border-gray-300 rounded px-3 py-2"></textarea></label>
+        <button data-submit class="mt-3 w-full sm:w-auto min-h-[44px] px-5 bg-green-600 text-white rounded font-medium">Restore {{ ok|length }} student{{ 's' if ok|length != 1 }}</button>
+        {% endif %}
+    </form>
+    {% else %}
+    <h3 class="font-semibold text-gray-800 mb-2">Recent changes to Dropped / Not Enrolled</h3>
+    <div class="overflow-x-auto">
+    <table class="min-w-full text-sm">
+        <thead class="text-left text-xs uppercase text-gray-500"><tr><th class="p-2">When</th><th class="p-2">Status</th><th class="p-2">Students</th><th class="p-2">By</th><th class="p-2">Reason</th><th class="p-2"></th></tr></thead>
+        <tbody class="divide-y divide-gray-200">
+        {% for b in batches %}
+        <tr><td class="p-2 whitespace-nowrap">{{ b.created_at.strftime('%b %d, %Y %I:%M %p') }}</td><td class="p-2">{{ b.new_status }}</td>
+            <td class="p-2">{{ b.n }}{% if b.undone %} ({{ b.undone }} undone){% endif %}</td><td class="p-2">{{ b.created_by }}</td><td class="p-2">{{ b.reason or '' }}</td>
+            <td class="p-2 text-right">{% if b.undone < b.n %}<a class="inline-flex items-center min-h-[44px] px-3 bg-green-100 text-green-800 rounded" href="{{ url_for('admin_tools.undo_status', batch=b.batch_id) }}">Undo{{ ' all' if b.n > 1 }}</a>{% else %}<span class="text-gray-400">Undone</span>{% endif %}</td></tr>
+        {% else %}<tr><td colspan="6" class="p-4 text-center text-gray-500">No change has been recorded yet.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -191,8 +191,10 @@ def form(form_id):
     try:
         ctx = service.context_for(f)
         available, offerings = service.available_subjects(ctx, f)
+        taken = service.seats_taken(f.academic_term_id)
         for ln in f.lines:
-            sections_by_line[ln.id] = service.valid_sections(ctx, offerings, ln.curriculum_subject)
+            sections_by_line[ln.id] = [service.section_choice(offerings, s, ln.code_key, taken)
+                                       for s in service.valid_sections(ctx, offerings, ln.curriculum_subject)]
         if f.status == 'draft':
             errors, warnings = service.validate_for_finalize(f, ctx)
     except RegformError as e:

@@ -157,16 +157,15 @@
                     {% if session.user_role == 'admin' or session.get('is_superadmin') %}<a href="{{ url_for('admin_tools.delete_student', applicant_id=application.applicant_id) }}" class="text-xs px-2 py-1 rounded border border-red-300 text-red-700 hover:bg-red-50"><i class="ri-delete-bin-line mr-1"></i>Delete</a>{% endif %}
                 </div>
                 {% endif %}
-                {% if student_edit %}
-                <div id="student-edited-notice" class="w-full mb-3 p-2 text-xs text-left rounded border border-amber-300 bg-amber-50 text-amber-900" role="note">
-                    <i class="ri-edit-2-line mr-1"></i>Edited by student after evaluation on {{ student_edit.at.strftime('%B %d, %Y %I:%M %p') }}{% if student_edit.fields %}: {{ student_edit.fields|join(', ')|replace('_', ' ') }}{% endif %}.
-                </div>
-                {% endif %}
+                {% include '_student_edit_notice.html' %}
                 <div class="w-full text-left text-sm space-y-3">
                     <div class="flex justify-between items-center">
                         <span class="text-gray-500">STATUS</span>
                         {% set status_lower = application.application_status | lower %}
                         <span class="info-badge status-badge-{{ status_lower if status_lower in ['enrolled', 'pending', 'approved', 'scheduled', 'rejected', 'passed', 'failed', 'dropped'] else 'default' }}">{{ application.application_status }}</span>
+                        {% if application.application_status in ('Dropped', 'Not Enrolled') and undo_enabled and (session.user_role in ('admin', 'registrar') or session.get('is_superadmin')) %}
+                        <a href="{{ url_for('admin_tools.undo_status', ids=application.applicant_id) }}" class="inline-flex items-center min-h-[44px] px-3 ml-2 bg-green-100 text-green-800 rounded text-sm font-medium"><i class="ri-arrow-go-back-line mr-1"></i>Undo {{ application.application_status }}</a>
+                        {% endif %}
                     </div>
                     <div class="flex justify-between items-center">
                         <span class="text-gray-500">DATE ADDED</span>

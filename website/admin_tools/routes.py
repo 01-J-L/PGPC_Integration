@@ -41,6 +41,30 @@ def _stats():
 # F1 Form Settings
 # ---------------------------------------------------------------------------
 
+@admin_tools.route('/form-settings/switch', methods=['POST'])
+def form_settings_switch():
+    """2026-12-H (CR-1): one of the three switches on top of Form Settings."""
+    from website import feature_flags, form_settings as fs
+    scope = _form_settings_scope()
+    if scope is None:
+        return _deny()
+    action, value = request.form.get('switch'), request.form.get('value')
+    needs = {'admission': 'admission', 'enrollment': 'enrollment', 'upload': 'documents'}.get(action)
+    tab = request.form.get('tab') or scope['forms'][0]
+    if needs is None or value not in ('0', '1'):
+        flash('Unknown switch.', 'danger')
+    elif needs not in scope['forms']:
+        flash('Only an administrator can change this switch.', 'danger')
+    elif not feature_flags.enabled(fs.EXTENDED_FLAG):
+        flash('Turn on "H CR-1" in Feature Flags first.', 'danger')
+    else:
+        changed = fs.set_switch(current_actor(), action, value == '1')
+        db.session.commit()
+        flash('%s is %s. It applies to the next page a student opens.' % (fs.SWITCHES[action][1], 'ON' if value == '1' else 'OFF')
+              if changed else 'No change to save.', 'success' if changed else 'info')
+    return redirect(url_for('admin_tools.form_settings', tab=tab))
+
+
 def _form_settings_scope():
     """Which forms/sections the signed-in user may change: None = not allowed."""
     if role_ok(FORM_SETTINGS_ADMIN):
@@ -56,6 +80,11 @@ def form_settings():
     scope = _form_settings_scope()
     if scope is None:
         return _deny()
+    from website import feature_flags
+    extended = feature_flags.enabled(fs.EXTENDED_FLAG)
+    can_switch = {a: need in scope['forms'] for a, need in (('admission', 'admission'), ('enrollment', 'enrollment'), ('upload', 'documents'))}
+    if extended:                              # the "documents" tab is the Upload Files switch on top of the page now
+        scope = dict(scope, forms=tuple(x for x in scope['forms'] if x != fs.DOCUMENTS_TAB))
     tab = request.values.get('tab') or scope['forms'][0]
     if tab not in scope['forms']:
         tab = scope['forms'][0]
@@ -91,7 +120,7 @@ def form_settings():
                            'required': request.form.get('r__' + key) == '1',
                            'editable': request.form.get('e__' + key, '1') == '1'}
         editable = None
-        if tab in fs.EDITABLE_KEYS:
+        if tab in fs.EDITABLE_KEYS and not extended:
             editable = request.form.get('form_editable') == '1'
         try:
             changes, edit_change = fs.save(current_actor(), tab, posted, editable=editable)
@@ -108,7 +137,7 @@ def form_settings():
         "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN "
         "('admission_open_new', 'admission_open_old')"))}
     if tab == fs.DOCUMENTS_TAB:
-        return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=[], fs=fs,
+        return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=[], fs=fs, switches=None,
                                form_editable=None, documents_upload_allowed=fs.enrolled_uploads_allowed(),
                                admission_open_new=toggles.get('admission_open_new', 'true') != 'false',
                                admission_open_old=toggles.get('admission_open_old', 'true') != 'false',
@@ -124,7 +153,8 @@ def form_settings():
                          'fields': [(f, eff[f.key], (rows.get(f.key) or {}).get('is_visible', True))
                                     for f in fs.fields(tab) if f.section == sec]})
     return render_template('admin_tools/form_settings.html', tab=tab, scope=scope, sections=sections, fs=fs,
-                           form_editable=fs.form_editable(tab) if tab in fs.EDITABLE_KEYS else None,
+                           switches=fs.switch_panel() if extended else None, can_switch=can_switch,
+                           form_editable=fs.form_editable(tab) if tab in fs.EDITABLE_KEYS and not extended else None,
                            admission_open_new=toggles.get('admission_open_new', 'true') != 'false',
                            admission_open_old=toggles.get('admission_open_old', 'true') != 'false',
                            stats=_stats(), active_page='form_settings')
@@ -326,10 +356,63 @@ def feature_flags_page():
             flash('Unknown flag.', 'danger')
             return redirect(url_for('admin_tools.feature_flags_page'))
         value = '1' if request.form.get('value') == '1' else '0'
+        if key == 'h7_automatic_term':                   # this switch checks the term dates first
+            flash('Use Academic Term to switch the automatic term change; it checks the dates first.', 'info')
+            return redirect(url_for('auth.admin_manage_academic_term') + '#term-change')
         before = '1' if ff.enabled(key) else '0'
         ff.save(key, value)
         common.audit('feature_flag', current_actor(), {'flag': key, 'before': before, 'after': value})
         db.session.commit()
         flash('%s is now %s.' % (key, 'ON' if value == '1' else 'OFF'), 'success')
         return redirect(url_for('admin_tools.feature_flags_page'))
-    return render_template('admin_tools/feature_flags.html', flags=ff.all_flags(), stats=_stats(), active_page='settings')
+    return render_template('admin_tools/feature_flags.html', flags=ff.all_flags(), stats=_stats(), active_page='feature_flags')
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-H (CR-4): undo Dropped / Not Enrolled
+# ---------------------------------------------------------------------------
+
+@admin_tools.route('/undo-status', methods=['GET', 'POST'])
+def undo_status():
+    """GET shows what will be restored (?ids=1,2 or ?batch=...; without either: the recent batches).
+    POST restores. Everything is decided again on the server with the rows locked."""
+    from website.admin_tools import status_undo as su
+    from website.sections.placement import PlacementError, parse_ids
+    if not role_ok(common.STAFF_EDIT_ROLES):
+        return _deny('Only the Registrar or an administrator can undo a dropped student.')
+    if not su.enabled():
+        return _deny('Undo is switched off, or the database migration 0033 has not been applied yet.')
+    batch = (request.values.get('batch') or '').strip()
+    raw = request.values.get('ids') or ''
+    try:
+        ids = parse_ids(raw) if raw else (su.batch_members(batch) if batch else [])
+    except PlacementError as e:
+        flash(' '.join(e.messages), 'danger')
+        ids = []
+    if request.method == 'POST' and ids:
+        choices = {i: request.form['status_%d' % i] for i in ids if request.form.get('status_%d' % i)}
+        try:
+            done, refused = su.restore(current_actor(), ids, request.form.get('reason'), choices)
+            db.session.commit()
+        except AdminToolError as e:
+            _fail(e)
+            return redirect(url_for('admin_tools.undo_status', ids=raw or None, batch=batch or None))
+        except Exception as e:                      # lock timeout / deadlock: nothing was changed
+            db.session.rollback()
+            flash('Nothing was restored (%s). Try again.' % e.__class__.__name__, 'danger')
+            return redirect(url_for('admin_tools.undo_status', ids=raw or None, batch=batch or None))
+        for p in done:
+            flash('%s is "%s" again.%s' % (p['name'], p['target'], ' ' + ' '.join(p['notes']) if p['notes'] else ''),
+                  'warning' if p['notes'] else 'success')
+        for p in refused:
+            flash('%s was not changed: %s' % (p['name'], p['refusal']), 'danger')
+        from website.auth import send_status_restored_email
+        for p in done:
+            send_status_restored_email(p['applicant_id'], p['target'])
+        return redirect(url_for('auth.admin_not_enrolled_applications' if done and done[0]['current'] == 'Not Enrolled'
+                                else 'auth.admin_dropped_applications'))
+    plans = su.plans(ids) if ids else []
+    batches = su.recent_batches() if not ids else []
+    db.session.rollback()
+    return render_template('admin_tools/undo_status.html', plans=plans, batches=batches, ids=','.join(map(str, ids)), batch=batch,
+                           stats=_stats(), active_page='dropped')

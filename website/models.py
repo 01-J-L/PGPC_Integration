@@ -860,6 +860,19 @@ class SectionAssignmentBatchItem(db.Model):
     __table_args__ = (_INNODB,)
 
 
+class SectionAssignmentSnapshot(db.Model):
+    """2026-12-H (CR-3): what one arrangement changed besides the section (JSON: is_section_permanent, the registration
+    form's home section and its lines, before and after), so Undo restores all of it exactly."""
+    __tablename__ = 'section_assignment_snapshots'
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('section_assignment_batches.id', ondelete='RESTRICT'), nullable=False)
+    applicant_id = db.Column(db.Integer, nullable=False, index=True)
+    data = db.Column(db.Text, nullable=False)
+
+    __table_args__ = (db.UniqueConstraint('batch_id', 'applicant_id', name='uq_section_batch_snapshot'), _INNODB)
+
+
 class DownPaymentRequirement(db.Model):
     """2026-12: the enrollment down payment Accounting requires for an academic term.
 
@@ -1320,7 +1333,8 @@ class User(UserMixin, db.Model):
 
     # Round 4: account states that may NOT sign in (self-registered, e-mail not yet
     # verified, or verified but still waiting for the dean's approval).
-    UNAPPROVED_STATUSES = ('unverified', 'pending')
+    # 2026-12-H (CR-5): 'inactive' = deactivated by the administrator (records stay, no sign-in)
+    UNAPPROVED_STATUSES = ('unverified', 'pending', 'inactive')
 
     @property
     def may_sign_in(self):
@@ -2367,3 +2381,150 @@ class RegformPostCheckinChange(db.Model):
 
 ADMIN_TOOLS_TABLES = ['form_field_settings', 'student_assistants', 'applicant_addresses', 'deleted_student_archive',
                       'regform_post_checkin_changes']
+
+
+# =========================================================
+# ROUND 2026-12-H
+# =========================================================
+
+class StatusSnapshot(db.Model):
+    """CR-4: what a student's record looked like right before staff set 'Dropped' or 'Not Enrolled'
+    (website/admin_tools/status_undo.py). Written in the same transaction as the change; one batch_id per
+    staff action. Never deleted; an undo fills the undone_* columns."""
+    __tablename__ = 'status_snapshots'
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.String(36), nullable=False, index=True)
+    applicant_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='CASCADE'), nullable=False, index=True)
+    student_user_id = db.Column(db.Integer, index=True)
+    new_status = db.Column(db.String(50), nullable=False)               # Dropped / Not Enrolled
+    prev_status = db.Column(db.String(50))
+    prev_decision_date = db.Column(db.DateTime)
+    prev_section_id = db.Column(db.Integer)
+    prev_section_permanent = db.Column(db.Boolean)
+    prev_original_status = db.Column(db.String(50))
+    prev_original_term = db.Column(db.String(100))
+    academic_term_id = db.Column(db.Integer, index=True)                # the active term at that moment
+    record_term_id = db.Column(db.Integer)                              # the term record below belongs to
+    had_term_record = db.Column(db.Boolean, nullable=False, default=False)
+    prev_term_record_status = db.Column(db.String(50))
+    had_active_checkin = db.Column(db.Boolean, nullable=False, default=False)
+    reason = db.Column(db.String(500))
+    created_by = db.Column(db.String(150), nullable=False)
+    created_role = db.Column(db.String(30))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+    undone_by = db.Column(db.String(150))
+    undone_at = db.Column(db.DateTime)
+    undo_result = db.Column(db.String(50))                              # the status the undo restored
+
+    __table_args__ = (_INNODB,)
+
+
+class AcademicTermDates(db.Model):
+    """CR-7: start and end date of a term. `auto_opened_at` = the timer handled this term already (opened by
+    date, or skipped after downtime), so it never opens it a second time."""
+    __tablename__ = 'academic_term_dates'
+
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    auto_opened_at = db.Column(db.DateTime)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)
+
+
+class GradeTerm(db.Model):
+    """CR-6: the academic term (and section) a `grades` row belongs to. The row itself is not altered.
+    section_id NULL = an older row whose section is not certain; it shows in every class of that teacher and subject."""
+    __tablename__ = 'grade_terms'
+
+    grade_id = db.Column(db.Integer, db.ForeignKey('grades.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False)
+    student_id = db.Column(db.Integer, nullable=False, index=True)
+    subject_id = db.Column(db.Integer, nullable=False)
+    faculty_id = db.Column(db.Integer, nullable=False)
+    section_id = db.Column(db.Integer)
+    linked_by = db.Column(db.String(150), nullable=False)
+    linked_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.UniqueConstraint('academic_term_id', 'faculty_id', 'subject_id', 'section_id', 'student_id', name='uq_grade_term_row'),
+                      _INNODB)
+
+
+class ClassTermSetting(db.Model):
+    """CR-6: the perfect scores of a class in one term (JSON: p_max_q1 ... f_max_exam)."""
+    __tablename__ = 'class_term_settings'
+
+    faculty_assignment_id = db.Column(db.Integer, db.ForeignKey('faculty_assignments.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), primary_key=True, autoincrement=False)
+    max_scores = db.Column(db.Text, nullable=False)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)
+
+
+class GradingFormula(db.Model):
+    """CR-8: one version of the grading formula (numbers only, website/grading/formula.py). Never changed or deleted.
+    effective_term_id NULL = version 1, the formula that used to be written in the program."""
+    __tablename__ = 'grading_formulas'
+
+    id = db.Column(db.Integer, primary_key=True)
+    version_no = db.Column(db.Integer, nullable=False, unique=True)
+    effective_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'))
+    definition = db.Column(db.Text, nullable=False)
+    reason = db.Column(db.String(500))
+    created_by = db.Column(db.String(150), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (_INNODB,)
+
+
+class GradeWindow(db.Model):
+    """CR-6: the grade submission switch and the deadline (Manila time) of one term."""
+    __tablename__ = 'grade_windows'
+
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    is_open = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
+    deadline = db.Column(db.DateTime)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)
+
+
+class GradeExtension(db.Model):
+    """CR-6: a later deadline for one teacher."""
+    __tablename__ = 'grade_extensions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='CASCADE'), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    until = db.Column(db.DateTime, nullable=False)
+    reason = db.Column(db.String(500), nullable=False)
+    created_by = db.Column(db.String(150), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.UniqueConstraint('academic_term_id', 'user_id', name='uq_grade_extension'), _INNODB)
+
+
+class ClassSubmission(db.Model):
+    """CR-6: the submission state of a class in a term: draft / submitted / returned."""
+    __tablename__ = 'class_submissions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    academic_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False)
+    faculty_assignment_id = db.Column(db.Integer, db.ForeignKey('faculty_assignments.id', ondelete='RESTRICT'), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False)
+    submitted_at = db.Column(db.DateTime)
+    submitted_by = db.Column(db.String(150))
+    on_extension = db.Column(db.Boolean, nullable=False, default=False, server_default=_sa.text('0'))
+    formula_id = db.Column(db.Integer, db.ForeignKey('grading_formulas.id', ondelete='RESTRICT'))
+    submit_count = db.Column(db.Integer, nullable=False, default=0, server_default=_sa.text('0'))
+    returned_at = db.Column(db.DateTime)
+    returned_by = db.Column(db.String(150))
+    return_reason = db.Column(db.String(500))
+
+    __table_args__ = (db.UniqueConstraint('academic_term_id', 'faculty_assignment_id', name='uq_class_submission'), _INNODB)

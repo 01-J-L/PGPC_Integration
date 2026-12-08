@@ -1,0 +1,85 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+{% set d = current.definition %}
+{% set box = 'bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-4 sm:p-5 text-gray-800 dark:text-slate-200' %}
+{% set inp = 'min-h-[44px] px-2 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 disabled:opacity-100' %}
+<div class="space-y-6 max-w-5xl">
+    <div><h1 class="text-2xl font-bold text-slate-800 dark:text-white">Grading Formula</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400">Version {{ current.number }} is used in {{ term.semester ~ ' ' ~ term.year_name if term else 'every term' }}. {{ 'Submitted grades never change.' if can_edit else 'View only.' }}</p></div>
+    <form method="POST" action="{{ url_for('faculty_main.grading_formula_save') }}" id="formulaForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <fieldset {{ 'disabled' if not can_edit }} class="space-y-6 min-w-0">
+        <div class="{{ box }}">
+            <h2 class="font-semibold mb-2">Parts of each period (%)</h2>
+            <div class="overflow-x-auto"><table class="text-sm"><thead><tr><th class="p-2"></th>{% for _, l in F.PARTS %}<th class="p-2 text-left">{{ l }}</th>{% endfor %}<th class="p-2 text-left">Total</th></tr></thead>
+            <tbody>{% for key, label, _ in F.PERIODS %}<tr data-group><th class="p-2 text-left">{{ label }}</th>
+                {% for part, pl in F.PARTS %}<td class="p-1"><input type="number" step="0.01" min="0" max="100" required name="{{ key }}_{{ part }}" aria-label="{{ label }} {{ pl }} percent" value="{{ '%g'|format(d.components[key][part]) }}" class="{{ inp }} w-20"></td>{% endfor %}<td class="p-2 font-semibold" data-total></td></tr>{% endfor %}</tbody></table></div>
+            <div class="grid sm:grid-cols-2 gap-4 mt-4 text-sm">
+                <div data-group><h3 class="font-semibold">Midterm standing (%)</h3>
+                    <label>Prelim <input type="number" step="0.01" min="0" max="100" required name="standing_prelim" value="{{ '%g'|format(d.standing.prelim) }}" class="{{ inp }} w-20"></label>
+                    <label>Midterm <input type="number" step="0.01" min="0" max="100" required name="standing_midterm" value="{{ '%g'|format(d.standing.midterm) }}" class="{{ inp }} w-20"></label> <span class="font-semibold" data-total></span></div>
+                <div data-group><h3 class="font-semibold">Final grade (%)</h3>
+                    <label>Midterm standing <input type="number" step="0.01" min="0" max="100" required name="final_standing" value="{{ '%g'|format(d.final.standing) }}" class="{{ inp }} w-20"></label>
+                    <label>Finals <input type="number" step="0.01" min="0" max="100" required name="final_finals" value="{{ '%g'|format(d.final.finals) }}" class="{{ inp }} w-20"></label> <span class="font-semibold" data-total></span></div>
+            </div>
+        </div>
+        <div class="{{ box }}">
+            <h2 class="font-semibold mb-2">Scale</h2>
+            <p class="text-xs text-gray-500 dark:text-slate-400 mb-2">A row covers from its score up to just below the next higher row. The last row must start at 0.</p>
+            <table class="text-sm" id="scale"><thead><tr><th class="p-2 text-left">Score from</th><th class="p-2 text-left">to</th><th class="p-2 text-left">Grade</th><th></th></tr></thead><tbody>
+            {% for r in F.scale_rows(d) %}<tr><td class="p-1"><input type="number" min="0" max="100" step="1" name="scale_from" aria-label="Score from" value="{{ r.from }}" class="{{ inp }} w-20"></td><td class="p-2" data-to>{{ r.to }}</td><td class="p-1"><input type="number" min="1" max="5" step="0.01" name="scale_point" aria-label="Grade" value="{{ '%.2f'|format(r.point) }}" class="{{ inp }} w-24"></td><td>{% if can_edit %}<button type="button" data-del class="min-h-[44px] px-3 text-red-600">Remove</button>{% endif %}</td></tr>{% endfor %}
+            </tbody></table>
+            {% if can_edit %}<button type="button" id="addRow" class="mt-2 min-h-[44px] px-4 border border-gray-300 dark:border-slate-600 rounded-lg text-sm">Add a row</button>{% endif %}
+        </div>
+        {% if can_edit %}
+        <div class="{{ box }} text-sm">
+            <h2 class="font-semibold mb-2">Example</h2>
+            <div class="flex flex-wrap gap-3">{% for k, l, v in (('quiz','Quiz',80),('recitation','Recitation',90),('activity','Activity',85),('exam','Exam',78)) %}<label>{{ l }} <input type="number" min="0" max="100" step="0.01" name="ex_{{ k }}" value="{{ v }}" class="{{ inp }} w-20"></label>{% endfor %}</div>
+            <p class="mt-2" id="example" aria-live="polite"></p>
+            <ul class="mt-2 text-red-700 dark:text-red-400 list-disc pl-5" id="errors" aria-live="polite"></ul>
+        </div>
+        <div class="{{ box }} text-sm space-y-3">
+            <h2 class="font-semibold">Save as a new version</h2>
+            <label class="block">Use it from <select name="term_id" required class="{{ inp }}">{% for t in starts %}<option value="{{ t.id }}">{{ t.semester }} {{ t.year_name }}{{ ' (current)' if term and t.id == term.id }}</option>{% endfor %}</select> onward</label>
+            <button type="button" id="impactBtn" class="min-h-[44px] px-4 border border-gray-300 dark:border-slate-600 rounded-lg">Check how many draft classes would change</button> <span id="impact" aria-live="polite"></span>
+            <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }} w-full"></label>
+            <label class="flex items-center gap-2 min-h-[44px]"><input type="checkbox" name="confirm" value="1" required class="h-5 w-5"> I checked the example. Draft classes will be recalculated; submitted grades will not.</label>
+            <button id="saveBtn" class="min-h-[44px] px-6 bg-indigo-600 disabled:opacity-50 text-white rounded-lg font-semibold">Save the new version</button>
+        </div>
+        {% endif %}
+        </fieldset>
+    </form>
+    <div class="{{ box }} text-sm"><h2 class="font-semibold mb-2">All versions</h2><ul class="space-y-1">
+        {% for v in versions %}<li>Version {{ v.number }}{{ ' (in use now)' if v.number == current.number }} — from {{ v.term.semester ~ ' ' ~ v.term.year_name if v.term else 'the beginning' }}{% if v.row %}; {{ v.row.created_by }}, {{ v.row.created_at.strftime('%b %d, %Y') }}{% if v.row.reason %}: “{{ v.row.reason }}”{% endif %}{% endif %}</li>{% endfor %}</ul></div>
+</div>
+{% if can_edit %}
+<script>
+(function () {
+    var form = document.getElementById('formulaForm'), timer, tbody = document.querySelector('#scale tbody');
+    function totals() {
+        form.querySelectorAll('[data-group]').forEach(function (g) {
+            var cents = 0; g.querySelectorAll('input').forEach(function (i) { cents += Math.round((parseFloat(i.value) || 0) * 100); });
+            var t = g.querySelector('[data-total]'); t.textContent = (cents / 100) + '%'; t.style.color = cents === 10000 ? '' : '#dc2626';
+        });
+        var rows = Array.from(tbody.rows).map(function (r) { return [parseInt(r.querySelector('[name=scale_from]').value, 10), r]; }).filter(function (x) { return !isNaN(x[0]); }).sort(function (a, b) { return b[0] - a[0]; });
+        rows.forEach(function (x, i) { x[1].querySelector('[data-to]').textContent = i ? rows[i - 1][0] - 1 : 100; });
+    }
+    async function ask(impact) {
+        var res = await fetch('{{ url_for('faculty_main.grading_formula_preview') }}' + (impact ? '?impact=1' : ''), { method: 'POST', body: new FormData(form), headers: { 'X-CSRFToken': '{{ csrf_token() }}' } });
+        var data = await res.json(), list = document.getElementById('errors'); list.innerHTML = '';
+        (data.errors || []).forEach(function (e) { var li = document.createElement('li'); li.textContent = e; list.appendChild(li); });
+        document.getElementById('saveBtn').disabled = !data.ok;
+        var e = data.example;
+        document.getElementById('example').textContent = data.ok ? 'Prelim ' + e.prelim_grade + ', midterm ' + e.midterm_grade + ', finals ' + e.final_term_grade + ', standing ' + e.midterm_standing + ', final ' + e.final_grade + ' → ' + e.final_grade_point.toFixed(2) : '';
+        if (impact) document.getElementById('impact').textContent = !data.ok ? 'Fix the errors first.' : data.applies_now ? data.classes + ' draft class(es), ' + data.students + ' student record(s) would change.' : 'Starts in a later term: no class changes now.';
+    }
+    function changed() { totals(); clearTimeout(timer); timer = setTimeout(function () { ask(false); }, 250); }
+    form.addEventListener('input', changed);
+    tbody.addEventListener('click', function (e) { if (e.target.closest('[data-del]')) { e.target.closest('tr').remove(); changed(); } });
+    document.getElementById('addRow').addEventListener('click', function () { var r = tbody.rows[0].cloneNode(true); r.querySelectorAll('input').forEach(function (i) { i.value = ''; }); r.querySelector('[data-to]').textContent = ''; tbody.appendChild(r); r.querySelector('input').focus(); });
+    document.getElementById('impactBtn').addEventListener('click', function () { ask(true); });
+    changed();
+})();
+</script>
+{% else %}<script>document.querySelectorAll('[data-group]').forEach(function (g) { var t = 0; g.querySelectorAll('input').forEach(function (i) { t += parseFloat(i.value) || 0; }); g.querySelector('[data-total]').textContent = t + '%'; });</script>{% endif %}
+{% endblock %}

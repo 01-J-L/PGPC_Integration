@@ -47,11 +47,13 @@ PLAN = [
     ('voucher_returns', "student_id IN :a"),
     ('student_discounts_applied', "student_id IN :a"),
     ('section_assignment_batch_items', "applicant_id IN :a"),
+    ('section_assignment_snapshots', "applicant_id IN :a"),                                       # 2026-12-H
     ('registration_forms', "id IN :f"),
     ('grades', "student_id IN :a"),
     ('form_drafts', "student_user_id IN :s OR applicant_id IN :a"),
     ('enrollment_returns', "student_user_id IN :s OR applicant_id IN :a"),
     ('document_history', "applicant_id IN :a"),
+    ('status_snapshots', "applicant_id IN :a"),                                                   # 2026-12-H
     ('assessments', "student_id IN :a"),
     ('application_messages', "applicant_id IN :a"),
     ('applicant_addresses', "applicant_id IN :a"),                                                # 2026-12-D

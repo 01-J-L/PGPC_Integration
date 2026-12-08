@@ -19,7 +19,7 @@ NEW_STUDENT_ONLY = ('Approved', 'Scheduled', 'Passed', 'Failed')
 # 2026-12 (A): the student may still edit the submitted admission form in these statuses.
 STUDENT_EDITABLE_STATUSES = ('Pending', 'In Review', 'Approved', 'Scheduled', 'Passed', ELIGIBLE)
 # ... and once evaluated (these statuses), the program they were evaluated for is locked.
-PROGRAM_LOCKED_STATUSES = ('Approved', 'Scheduled', 'Passed', ELIGIBLE)
+PROGRAM_LOCKED_STATUSES = ('Approved', 'Scheduled', 'Passed', ELIGIBLE, 'Enrolling', 'Enrolled')
 
 
 def can_student_edit_application(status):

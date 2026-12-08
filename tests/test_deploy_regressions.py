@@ -52,7 +52,7 @@ def test_section_grid_for_program_without_program_name(app, client, dbx):
           (pid, 'Titled Only ' + code, code))
     dbx.x("INSERT INTO sections (program_id, year_level, section_name, section_letter, max_students, is_active, semester, school_year) "
           "VALUES (%s,'1st Year','1A','A',40,1,1,'2026-2027')", (pid,))
-    as_faculty(client, faculty(dbx, 'dean'))
+    as_faculty(client, faculty(dbx, 'admin'))
     resp = client.get(f'/faculty/section-grid/prog{pid}/sec1A/sem1')
     assert resp.status_code == 200
     assert ('TITLED ONLY ' + code) in resp.get_data(as_text=True)

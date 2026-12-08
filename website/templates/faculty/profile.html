@@ -36,10 +36,12 @@
                 <i class="ri-printer-line w-4 h-4 mr-2"></i>
                 Print Profile
             </button>
+            {% if may_edit %}
             <a href="{{ url_for('faculty_main.faculty_profile', user_id=faculty.id, edit='true') }}" class="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center text-sm font-medium hover:bg-indigo-500 transition-colors">
                 <i class="ri-edit-line w-4 h-4 mr-2"></i>
                 Edit Profile
             </a>
+            {% endif %}
         </div>
     </div>
 
@@ -53,7 +55,7 @@
             <div>
                 <h2 class="text-xl font-bold text-slate-800 dark:text-white">{{ faculty.full_name }}</h2>
                 <div class="flex items-center space-x-4 mt-1">
-                    <span class="text-sm text-slate-600 dark:text-slate-300">{{ faculty.role.title() }}</span>
+                    <span class="text-sm text-slate-600 dark:text-slate-300">{{ faculty.role|faculty_role }}</span>
                     <span class="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>
                     <span class="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full 
                         {% if faculty.status == 'active' %} bg-green-500/10 text-green-700 dark:bg-green-500/20 dark:text-green-300

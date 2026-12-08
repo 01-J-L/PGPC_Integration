@@ -1,0 +1,14 @@
+applicants	1722
+payments	1200
+student_payments	0
+grades	3840
+student_grades	1038
+registration_forms	309
+users	188
+applicants	4154466074
+payments	616134730
+student_payments	0
+grades	2690793736
+student_grades	896880296
+registration_forms	1874898978
+users	1717638808

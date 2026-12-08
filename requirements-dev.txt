@@ -3,3 +3,5 @@
 pytest>=8
 playwright>=1.40   # optional: browser tests in tests/test_e2e_browser_csrf.py (skipped if missing)
 waitress>=3.0      # optional: multi-threaded server used by scripts/load_test.py (Windows load tests)
+pdfplumber>=0.11   # optional, tests only: measures the receipt PDF (tests/test_2026_12_h_cr9_receipt.py, scripts/receipt_overlay.py)
+pdf2image>=1.17    # optional, tests only: the overlay picture of scripts/receipt_overlay.py (needs poppler)

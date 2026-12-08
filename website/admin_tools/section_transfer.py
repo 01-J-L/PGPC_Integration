@@ -70,6 +70,26 @@ def context(applicant_id):
             'all_sections': [dict(r) for r in others], 'program_id': program_id, 'year': year}
 
 
+def lines_to_move(form, target, offerings, mode='block'):
+    """(lines that follow the student to `target`, lines that stay). Nothing is written. Also used by
+    Sections -> Arrange Students, so a batch move and a single transfer treat a form the same way."""
+    from website.registration.service import YEAR_LABELS
+    move, stay = [], []
+    for ln in form.lines:
+        follows_block = form.section_id is not None and ln.section_id == form.section_id
+        offered = [s for s in offerings.sections_for(ln.code_key)]
+        if offered:
+            possible = target.is_active and any(s.id == target.id for s in offered)
+        else:                                # not scheduled yet: the program's section of the subject's year level
+            possible = (target.is_active and target.program_id == form.program_id
+                        and target.year_level == YEAR_LABELS.get(ln.curriculum_subject.year_level))
+        if mode == 'none' or (mode == 'block' and not follows_block and ln.section_id is not None) or not possible:
+            stay.append(ln)
+        else:
+            move.append(ln)
+    return move, stay
+
+
 def transfer(actor, applicant_id, target_section_id, reason, override=False, move_lines='block'):
     """Move the student. Returns a summary dict. Raises AdminToolError; the caller commits."""
     from website.sections.placement import lock_sections, seat_counts, sync_current_students
@@ -129,17 +149,10 @@ def transfer(actor, applicant_id, target_section_id, reason, override=False, mov
         ctx = rs.context_for(form)
         offerings = rs.offerings_for(ctx)
         before = rs._snapshot(form)
-        old_block = form.section_id
         sec = db.session.get(Section, target_id)
-        for ln in form.lines:
-            follows_block = old_block is not None and ln.section_id == old_block
-            if move_lines == 'none' or (move_lines == 'block' and not follows_block and ln.section_id is not None):
-                kept.append(ln.subject_code)
-                continue
-            options = {s.id for s in rs.valid_sections(ctx, offerings, ln.curriculum_subject)}
-            if target_id not in options:
-                kept.append(ln.subject_code)
-                continue
+        to_move, to_keep = lines_to_move(form, sec, offerings, move_lines)
+        kept = [ln.subject_code for ln in to_keep]
+        for ln in to_move:
             used = rs._section_usage(form.academic_term_id, target_id, ln.code_key, exclude_form_id=form.id)
             if sec.max_students and used >= sec.max_students:
                 raise AdminToolError('%s is full for %s (%d/%d).' % (_label(target), ln.subject_code, used, sec.max_students))

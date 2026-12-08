@@ -7,7 +7,7 @@
        Margins: None, Scale: Default (100%)                                  -> html.pdf
     3. python scripts/receipt_overlay.py excel.pdf html.pdf overlay.png
 
-Prints, for every field, how far the HTML text is from the Excel text (mm, x and y of the first
+Prints, for every field, how far the HTML text is from the Excel text (mm, x and baseline of the first
 word, measured from the page's top-left corner) and writes an overlay picture (Excel red, HTML
 blue). Acceptance: every field within +-1 mm. Needs pdfplumber, and pdf2image + poppler for the
 picture (requirements-dev.txt).
@@ -24,7 +24,10 @@ def _words(path):
     import pdfplumber
     page = pdfplumber.open(path).pages[0]
     out = {}
-    for w in page.extract_words():
+    for w in page.extract_words(return_chars=True):
+        # 2026-12-H: the BASELINE of the first letter. The top of a word depends on the font's own box in the PDF, and Excel
+        # and Chrome describe the same font differently.
+        w['base'] = float(page.height) - w['chars'][0]['matrix'][5]
         out.setdefault(w['text'], []).append(w)
     return out
 
@@ -45,7 +48,7 @@ def compare(excel_pdf, html_pdf):
         if wa is None or wb is None:
             rows.append((label, None, None, 'missing in ' + ('Excel' if wa is None else 'HTML')))
             continue
-        dx, dy = (wb['x0'] - wa['x0']) * MM, (wb['top'] - wa['top']) * MM
+        dx, dy = (wb['x0'] - wa['x0']) * MM, (wb['base'] - wa['base']) * MM
         worst = max(worst, abs(dx), abs(dy))
         rows.append((label, dx, dy, 'OK' if abs(dx) <= 1 and abs(dy) <= 1 else 'OUT OF TOLERANCE'))
     return rows, worst

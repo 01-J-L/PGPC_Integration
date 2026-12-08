@@ -5,7 +5,8 @@
 {% block content %}
 {% set ic = 'w-full px-3 py-2 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500' %}
 <div class="max-w-6xl mx-auto space-y-6">
-<p class="text-sm text-gray-600 max-w-3xl">Spread the students of one program and year level over its sections: <strong>Shuffle</strong> (random, even)
+<p class="text-sm text-gray-600 max-w-3xl">Spread the students of one program and year level over its sections: {% if extended %}<strong>Equalize</strong> (A to Z, dealt in turn: 1st to A, 2nd to B, 3rd to A&hellip;),
+    <strong>Shuffle</strong> (random; every new section gets an even share of every old one){% else %}<strong>Shuffle</strong> (random, even){% endif %}
     or <strong>Rank by grade</strong> (best GWA of the last completed term in A, then B, then C). You always see a <strong>preview</strong> first;
     nothing is saved until you apply it, and the latest arrangement can be <strong>undone</strong>.</p>
 
@@ -27,7 +28,7 @@
     <fieldset><legend class="text-xs font-semibold text-gray-500 uppercase mb-1">Section size</legend>
         <label class="mr-4 text-sm"><input type="radio" name="target" value="even" {% if args.target != 'fill' %}checked{% endif %}> Even split</label>
         <label class="text-sm"><input type="radio" name="target" value="fill" {% if args.target == 'fill' %}checked{% endif %}> Fill to capacity</label></fieldset>
-    <label class="text-sm flex items-center gap-2"><input type="checkbox" name="include_finalized" value="1" {% if args.include_finalized %}checked{% endif %}> Include students with a finalized registration form</label>
+    <label class="text-sm flex items-start gap-2 {{ 'sm:col-span-2 lg:col-span-4' if extended else '' }}"><input type="checkbox" class="mt-1" name="include_finalized" value="1" {% if args.include_finalized %}checked{% endif %}> <span>{% if extended %}Also move students who are <strong>checked in</strong> or have a <strong>finalized</strong> registration form (their registration form and schedule are changed too; print it again){% else %}Include students with a finalized registration form{% endif %}</span></label>
     <div class="sm:col-span-2 lg:col-span-4 flex justify-end"><button name="preview" value="1" class="px-4 py-2 min-h-[44px] bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700"><i class="ri-eye-line mr-1"></i>Preview</button></div>
     {% endif %}
 </form>
@@ -42,6 +43,7 @@
     </div>
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 lg:col-span-2">
         <h3 class="font-semibold text-gray-800 mb-2">{{ sc.included|length }} student(s) to arrange</h3>
+        {% if extended and sc.tickable and not args.include_finalized %}<p class="text-sm text-amber-700 mb-2" id="arrange-tick-hint">{{ sc.tickable }} student(s) are checked in or have a finalized form. Tick the box above to move them as well.</p>{% endif %}
         {% if sc.excluded %}<details class="text-sm" id="arrange-excluded"><summary class="cursor-pointer text-gray-600">{{ sc.excluded|length }} left out (never moved)</summary>
             <ul class="mt-2 text-gray-600 list-disc list-inside">{% for r in sc.excluded %}<li>{{ r.last_name }}, {{ r.first_name }} &mdash; {{ r.reason }}</li>{% endfor %}</ul></details>{% endif %}
     </div>
@@ -49,17 +51,35 @@
 {% endif %}
 
 {% if pv %}
-<div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto" id="arrange-preview">
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto" id="arrange-preview">
     <div class="p-4 flex flex-wrap justify-between items-center gap-2 border-b">
-        <h3 class="font-semibold text-gray-800">Preview &middot; {{ methods[pv.method] }}{% if pv.method == 'shuffle' %} &middot; seed {{ pv.seed }}{% endif %}
-            {% if pv.scale %}<span class="text-xs text-gray-500">(grading scale: {{ 'PH 1.00 = best' if pv.scale == 'ph' else 'percentage, higher = better' }})</span>{% endif %}</h3>
+        <h3 class="font-semibold text-gray-800"><span id="arrange-moving">{{ pv.moving }} of {{ pv.rows|length }} students will move</span>
+            <span class="block text-xs font-normal text-gray-500">Preview &middot; {{ labels[pv.method] }}{% if pv.method == 'shuffle' %} &middot; seed {{ pv.seed }}{% endif %}
+            {% if pv.scale %}<span class="text-xs text-gray-500">(grading scale: {{ 'PH 1.00 = best' if pv.scale == 'ph' else 'percentage, higher = better' }})</span>{% endif %}</span></h3>
+        <div class="flex flex-wrap gap-2">
+        {% if pv.method == 'shuffle' %}<a id="shuffle-again" href="{{ url_for('section_tools.arrange', program_id=args.program_id, year=args.year, method='shuffle', target=args.target, include_finalized='1' if args.include_finalized else None, preview='1') }}"
+            class="px-4 py-2 min-h-[44px] inline-flex items-center bg-white border border-indigo-300 text-indigo-700 text-sm font-medium rounded-md hover:bg-indigo-50"><i class="ri-shuffle-line mr-1"></i>Shuffle again</a>{% endif %}
         <form method="POST" action="{{ url_for('section_tools.arrange_apply') }}" onsubmit="this.querySelector('button').disabled = true;">
             {% for k in ('program_id', 'year', 'method', 'target') %}<input type="hidden" name="{{ k }}" value="{{ args[k] }}">{% endfor %}
             <input type="hidden" name="seed" value="{{ pv.seed }}"><input type="hidden" name="fingerprint" value="{{ pv.fingerprint }}">
             {% if pv.include_finalized %}<input type="hidden" name="include_finalized" value="1">{% endif %}
             <button class="px-4 py-2 min-h-[44px] bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700" {% if not pv.rows %}disabled{% endif %}>Apply this arrangement</button>
         </form>
+        </div>
     </div>
+    {% if extended %}
+    <div class="p-4 grid grid-cols-1 md:grid-cols-2 {{ 'xl:grid-cols-3' if pv.lists|length > 2 else '' }} gap-4" id="arrange-lists">
+        {% for s in pv.lists %}<section class="border border-gray-200 rounded-lg" aria-label="New list of {{ s.name }}">
+            <h4 class="px-3 py-2 bg-gray-50 border-b text-sm font-semibold text-gray-800 flex justify-between"><span>{{ s.name }}</span>
+                <span>{{ pv.counts[s.id] }} / {{ s.max }}{% if s.staying %} <span class="font-normal text-gray-500">({{ s.staying }} not moved)</span>{% endif %}</span></h4>
+            <ol class="px-3 py-2 text-sm divide-y divide-gray-100">{% for r in s.students %}
+                <li class="py-1 flex justify-between gap-2"><span>{{ loop.index }}. {{ r.name }}{% if r.checked_in %} <span class="text-xs text-amber-700">(checked in)</span>{% elif r.finalized_form_id %} <span class="text-xs text-amber-700">(finalized form)</span>{% endif %}</span>
+                    {% if r.old != r.new %}<span class="text-xs font-semibold text-blue-700 whitespace-nowrap">from {{ r.old_name }}</span>{% else %}<span class="text-xs text-gray-500">stays</span>{% endif %}</li>
+                {% else %}<li class="py-1 text-gray-500">No student of this arrangement.</li>{% endfor %}</ol>
+        </section>{% endfor %}
+    </div>
+    {% endif %}
+    {% if extended %}<details class="border-t"{% if pv.method == 'grade_desc' %} open{% endif %}><summary class="px-4 py-3 text-sm font-medium cursor-pointer text-gray-700">One list, old and new section</summary>{% endif %}
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th scope="col" class="px-4 py-2 text-left">#</th><th scope="col" class="px-4 py-2 text-left">Student</th>
             <th scope="col" class="px-4 py-2 text-left">Current &rarr; New section</th>{% if pv.method == 'grade_desc' %}<th scope="col" class="px-4 py-2 text-left">GWA</th>{% endif %}</tr></thead>
@@ -71,10 +91,11 @@
         </tr>{% else %}<tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">No student to arrange.</td></tr>{% endfor %}
         </tbody>
     </table>
+    {% if extended %}</details>{% endif %}
 </div>
 {% endif %}
 
-<div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto" id="arrange-history">
+<div class="bg-white rounded-xl shadow-sm border border-gray-200 relative overflow-x-auto" id="arrange-history">
     <h3 class="p-4 font-semibold text-gray-800 border-b">History</h3>
     <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th scope="col" class="px-4 py-2 text-left">#</th><th scope="col" class="px-4 py-2 text-left">Program / year</th>
@@ -82,7 +103,7 @@
         <tbody class="divide-y divide-gray-100">
         {% for b in history %}<tr id="batch-{{ b.id }}">
             <td class="px-4 py-1.5">{{ b.id }}</td><td class="px-4 py-1.5">{{ b.program_id }} &middot; year {{ b.year_level }}</td>
-            <td class="px-4 py-1.5">{{ methods[b.method] }}{% if b.method == 'shuffle' %} <span class="text-xs text-gray-500">seed {{ b.seed }}</span>{% endif %}</td>
+            <td class="px-4 py-1.5">{{ labels[b.method] or b.method }}{% if b.method == 'shuffle' %} <span class="text-xs text-gray-500">seed {{ b.seed }}</span>{% endif %}</td>
             <td class="px-4 py-1.5">{{ b.created_by }} <span class="text-xs text-gray-500">({{ b.created_role }})</span></td>
             <td class="px-4 py-1.5">{{ b.created_at.strftime('%b %d, %Y %I:%M %p') }}</td>
             <td class="px-4 py-1.5">{% if b.undone_at %}{{ b.undone_by }}, {{ b.undone_at.strftime('%b %d, %Y %I:%M %p') }}{% else %}&mdash;{% endif %}</td>

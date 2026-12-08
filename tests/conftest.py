@@ -158,6 +158,22 @@ def _no_tuition_rates_leak(request):
         d.close()
 
 
+@pytest.fixture(scope='module', autouse=True)
+def _close_round_h_students(request):
+    """2026-12-H: the new test files create hundreds of students. They are closed at the end of their file, so older tests
+    that look for "their" student on page 1 of a staff list still find it."""
+    if not request.module.__name__.startswith('test_2026_12_h_'):
+        yield
+        return
+    d = DB()
+    last = d.one("SELECT COALESCE(MAX(applicant_id), 0) n FROM applicants")['n']
+    d.close()
+    yield
+    d = DB()
+    d.x("UPDATE applicants SET application_status = 'Rejected' WHERE applicant_id > %s", (last,))
+    d.close()
+
+
 @pytest.fixture()
 def dbx():
     d = DB()

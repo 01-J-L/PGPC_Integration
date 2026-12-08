@@ -9,7 +9,7 @@
 <div class="max-w-3xl mx-auto space-y-6">
 <section class="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-gray-800">
     <p>The receipt prints only the variable data on the pre-printed official receipt, in the cells, font (Century Gothic) and sizes of the
-        <strong>cath</strong> sheet: paper {{ page_w }}&nbsp;in &times; {{ page_h }}&nbsp;in, margins L 0.28 / R 0.12 / T 0.75 / B 0.75&nbsp;in.
+        <strong>cath</strong> sheet: paper {{ page_w }} &times; {{ page_h }}, margins L 0.28 / R 0.12 / T 0.75 / B 0.75&nbsp;in.
         Print at <strong>100% scale</strong> with the browser's margins set to <strong>None</strong>.</p>
     <p class="mt-1">Nature of collection: <strong>MISC FEE</strong> for a Garciano student, <strong>TUITION FEE</strong> for a non-Garciano student (display only; the payment is stored as before).</p>
     {% if not enabled %}<p class="mt-2 text-red-700 font-semibold">This format is switched off (flag cr4_receipt_cath_format); receipts use the movable layout.</p>{% endif %}
@@ -25,6 +25,24 @@
         <div><label for="oy" class="block text-sm font-medium text-gray-700 mb-1">Offset Y (mm)</label>
             <input id="oy" name="receipt_offset_y_mm" type="number" step="0.5" min="-20" max="20" value="{{ settings.receipt_offset_y_mm }}" class="{{ ic }}"></div>
     </div>
+    {% if paper_on %}
+    <p class="text-sm text-gray-600">Paper size of the official receipt, <strong>the same as the printer's form</strong> (Windows: Print server properties &gt; Forms). The text positions never change with the paper size.</p>
+    <div class="grid grid-cols-2 gap-4">
+        <div><label for="pw" class="block text-sm font-medium text-gray-700 mb-1">Paper width (mm)</label>
+            <input id="pw" name="receipt_paper_width_mm" type="number" step="0.1" min="{{ limits.receipt_paper_width_mm[0] }}" max="{{ limits.receipt_paper_width_mm[1] }}" value="{{ '%g'|format(settings.receipt_paper_width_mm) }}" required class="{{ ic }}"></div>
+        <div><label for="ph" class="block text-sm font-medium text-gray-700 mb-1">Paper height (mm)</label>
+            <input id="ph" name="receipt_paper_height_mm" type="number" step="0.1" min="{{ limits.receipt_paper_height_mm[0] }}" max="{{ limits.receipt_paper_height_mm[1] }}" value="{{ '%g'|format(settings.receipt_paper_height_mm) }}" required class="{{ ic }}"></div>
+    </div>
+    {% for w in warnings %}<p class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md p-2" data-paper-warning>{{ w }}</p>{% endfor %}
+    <details class="text-sm text-gray-700"><summary class="cursor-pointer font-medium">How to find the right numbers (cashier's checklist)</summary>
+        <ol class="list-decimal ml-5 mt-2 space-y-1">
+            <li>Measure one official receipt with a ruler: width and height in millimetres.</li>
+            <li>On the cashier's PC: Control Panel &gt; Devices and Printers &gt; click a printer &gt; Print server properties &gt; Forms. Open the form the Excel file uses and read its width and height.</li>
+            <li>Type those numbers here and save. In the print window choose the same form, Scale 100%, Margins None.</li>
+            <li>Print the calibration page on a blank sheet. Each ruler must measure 100 mm. If not, the scale is not 100%.</li>
+            <li>Hold it over a blank official receipt. If every box is off by the same distance, type that distance as the offset.</li>
+            <li>Print one real receipt and compare it with a receipt from Excel.</li></ol></details>
+    {% endif %}
     <div><label for="df" class="block text-sm font-medium text-gray-700 mb-1">Date format</label>
         <select id="df" name="receipt_date_format" class="{{ ic }}">
             {% for key, (label, _) in date_formats.items() %}<option value="{{ key }}" {% if key == settings.receipt_date_format %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -41,6 +59,7 @@
             <input id="tt" {% if can_edit_names %}name="receipt_treasurer_title"{% else %}disabled{% endif %} value="{{ settings.receipt_treasurer_title }}" maxlength="80" class="{{ ic }}"></div>
     </div>
     <div class="flex flex-wrap gap-2 justify-end pt-2">
+        {% if paper_on %}<a href="{{ url_for('auth.print_receipt_calibration') }}" target="_blank" id="calibration-link" class="px-4 py-2 text-sm font-medium rounded-md border border-indigo-300 text-indigo-700 hover:bg-indigo-50">Calibration print</a>{% endif %}
         <a href="{{ url_for('auth.print_receipt_test') }}" target="_blank" class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50">Test print (sample data)</a>
         <button class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700" onclick="this.disabled=true;this.form.submit()">Save</button>
     </div>

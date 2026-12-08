@@ -1,0 +1,16 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+<div class="bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-4 sm:p-5 text-gray-800 dark:text-slate-200">
+    <a href="{{ url_for('faculty_main.grade_submission', term_id=term.id if past else None) }}" class="inline-flex items-center min-h-[44px] text-indigo-600 dark:text-indigo-400 text-sm">← Grade Submission</a>
+    <h1 class="text-xl font-bold">{{ cls.subject.subject_code }} — {{ cls.section.program.program_code }} {{ cls.section.name }}</h1>
+    <p class="text-sm text-gray-500 dark:text-slate-400">{{ cls.faculty.full_name }} · {{ term.semester ~ ' ' ~ term.year_name if term }} · {{ sub.status if sub else 'draft' }} · formula version {{ version.number }} · read only</p>
+    <div class="overflow-x-auto mt-4"><table class="w-full min-w-[640px] text-sm">
+        <thead class="text-left text-xs uppercase text-gray-500"><tr><th class="p-2">Student</th><th class="p-2">Prelim</th><th class="p-2">Midterm</th><th class="p-2">Standing</th><th class="p-2">Finals</th><th class="p-2">Final</th><th class="p-2">Grade</th></tr></thead>
+        <tbody class="divide-y divide-gray-200 dark:divide-slate-700">
+        {% for s in students %}{% set g = recs.get(s.applicant_id) %}
+        <tr><td class="p-2">{{ s.name }}</td>{% for f in ('prelim_grade', 'midterm_grade', 'midterm_standing', 'final_term_grade', 'final_grade') %}<td class="p-2">{{ g[f]|int if g and g[f] is not none else '-' }}</td>{% endfor %}
+            <td class="p-2 font-semibold {{ 'text-red-600' if g and g.final_grade_point and g.final_grade_point > 3 }}">{{ '%.2f'|format(g.final_grade_point) if g and g.final_grade_point else '-' }}</td></tr>
+        {% else %}<tr><td colspan="7" class="p-6 text-center text-gray-500">No student in this class.</td></tr>{% endfor %}
+        </tbody></table></div>
+</div>
+{% endblock %}

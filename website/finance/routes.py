@@ -718,7 +718,7 @@ def cr3_existing_data():
 def cr3_sa_apply():
     if session.get('user_role') != 'accounting':
         flash('Only Accounting can apply the Student Assistant waiver.', 'danger')
-        return redirect(url_for('finance.cr3_existing_data'))
+        return redirect(url_for('finance.cr3_existing_data') if session.get('user_role') else url_for('auth.admin_login'))
     from website.finance import sa_waivers
     term_id = request.form.get('term_id', type=int)
     ids = [int(x) for x in request.form.getlist('student_user_id') if str(x).isdigit()]
@@ -741,7 +741,7 @@ def cr3_sa_apply():
 def cr3_voucher_adjust():
     if session.get('user_role') != 'accounting':
         flash('Only Accounting can adjust a returned voucher.', 'danger')
-        return redirect(url_for('finance.cr3_existing_data'))
+        return redirect(url_for('finance.cr3_existing_data') if session.get('user_role') else url_for('auth.admin_login'))
     term_id = request.form.get('term_id', type=int)
     try:
         new_amount = service.adjust_irregular_voucher(_actor(), request.form.get('student_user_id', type=int), term_id,

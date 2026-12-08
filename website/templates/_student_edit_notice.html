@@ -1,0 +1,9 @@
+{#- 2026-12 (A), 2026-12-H (CR-1): the student's latest edit after the evaluation / after Enrolling. Expects `student_edit`
+    (student_edit.latest_for_staff) or None. -#}
+{% if student_edit %}
+<div id="student-edited-notice" class="w-full mb-3 p-2 text-xs text-left rounded border border-amber-300 bg-amber-50 text-amber-900" role="note">
+    <i class="ri-edit-2-line mr-1"></i>Edited by student{% if student_edit.status not in ('Enrolling', 'Enrolled') %} after evaluation{% endif %} on {{ student_edit.at.strftime('%B %d, %Y %I:%M %p') }} ({{ student_edit.form }}){% if student_edit.fields %}: {{ student_edit.fields|join(', ')|replace('inventory_', '')|replace('_', ' ') }}{% endif %}.
+    {% if student_edit.changes %}<details class="mt-1"><summary class="cursor-pointer font-medium">Before and after</summary>
+        <ul class="mt-1 space-y-1">{% for label, before, after in student_edit.changes %}<li><strong>{{ label }}</strong>: {{ before or '(empty)' }} &rarr; {{ after or '(empty)' }}</li>{% endfor %}</ul></details>{% endif %}
+</div>
+{% endif %}

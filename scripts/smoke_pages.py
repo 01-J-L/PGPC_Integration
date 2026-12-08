@@ -31,6 +31,7 @@ PASSWORD = "Phase3-Test-Passw0rd!"
 ACCOUNTS = [
     ("sm_dean", "dean", "faculty", "Smoke Dean", "CCBA"),
     ("sm_teacher", "faculty", "faculty", "Smoke Teacher", "CCBA"),
+    ("sm_admin", "admin", "admission", "Smoke Admin", None),        # 2026-12-H (CR-5): the administrator works in both portals
     ("sm_super", "superadmin", "admission", "Smoke Superadmin", None),
 ]
 
@@ -46,18 +47,24 @@ PAGES = {
     ],
     "sm_dean": [
         "/faculty/dashboard",
-        "/faculty/approvals",
         "/faculty/manage-programs",
-        "/faculty/users",
         "/faculty/analytics",
-        "/faculty/system-settings",
         "/faculty/room-schedule",
-        # The dean is also the grading administrator for their department.
+        "/faculty/section-schedule-hub",
+        "/faculty/grade-submission",
+        "/faculty/grading-formula",
         "/faculty/grading-admin/dashboard",
         "/faculty/grading-admin/student_records",
-        "/faculty/grading-admin/faculty_records",
-        "/faculty/grading-admin/approvals",
-        "/faculty/grading-admin/programs",
+    ],
+    "sm_admin": [
+        "/faculty/dashboard",
+        "/faculty/approvals",
+        "/faculty/users",
+        "/faculty/system-settings",
+        "/faculty/manage-rooms",
+        "/faculty/grade-submission",
+        "/faculty/grading-formula",
+        "/faculty/grading-admin/dashboard",
     ],
     "sm_super": [
         "/faculty/grading-admin/maintenance",
@@ -68,7 +75,7 @@ PAGES = {
 # Phase 2: grading-admin screens that were folded into the dean UI must 302 to
 # their canonical replacement instead of rendering a second copy.
 REDIRECTS = {
-    "sm_dean": [
+    "sm_admin": [
         ("/faculty/grading-admin/faculty_records", "/faculty/users"),
         ("/faculty/grading-admin/add_faculty", "/faculty/users"),
         ("/faculty/grading-admin/approvals", "/faculty/approvals"),
@@ -196,7 +203,7 @@ def phase2_checks():
 
     # Assign Loads is gone: grading classes come from the section schedule.
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/users")
         check("/faculty/users no longer links to Assign Loads",
@@ -248,7 +255,7 @@ def phase2_checks():
         pending_id = pending.id
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/approvals")
         check("pending account appears in the queue",
@@ -263,8 +270,8 @@ def phase2_checks():
         db.session.delete(approved)
         db.session.commit()
 
-    # delete_user must remove the faculty's assignments first (no ON DELETE
-    # CASCADE on faculty_assignments.faculty_id / grades.faculty_id).
+    # 2026-12-H (CR-5): an account with classes or grades is never deleted (that also deleted the grades); it is
+    # deactivated instead. An account without any history can be deleted.
     with app.app_context():
         victim = User(username="sm_victim", email="sm_victim@test.local",
                       full_name="Smoke Victim", role="faculty", status="active",
@@ -282,18 +289,23 @@ def phase2_checks():
         has_assignment = FacultyAssignment.query.filter_by(faculty_id=victim_id).count() > 0
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.post(f"/faculty/user/delete/{victim_id}", follow_redirects=True)
-        check("delete_user succeeds for a faculty with assignments",
-              resp.status_code == 200, f"got {resp.status_code}")
-
-    with app.app_context():
-        gone = User.query.get(victim_id) is None
-        leftover = FacultyAssignment.query.filter_by(faculty_id=victim_id).count()
-        check("user and their assignments were removed",
-              gone and leftover == 0, f"user_gone={gone} leftover_assignments={leftover}"
-              + ("" if has_assignment else " (no fixture assignment)"))
+        check("delete answers with a page", resp.status_code == 200, f"got {resp.status_code}")
+        with app.app_context():
+            kept = User.query.get(victim_id) is not None
+            classes = FacultyAssignment.query.filter_by(faculty_id=victim_id).count()
+        check("an account with classes is kept, with its classes",
+              (kept and classes > 0) if has_assignment else not kept, f"kept={kept} classes={classes}")
+        client.post(f"/faculty/user/{victim_id}/deactivate", data={"reason": "smoke test"}, follow_redirects=True)
+        with app.app_context():
+            u = User.query.get(victim_id)
+            check("it can be deactivated instead", u is None or u.status == "inactive", getattr(u, "status", ""))
+            FacultyAssignment.query.filter_by(faculty_id=victim_id).delete()
+            if u is not None:
+                db.session.delete(u)
+            db.session.commit()
 
     print()
 
@@ -311,7 +323,7 @@ def academic_term_checks():
         }
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
 
         body = client.get("/faculty/system-settings").data
@@ -386,7 +398,7 @@ def term_lock_checks():
     saved = set_term_end('2000-01-01')
     try:
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+            client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                         follow_redirects=True)
 
             body = client.get(url).data
@@ -470,7 +482,7 @@ def scheduling_checks():
     purge()
     try:
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": "sm_dean", "password": PASSWORD},
+            client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
                         follow_redirects=True)
             resp = client.get(url)
             body = resp.data

@@ -331,7 +331,7 @@ def test_p1_13_receipt_prints_without_saved_layout(client, dbx, student):
     pay = dbx.x("INSERT INTO payments (student_id, amount_paid, payment_date, payment_method, cashier_username) "
                 "VALUES (%s, 500, CURDATE(), 'Cash', 'tester')", (student['applicant_id'],))
     login_as(client, 'cashier')
-    resp = client.get('/cashier/print-receipt/%d' % pay)
+    resp = client.get('/cashier/print-receipt/%d?layout=movable' % pay)
     assert resp.status_code == 200
     assert 'Five Hundred Pesos' in resp.get_data(as_text=True)
 
@@ -358,7 +358,16 @@ def _login_dean(client, dbx):
     return uid
 
 
-def test_p1_14_dean_can_add_subject_and_duplicates_are_refused(client, dbx, program):
+@pytest.fixture()
+def program_in_ccba(program, monkeypatch):
+    # 2026-12-H (CR-5): a dean only reaches the programs of the own department
+    from website.faculty import permissions
+    monkeypatch.setitem(permissions.DEPARTMENT_PROGRAMS, 'CCBA', ('BSCS', 'BSMA', 'BPA', program['id'].upper()))
+    return program
+
+
+def test_p1_14_dean_can_add_subject_and_duplicates_are_refused(client, dbx, program_in_ccba):
+    program = program_in_ccba
     _login_dean(client, dbx)
     url = '/faculty/grading-admin/programs/%s/add_subject' % program['id']
     assert client.get(url).status_code == 200
@@ -372,7 +381,7 @@ def test_p1_14_dean_can_add_subject_and_duplicates_are_refused(client, dbx, prog
     assert dbx.one("SELECT COUNT(*) n FROM subjects WHERE subject_code='P1X101'")['n'] == 1
 
 
-def test_p1_15_grade_view_for_unsectioned_student(client, dbx, program, student):
+def test_p1_15_grade_view_for_unsectioned_student(client, dbx, program_in_ccba, program, student):
     dbx.x("UPDATE applicants SET section_id=NULL WHERE applicant_id=%s", (student['applicant_id'],))
     _login_dean(client, dbx)
     for suffix in ('', '/print'):

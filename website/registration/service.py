@@ -407,21 +407,16 @@ def academic_history(student_user_id, exclude_term=None):
 # ---------------------------------------------------------------------------
 
 def _loads_for_term(term):
-    return TeachingLoad.query.filter(TeachingLoad.school_year == term.year_name).all()
+    from sqlalchemy.orm import joinedload
+    return TeachingLoad.query.options(joinedload(TeachingLoad.teacher)).filter(TeachingLoad.school_year == term.year_name).all()
 
 
-def _course_semesters():
+def _legacy_semester_filter(loads, semester):
+    """Before 2026-12-H the semester of a class came only from the legacy `courses` table (flag h2_offered_subjects off)."""
     sems = {}
     for c in Course.query.all():
         sems.setdefault(normalize_code(c.course_code), set()).add(c.semester)
-    return sems
-
-
-def _sections_by_label():
-    # 2026-11 audit round 2 (2.1): the program of every section was lazy-loaded one by one
-    from sqlalchemy.orm import joinedload
-    return {section_label(s).upper(): s for s in Section.query.options(joinedload(Section.program)).all()
-            if s.program is not None}
+    return [l for l in loads if not sems.get(normalize_code(l.course_code)) or semester in sems[normalize_code(l.course_code)]]
 
 
 def offerings_for(ctx):
@@ -444,15 +439,17 @@ class Offerings:
     """Class schedules (teaching_loads) of the term, grouped by subject and section."""
 
     def __init__(self, term, semester):
+        from website import feature_flags
+        from website.faculty.scheduling import loads_in_semester, sections_by_label
         self.term = term
-        course_sems = _course_semesters()
-        labels = _sections_by_label()
-        self.by_key = {}         # code_key -> {section_id: [loads]}
-        for load in _loads_for_term(term):
+        labels = sections_by_label()
+        self.by_key = {}         # code_key -> {section_id: [loads]}, of EVERY program
+        loads = _loads_for_term(term)
+        # the same school year also holds the other semester's classes; 2026-12-H (CR-2): the scheduler's own
+        # term row decides, so a 1st-semester subject opened in the 2nd semester is offered
+        self.any_program = feature_flags.enabled('h2_offered_subjects')
+        for load in (loads_in_semester if self.any_program else _legacy_semester_filter)(loads, semester):
             key = normalize_code(load.course_code)
-            sems = course_sems.get(key)
-            if sems and semester not in sems:
-                continue   # the same school year also holds the other semester's classes
             sec = labels.get((load.section or '').strip().upper())
             if sec is None:
                 continue
@@ -475,7 +472,12 @@ class Offerings:
         return '; '.join(parts)
 
     def is_offered(self, code_key):
-        return bool(self.by_key.get(code_key))
+        if not self.any_program:
+            return bool(self.by_key.get(code_key))
+        return any(self.sections[sid].is_active for sid in self.by_key.get(code_key, {}))
+
+    def teachers(self, code_key, section_id):
+        return ', '.join(sorted({l.teacher.full_name for l in self.loads(code_key, section_id) if l.teacher is not None}))
 
 
 def find_conflicts(lines, offerings):
@@ -509,10 +511,29 @@ def valid_sections(ctx, offerings, cs):
     """Sections a curriculum subject can be taken in this term."""
     offered = offerings.sections_for(cs.code_key)
     if offered:
-        return [s for s in offered if s.is_active]
+        own = lambda s: (s.program_id != ctx.program.program_id, section_label(s))      # the student's own program first
+        return sorted((s for s in offered if s.is_active), key=own)
     # Not scheduled yet: any active section of the student's program for that subject's year level.
     yl = YEAR_LABELS.get(cs.year_level)
     return Section.query.filter_by(program_id=ctx.program.program_id, year_level=yl, is_active=True).order_by(Section.name).all()
+
+
+def seats_taken(term_id, exclude_form_id=None):
+    """{(section_id, code_key): students} on the term's registration forms: one query for the whole page. The same
+    count _section_usage() checks, with the section locked, when the subject is saved."""
+    return {(s, k): n for s, k, n in db.session.execute(text(
+        "SELECT l.section_id, l.code_key, COUNT(*) FROM registration_form_subjects l JOIN registration_forms f "
+        "ON f.id = l.registration_form_id WHERE f.academic_term_id = :t AND f.status <> 'cancelled' AND l.section_id IS NOT NULL "
+        "AND f.id <> :f GROUP BY l.section_id, l.code_key"), {'t': term_id, 'f': exclude_form_id or 0}).fetchall()}
+
+
+def section_choice(offerings, section, code_key, taken):
+    """One line of the section dropdown: 'BPA 1B · MON 8:00a-11:00a · J. Cruz · 32/40'."""
+    n, cap = taken.get((section.id, code_key), 0), int(section.max_students or 0)
+    parts = [section_label(section), offerings.schedule_text(code_key, section.id) or 'no schedule yet',
+             offerings.teachers(code_key, section.id), '%d/%d' % (n, cap) if cap else '%d' % n]
+    full = bool(cap and n >= cap)
+    return {'id': section.id, 'label': ' · '.join(p for p in parts if p) + (' (full)' if full else ''), 'full': full, 'seats': (n, cap)}
 
 
 # ---------------------------------------------------------------------------
@@ -1144,6 +1165,7 @@ def available_subjects(ctx, form):
     """Every curriculum subject not on the form, with its eligibility."""
     offerings = offerings_for(ctx)
     on_form = {l.code_key for l in form.lines}
+    taken = seats_taken(form.academic_term_id, form.id)
     rows = []
     for cs in ctx.subjects:
         if cs.code_key in on_form:
@@ -1152,8 +1174,10 @@ def available_subjects(ctx, form):
         status = 'blocked' if ev['errors'] else ('confirm' if ev['acks'] else 'eligible')
         h = ctx.history.get(cs.code_key)
         rows.append({'subject': cs, 'eval': ev, 'status': status, 'history': h,
-                     'sections': valid_sections(ctx, offerings, cs), 'offered': offerings.is_offered(cs.code_key),
+                     'sections': [section_choice(offerings, s, cs.code_key, taken) for s in valid_sections(ctx, offerings, cs)],
+                     'offered': offerings.is_offered(cs.code_key),
                      'back': term_order(cs.year_level, cs.semester) < term_order(form.year_level, form.semester)})
-    rows.sort(key=lambda r: (r['status'] == 'blocked', not r['back'], term_order(r['subject'].year_level, r['subject'].semester),
+    # 2026-12-H (CR-2): what can be taken this term comes first
+    rows.sort(key=lambda r: (r['status'] == 'blocked', offerings.any_program and not r['offered'], not r['back'], term_order(r['subject'].year_level, r['subject'].semester),
                              r['subject'].sort_order))
     return rows, offerings
