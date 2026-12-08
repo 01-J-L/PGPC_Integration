@@ -162,7 +162,7 @@ def _no_tuition_rates_leak(request):
 def _close_round_h_students(request):
     """2026-12-H: the new test files create hundreds of students. They are closed at the end of their file, so older tests
     that look for "their" student on page 1 of a staff list still find it."""
-    if not request.module.__name__.startswith('test_2026_12_h_'):
+    if not request.module.__name__.startswith(('test_2026_12_h_', 'test_2026_12_i_')):
         yield
         return
     d = DB()

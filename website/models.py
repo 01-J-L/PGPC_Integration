@@ -2528,3 +2528,56 @@ class ClassSubmission(db.Model):
     return_reason = db.Column(db.String(500))
 
     __table_args__ = (db.UniqueConstraint('academic_term_id', 'faculty_assignment_id', name='uq_class_submission'), _INNODB)
+
+
+# --- round 2026-12-I -------------------------------------------------------------------------------------------------
+
+class GradeEditAudit(db.Model):
+    """3.5a: one row per class-record row an administrator changed from Student Records: who, why, before -> after.
+    No foreign keys: the history stays readable whatever happens to the rows it is about. Never changed or deleted."""
+    __tablename__ = 'grade_edit_audit'
+
+    id = db.Column(db.Integer, primary_key=True)
+    grade_id = db.Column(db.Integer, nullable=False, index=True)
+    student_id = db.Column(db.Integer, nullable=False)
+    faculty_id = db.Column(db.Integer, nullable=False)
+    subject_id = db.Column(db.Integer, nullable=False)
+    academic_term_id = db.Column(db.Integer)
+    editor_id = db.Column(db.Integer)
+    editor_name = db.Column(db.String(150), nullable=False)
+    editor_role = db.Column(db.String(30))
+    class_status = db.Column(db.String(20))                             # draft / submitted / returned at that moment
+    cause = db.Column(db.String(20), nullable=False)                    # 'scores' = this student; 'perfect' = the class's perfect scores
+    reason = db.Column(db.String(500), nullable=False)
+    before_json = db.Column(db.Text, nullable=False)
+    after_json = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.Index('ix_grade_edit_audit_student', 'student_id', 'created_at'), _INNODB)
+
+
+class GradingFormulaOverride(db.Model):
+    """3.5b: one version of the grading formula of ONE teacher, from a term onward. definition NULL = the own formula ends and
+    the general one applies again. Never changed or deleted; the newest row whose term has come decides."""
+    __tablename__ = 'grading_formula_overrides'
+
+    id = db.Column(db.Integer, primary_key=True)
+    faculty_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    version_no = db.Column(db.Integer, nullable=False)                  # 1, 2, 3 ... of this teacher
+    effective_term_id = db.Column(db.Integer, db.ForeignKey('academic_terms.id', ondelete='RESTRICT'), nullable=False)
+    definition = db.Column(db.Text)
+    reason = db.Column(db.String(500), nullable=False)
+    created_by = db.Column(db.String(150), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.current_timestamp())
+
+    __table_args__ = (db.UniqueConstraint('faculty_id', 'version_no', name='uq_formula_override'), _INNODB)
+
+
+class SubmissionFormulaOverride(db.Model):
+    """3.5b: the teacher's own formula a class was submitted with (class_submissions.formula_id holds the general one)."""
+    __tablename__ = 'submission_formula_overrides'
+
+    class_submission_id = db.Column(db.Integer, db.ForeignKey('class_submissions.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    override_id = db.Column(db.Integer, db.ForeignKey('grading_formula_overrides.id', ondelete='RESTRICT'), nullable=False)
+
+    __table_args__ = (_INNODB,)

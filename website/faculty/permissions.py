@@ -19,7 +19,7 @@ A capability says what KIND of thing a role may do; `program_scope()` says for W
 A dean without a department, or a chair without a program, has an EMPTY scope (never "everything").
 """
 
-from flask import abort, flash, jsonify, redirect, request, url_for
+from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user
 
 TEACHER, CHAIR, DEAN, ADMIN, SUPER = 'faculty', 'program_chair', 'dean', 'admin', 'superadmin'
@@ -51,6 +51,7 @@ CAN = {
     'programs.manage': (ADMIN, SUPER, DEAN),       # + program scope
     'records.view': MANAGER_ROLES,                 # grade records and submission status, + program scope
     'grades.encode': TEACHING_ROLES,               # own classes only; never the admin
+    'grades.admin_edit': ADMIN_ROLES,              # correct a record from Student Records: reason and history (2026-12-I)
 }
 
 _BY_CAPABILITY = {
@@ -60,7 +61,7 @@ _BY_CAPABILITY = {
     'users.manage': ('user_management', 'pending_approvals', 'approve_faculty', 'delete_user', 'deactivate_user',
                      'reactivate_user', 'edit_user_role', 'grading_admin_approvals', 'grading_admin_faculty_records',
                      'grading_add_faculty', 'grading_delete_faculty'),
-    'system.manage': ('reset_time_slots', 'delete_time_slot'),
+    'system.manage': ('reset_time_slots', 'delete_time_slot', 'save_assignment_notice', 'save_import_policy'),
     'maintenance': ('grading_admin_maintenance', 'grading_delete_program'),
     'terms.view': ('system_settings', 'grading_settings'),
     'schedule.manage': ('scheduling', 'schedule_grid', 'section_schedule_grid', 'get_courses', 'get_sections',
@@ -77,6 +78,7 @@ _BY_CAPABILITY = {
                         'grading_add_subject', 'grading_delete_subject'),
     'records.view': ('grading_admin_dashboard', 'grading_student_records', 'grading_view_student_grades',
                      'grading_print_student_grades', 'grading_print_student_records', 'grade_class_record'),
+    'grades.admin_edit': ('grade_admin_edit',),
     'window.view': ('grade_submission',),            # every manager sees the own programs, a teacher the own classes
     'window.manage': ('grade_window_switch', 'grade_window_deadline', 'grade_window_extend', 'grade_return',
                       'grade_link_term'),
@@ -90,6 +92,7 @@ _BY_CAPABILITY = {
 }
 ENDPOINTS = {e: cap for cap, names in _BY_CAPABILITY.items() for e in names}
 PUBLIC_ENDPOINTS = ('grading_logout',)
+STRICT = ('grades.admin_edit',)                    # refused with a plain 403, not sent back to the dashboard
 
 
 def role_of(user=None):
@@ -188,6 +191,8 @@ def enforce():
     if cap is None or not can(cap):
         if name == 'dashboard':                    # an account that does not belong here: never a redirect loop
             return redirect(url_for('faculty_auth.logout'))
+        if cap in STRICT:
+            return render_template('faculty/forbidden.html', title='Not allowed'), 403
         return denied()
     return None
 

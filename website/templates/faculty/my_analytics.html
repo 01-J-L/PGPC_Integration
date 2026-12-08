@@ -14,67 +14,42 @@
                 <div class="p-4 border-b dark:border-gray-700">
                     <h2 class="text-lg font-semibold text-gray-800 dark:text-white">School Year: {{ school_year }}</h2>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-gray-200 dark:divide-gray-700">
+                <div class="grid grid-cols-1 {{ 'md:grid-cols-3' if semesters[3].classes else 'md:grid-cols-2' }} divide-y md:divide-y-0 md:divide-x divide-gray-200 dark:divide-gray-700">
                     
-                    <!-- 1st Semester Card -->
+                    {# Summer only when there was one #}
+                    {% for n, label in labels.items() if n != 3 or semesters[3].classes %}
                     <div class="p-6">
-                        <h3 class="font-medium text-gray-500 dark:text-gray-400">1st Semester</h3>
+                        <h3 class="font-medium text-gray-500 dark:text-gray-400">{{ label }}</h3>
                         <div class="mt-2 flex items-baseline space-x-2">
                             <!-- START: MODIFIED UNIT DISPLAY -->
-                            <span class="text-3xl font-bold text-primary dark:text-indigo-400">{{ semesters[1].units }}</span>
+                            <span class="text-3xl font-bold text-primary dark:text-indigo-400">{{ semesters[n].units }}</span>
                             <span class="text-gray-600 dark:text-gray-300">/ 30 Units</span>
                             <!-- END: MODIFIED UNIT DISPLAY -->
                         </div>
-                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">{{ semesters[1].classes }} classes</p>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">{{ semesters[n].classes }} classes</p>
                         
-                        {% set sem1_percentage = ([100, (semesters[1].units / 30) * 100]|min) %}
-                        {% if semesters[1].units > 30 %}
-                            {% set sem1_color = 'bg-red-500' %}
-                        {% elif sem1_percentage >= 90 %}
-                            {% set sem1_color = 'bg-yellow-500' %}
+                        {% set sem_percentage = ([100, (semesters[n].units / 30) * 100]|min) %}
+                        {% if semesters[n].units > 30 %}
+                            {% set sem_color = 'bg-red-500' %}
+                        {% elif sem_percentage >= 90 %}
+                            {% set sem_color = 'bg-yellow-500' %}
                         {% else %}
-                            {% set sem1_color = 'bg-green-500' %}
+                            {% set sem_color = 'bg-green-500' %}
                         {% endif %}
                         <div class="flex items-center">
                             <div class="w-full bg-gray-200 dark:bg-slate-600 rounded-full h-2.5">
-                                <div class="{{ sem1_color }} h-2.5 rounded-full" style="width: {{ sem1_percentage }}%"></div>
+                                <div class="{{ sem_color }} h-2.5 rounded-full" style="width: {{ sem_percentage }}%"></div>
                             </div>
-                            <span class="ml-2 text-xs font-medium">{{ "%.0f"|format(sem1_percentage) }}%</span>
+                            <span class="ml-2 text-xs font-medium">{{ "%.0f"|format(sem_percentage) }}%</span>
                         </div>
                     </div>
-
-                    <!-- 2nd Semester Card -->
-                    <div class="p-6">
-                        <h3 class="font-medium text-gray-500 dark:text-gray-400">2nd Semester</h3>
-                        <div class="mt-2 flex items-baseline space-x-2">
-                            <!-- START: MODIFIED UNIT DISPLAY -->
-                            <span class="text-3xl font-bold text-primary dark:text-indigo-400">{{ semesters[2].units }}</span>
-                            <span class="text-gray-600 dark:text-gray-300">/ 30 Units</span>
-                            <!-- END: MODIFIED UNIT DISPLAY -->
-                        </div>
-                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-3">{{ semesters[2].classes }} classes</p>
-
-                        {% set sem2_percentage = ([100, (semesters[2].units / 30) * 100]|min) %}
-                        {% if semesters[2].units > 30 %}
-                            {% set sem2_color = 'bg-red-500' %}
-                        {% elif sem2_percentage >= 90 %}
-                            {% set sem2_color = 'bg-yellow-500' %}
-                        {% else %}
-                            {% set sem2_color = 'bg-green-500' %}
-                        {% endif %}
-                        <div class="flex items-center">
-                            <div class="w-full bg-gray-200 dark:bg-slate-600 rounded-full h-2.5">
-                                <div class="{{ sem2_color }} h-2.5 rounded-full" style="width: {{ sem2_percentage }}%"></div>
-                            </div>
-                            <span class="ml-2 text-xs font-medium">{{ "%.0f"|format(sem2_percentage) }}%</span>
-                        </div>
-                    </div>
+                    {% endfor %}
                 </div>
                 <div class="bg-gray-50 dark:bg-slate-700/50 px-6 py-3">
                     <p class="text-sm font-semibold text-gray-700 dark:text-slate-300">
                         Total for S.Y. {{ school_year }}: 
-                        <span class="text-primary dark:text-indigo-400">{{ semesters[1].units + semesters[2].units }} Units</span> across 
-                        <span class="text-primary dark:text-indigo-400">{{ semesters[1].classes + semesters[2].classes }} Classes</span>
+                        <span class="text-primary dark:text-indigo-400">{{ semesters.values()|sum(attribute='units') }} Units</span> across 
+                        <span class="text-primary dark:text-indigo-400">{{ semesters.values()|sum(attribute='classes') }} Classes</span>
                     </p>
                 </div>
             </div>

@@ -182,9 +182,74 @@ def overview(cur, today=None):
     if active and faculty_key != order_key(active['year_name'], active['semester']):
         out['mismatch'] = '%s %s' % (SEMESTER_LABELS.get(semester_number(st.get('current_semester')), '(no semester)'),
                                      st.get('school_year') or '(no school year)')
+    out['inconsistent'] = inconsistencies(cur, terms)        # 2026-12-I (3.4)
     if auto and nxt and nxt['start_date'] - today <= timedelta(days=NOTICE_DAYS):
         out['notice'] = effects(cur, nxt['id'])
     return out
+
+
+def _history(value):
+    try:
+        rows = json.loads(value or '[]')
+        return [str(y) for y in rows if y] if isinstance(rows, list) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def inconsistencies(cur, terms=None):
+    """2026-12-I (3.4): every place that holds a copy of the term and does not agree with the active one ([] = all agree).
+    Only reads. `sync_faculty` (Academic Term page, or scripts/check_terms.py --repair) is the repair."""
+    terms = all_terms(cur) if terms is None else terms
+    active = [t for t in terms if t['is_active']]
+    st = _settings(cur, 'school_year', 'current_semester', 'semester_start_date', 'semester_end_date', 'school_year_history')
+    copy = order_key(st.get('school_year'), st.get('current_semester'))
+    name = lambda year, sem: '%s %s' % (SEMESTER_LABELS.get(semester_number(sem), '(no semester)'), year or '(no school year)')
+    out = []
+    if len(active) > 1:
+        out.append('More than one term is active: %s.' % ', '.join(term_label(t) for t in active))
+    if active:
+        want, what = active[0], 'Enrollment uses %s' % term_label(active[0])
+        if copy != order_key(want['year_name'], want['semester']):
+            out.append('%s, the faculty settings (school_year, current_semester) say %s.' % (what, name(st.get('school_year'), st.get('current_semester'))))
+    else:
+        want = next((t for t in terms if copy and order_key(t['year_name'], t['semester']) == copy), None)
+        what = 'The last term is %s' % (term_label(want) if want else name(st.get('school_year'), st.get('current_semester')))
+        if want is None:
+            if terms:
+                out.append('No term is active and the faculty settings say %s, which is not in the list of terms.'
+                           % name(st.get('school_year'), st.get('current_semester')))
+            return out
+    key = order_key(want['year_name'], want['semester'])
+    cur.execute("SELECT active_school_year, active_semester FROM grading_settings ORDER BY id")
+    for g in cur.fetchall():
+        if order_key(g['active_school_year'], g['active_semester']) != key:
+            out.append('%s, grading_settings says %s.' % (what, name(g['active_school_year'], g['active_semester'])))
+    years = _history(st.get('school_year_history'))
+    if years is None:
+        out.append('school_year_history cannot be read.')
+    elif want['year_name'].strip() not in years and len(json.dumps(years + [want['year_name']])) <= 255:
+        out.append('school_year_history does not have %s.' % want['year_name'].strip())
+    if copy == key and want.get('start_date') and want.get('end_date'):
+        dates = [(st.get(k) or '').strip() for k in ('semester_start_date', 'semester_end_date')]
+        if dates != [str(want['start_date']), str(want['end_date'])]:
+            out.append('The dates of %s are %s to %s, the faculty settings say %s to %s.'
+                       % (term_label(want), want['start_date'], want['end_date'], dates[0] or '(none)', dates[1] or '(none)'))
+    return out
+
+
+def realign(cur, actor_name, actor_role):
+    """Copy the active term (none active: the last one) to the faculty side again. Moves no student. The caller commits."""
+    cur.execute("SELECT id, is_active FROM academic_terms ORDER BY id FOR UPDATE")
+    target = next((r['id'] for r in cur.fetchall() if r['is_active']), None)
+    if target is None:
+        st = _settings(cur, 'school_year', 'current_semester')
+        copy = order_key(st.get('school_year'), st.get('current_semester'))
+        target = next((t['id'] for t in all_terms(cur) if copy and order_key(t['year_name'], t['semester']) == copy), None)
+    if target is None:
+        raise TermError('There is no active term and no last term to copy. Open a term first.')
+    t = sync_faculty(cur, target)
+    _audit(cur, 'term_align_faculty', actor_name, actor_role, {'term': term_label(t)}, target)
+    return t
 
 
 def effects(cur, term_id):
@@ -241,10 +306,7 @@ def sync_faculty(cur, term_id):
     complete = all(r.get('start_date') and r.get('end_date') for r in rows) and rows
     _set(cur, 'school_year_start', min(r['start_date'] for r in rows) if complete else None)
     _set(cur, 'school_year_end', max(r['end_date'] for r in rows) if complete else None)
-    try:
-        history = [str(y) for y in json.loads(_settings(cur, 'school_year_history').get('school_year_history') or '[]') if y]
-    except (TypeError, ValueError):
-        history = []
+    history = _history(_settings(cur, 'school_year_history').get('school_year_history')) or []
     if t['year_name'].strip() not in history:
         new = json.dumps(sorted(set(history) | {t['year_name'].strip()}, reverse=True))
         if len(new) <= 255:                                   # system_settings.setting_value

@@ -35,6 +35,15 @@ FLAGS = {
     'h7_automatic_term': ('0', 'H CR-7: the Automatic term change switch may be used'),
     'h8_grading_formula': ('1', 'H CR-8: the grading formula can be edited (version 1 = the old fixed formula)'),
     'h9_receipt_paper': ('1', 'H CR-9: receipts use the paper width and height from Receipt Settings'),
+    # 2026-12-I. ON: each one adds a screen or a check; nothing is sent, changed or recalculated until somebody uses it.
+    'i1_registered_account_edit': ('1', 'I 3.1: staff can edit a registered account that has no submitted form'),
+    'i2_sheet_like_screen': ('1', 'I 3.2: the Excel template and export look and calculate like the class record on the screen'),
+    'i2_template_integrity': ('1', 'I 3.3: an imported class record is checked: were the formulas or percentages changed?'),
+    'i3_faculty_term_follows_enrollment': ('1', 'I 3.4: the faculty side uses the active term of Enrollment and cannot change it'),
+    'i4_admin_grade_edit': ('1', 'I 3.5a: the administrator can correct the scores of a student from Student Records (reason and history)'),
+    'i5_faculty_formula_override': ('1', 'I 3.5b: a teacher can have an own grading formula (nobody has one until an administrator saves it)'),
+    'i6_assignment_notifications': ('1', 'I 3.6: the switch "Notify teachers about their loads" may be used (Faculty, System Settings)'),
+    'i7_roster_regular_first': ('1', 'I 3.7: class lists show the regular students first, then IRREGULAR'),
 }
 
 # key -> default

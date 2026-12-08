@@ -157,7 +157,7 @@ def test_next_year_starts_empty_and_the_old_scores_stay(app, dbx, g):
     assert rows(dbx, g)[:3] == old
     ex = g['tc'].get('/faculty/grades/grade_management/export/%d?term_id=%d' % (g['class'], g['t1']['id']))
     from openpyxl import load_workbook
-    assert load_workbook(io.BytesIO(ex.data)).active.cell(row=6, column=3).value == 80
+    assert load_workbook(io.BytesIO(ex.data)).active.cell(row=10, column=3).value == 80      # 2026-12-I: Q1 of the first student in the new layout
 
 
 def test_perfect_scores_belong_to_the_term(dbx, g):
@@ -338,21 +338,25 @@ def test_submitting_does_not_touch_the_registrar_grades(dbx, g):
 
 # --------------------------------------------------------------------------- Excel
 
-def test_export_import_round_trip(dbx, g):
+@pytest.mark.parametrize('layout', ['0', '1'])
+def test_export_import_round_trip(dbx, g, layout):
     save(g)
+    set_setting(dbx, 'i2_sheet_like_screen', layout)                            # 2026-12-I: the older layout (flag OFF) still works
+    names, first = (5, 6) if layout == '0' else (8, 10)
     from openpyxl import load_workbook
     data = g['tc'].get('/faculty/grades/grade_management/export/%d' % g['class']).data
     wb = load_workbook(io.BytesIO(data))
     ws = wb.active
-    col = [c.value for c in ws[5]].index('PRELIM EXAM') + 1
-    ws.cell(row=6, column=col).value = 100
-    ws.cell(row=7, column=col).value = 101                                      # above the perfect score: that cell is refused
-    ws.cell(row=9, column=2).value = 'Somebody Else'
+    col = [c.value for c in ws[names]].index('PRELIM EXAM') + 1
+    ws.cell(row=first, column=col).value = 100
+    ws.cell(row=first + 1, column=col).value = 101                                      # above the perfect score: that cell is refused
+    ws.cell(row=first + 3, column=2).value = 'Somebody Else'
     out = io.BytesIO()
     wb.save(out)
     g['tc'].post('/faculty/grades/grade_management/import/%d' % g['class'], data={'file': (io.BytesIO(out.getvalue()), 'x.xlsx')},
                  content_type='multipart/form-data')
     msg = flashes(g['tc'])
+    dbx.x("DELETE FROM system_settings WHERE setting_key='i2_sheet_like_screen'")
     assert 'imported grades for 3' in msg and 'exceeds max 100' in msg and 'not in this class list' in msg
     got = rows(dbx, g)
     assert got[0]['prelim_grade'] == round(16 + 18 + 8.5 + 50) and got[1]['prelim_grade'] == 82 and len(got) == 3

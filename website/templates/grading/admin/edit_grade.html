@@ -1,0 +1,55 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+{% set cls = found.cls %}
+{% set inp = 'w-16 min-h-[44px] px-1 text-center border border-gray-300 dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-gray-900 dark:text-white' %}
+<div class="space-y-5 max-w-6xl text-gray-800 dark:text-slate-200">
+    <div>
+        <a href="{{ url_for('faculty_main.grading_view_student_grades', student_id=student.applicant_id) }}" class="inline-flex items-center min-h-[44px] text-indigo-600 dark:text-indigo-400 text-sm">← {{ student.name }}</a>
+        <h1 class="text-2xl font-bold">Edit grades: {{ cls.subject.subject_code }}</h1>
+        <p class="text-sm text-gray-500 dark:text-slate-400">{{ student.name }} · {{ cls.section.program.program_code if cls.section.program }} {{ cls.section.name }} · {{ cls.faculty.full_name }} · {{ found.term.semester }} {{ found.term.year_name }} · {{ version.label }}</p>
+    </div>
+    {% if submitted or found.past %}
+    <div class="p-4 rounded-lg border border-amber-400 bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200 text-sm" id="locked-warning">
+        {% if submitted %}<p><strong>This class was submitted</strong> by {{ sub.submitted_by }} on {{ sub.submitted_at.strftime('%b %d, %Y %I:%M %p') }}. You are changing a final grade. The class stays submitted, with the formula it was submitted with.</p>{% endif %}
+        {% if found.past %}<p><strong>This is an earlier term.</strong> You are changing the history of {{ found.term.semester }} {{ found.term.year_name }}.</p>
+        {% if not cls.settings_saved %}<p>The perfect scores of that term were never stored; the ones below are today's. Check them before you save.</p>{% endif %}{% endif %}
+        <p>What students see is not released or changed by this.</p>
+    </div>
+    {% endif %}
+    <form method="POST" class="space-y-5" id="editGrade">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="seen" value="{{ seen }}">
+        {% for key, label, t in F.PERIODS %}
+        <section class="bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-4">
+            <h2 class="font-semibold mb-2">{{ label }}</h2>
+            <div class="overflow-x-auto"><table class="text-sm">
+                <thead><tr><th class="p-1"></th>{% for f in C.SCORE_FIELDS if f[0] == t %}<th class="p-1 font-medium whitespace-nowrap">{{ C.field_label(f).split(' ', 1)[1] }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                    <tr class="text-red-700 dark:text-red-400"><th class="p-1 text-left whitespace-nowrap">Perfect score (class)</th>{% for f in C.SCORE_FIELDS if f[0] == t %}{% set m = C.MAX_OF[f] %}<td class="p-1"><input type="number" min="0" max="1000" step="1" name="{{ max_name(m) }}" data-perfect data-was="{{ cls.maxes[m] or 0 }}" value="{{ value(max_name(m), cls.maxes[m] or 0) }}" aria-label="{{ C.field_label(f) }} perfect score" class="{{ inp }}"></td>{% endfor %}</tr>
+                    <tr><th class="p-1 text-left whitespace-nowrap">Score</th>{% for f in C.SCORE_FIELDS if f[0] == t %}<td class="p-1"><input type="number" min="0" step="any" name="{{ f }}" value="{{ value(f, found.grade[f]) }}" aria-label="{{ C.field_label(f) }}" class="{{ inp }}"></td>{% endfor %}</tr>
+                </tbody></table></div>
+        </section>
+        {% endfor %}
+        <section class="bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 p-4 text-sm space-y-3">
+            <p>Now: {% for k, l in E.RESULT_LABELS.items() %}{{ l }} <strong>{{ '%g'|format(found.grade[k]) if found.grade[k] is not none else '-' }}</strong>{{ ' · ' if not loop.last }}{% endfor %}. The system calculates the new results when you save.</p>
+            <label class="block">Reason (required)<input name="reason" required minlength="5" maxlength="500" value="{{ typed.reason or '' }}" class="mt-1 w-full min-h-[44px] px-3 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900"></label>
+            <label class="flex items-center gap-2 min-h-[44px]" id="classTick"><input type="checkbox" name="confirm_class" value="1" class="h-5 w-5"> I am changing a perfect score for the whole class; every student of it is recalculated.</label>
+            {% if submitted or found.past %}<label class="flex items-center gap-2 min-h-[44px]"><input type="checkbox" name="confirm_locked" value="1" required class="h-5 w-5"> I am authorized to change {{ 'a submitted grade' if submitted else 'a grade of an earlier term' }}.</label>{% endif %}
+            <div class="flex flex-wrap gap-3">
+                <button class="min-h-[44px] px-6 bg-indigo-600 text-white rounded-lg font-semibold">Save the correction</button>
+                <a href="{{ url_for('faculty_main.grading_view_student_grades', student_id=student.applicant_id) }}" class="min-h-[44px] inline-flex items-center px-6 border border-gray-300 dark:border-slate-600 rounded-lg">Cancel</a>
+            </div>
+        </section>
+    </form>
+</div>
+<script>
+(function () {
+    var form = document.getElementById('editGrade'), box = document.getElementById('classTick'), tick = box.querySelector('input');
+    function sync() {
+        var changed = Array.prototype.some.call(form.querySelectorAll('[data-perfect]'), function (i) { return (parseInt(i.value, 10) || 0) !== (parseInt(i.dataset.was, 10) || 0); });
+        box.style.display = changed ? '' : 'none'; tick.required = changed; if (!changed) tick.checked = false;
+    }
+    form.addEventListener('input', sync); sync();
+})();
+</script>
+{% endblock %}

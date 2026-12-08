@@ -59,7 +59,7 @@
                 <i class="ri-arrow-left-s-line mr-1"></i> Back to Section Hub
             </a>
             <h1 class="text-2xl font-bold text-gray-800 dark:text-white mt-2">{{ title }}</h1>
-            <p class="text-gray-600 dark:text-gray-400">{{ '1st Semester' if semester == 1 else '2nd Semester' }}</p>
+            <p class="text-gray-600 dark:text-gray-400">{{ semester|semester_name }}</p>
             {% if curriculum_versions %}
             <form method="GET"
                   action="{{ url_for('faculty_main.section_schedule_grid', program_id=program.id, section_name=section_name, semester=semester) }}"

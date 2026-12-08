@@ -1218,13 +1218,7 @@ def admin_align_faculty_term():
     if session.get('user_role') != 'admin': return redirect(url_for('auth.admin'))
 
     def work(terms, cur):
-        cur.execute("SELECT id, is_active FROM academic_terms ORDER BY id FOR UPDATE")
-        active = next((r['id'] for r in cur.fetchall() if r['is_active']), None)
-        if active is None:
-            raise terms.TermError('There is no active term.')
-        t = terms.sync_faculty(cur, active)
-        terms._audit(cur, 'term_align_faculty', *_term_actor(), {'term': terms.term_label(t)}, active)
-        return 'The faculty side now uses %s too.' % terms.term_label(t)
+        return 'The faculty side now uses %s too.' % terms.term_label(terms.realign(cur, *_term_actor()))
     return _term_setting(work)
 
 @auth.route('/student/initiate-enrollment', methods=['POST'])
@@ -4958,8 +4952,66 @@ def admin_registered_accounts():
         if conn:
             conn.close()
 
+    from website.admin_tools import registered_accounts as _accounts          # 2026-12-I (3.1): the Edit button
     return render_template('admin_registered_accounts.html', accounts=accounts, query=query,
-                           active_page='registered_accounts')
+                           active_page='registered_accounts', can_edit_accounts=_accounts.enabled(), account_stamp=_accounts.stamp)
+
+
+def _registered_account_action(work):
+    """2026-12-I (3.1): one staff change of an account without a form: check, save, go back to the same search."""
+    from website import db
+    from website.admin_tools import registered_accounts as accounts
+    from website.admin_tools.common import AdminToolError, current_actor
+    if session.get('user_role') not in ['admin', 'registrar']:
+        return redirect(url_for('auth.admin'))
+    back = redirect(url_for('auth.admin_registered_accounts', q=(request.form.get('q') or '').strip() or None))
+    if not accounts.enabled():
+        flash('Editing registered accounts is switched off (Feature Flags).', 'danger')
+        return back
+    db.session.rollback()                        # read the state NOW, not the snapshot of an earlier query
+    try:
+        work(accounts, current_actor(), db)
+    except AdminToolError as e:
+        db.session.rollback()
+        flash(' '.join(e.messages), 'danger')
+    except Exception:
+        db.session.rollback()
+        traceback.print_exc()
+        flash('The account could not be changed. Nothing was saved.', 'danger')
+    return back
+
+
+@auth.route('/admin/registered-accounts/<int:student_user_id>/edit', methods=['POST'])
+def admin_edit_registered_account(student_user_id):
+    def work(accounts, actor, db):
+        changes = accounts.edit(actor, student_user_id, request.form)
+        db.session.commit()
+        if changes:
+            flash('Account saved. ' + ' '.join('%s: %s \u2192 %s.' % c for c in changes), 'success')
+        else:
+            flash('No change to save.', 'info')
+    return _registered_account_action(work)
+
+
+@auth.route('/admin/registered-accounts/<int:student_user_id>/reset-link', methods=['POST'])
+def admin_reset_registered_account(student_user_id):
+    """Send the student the normal password reset link. Staff never see or type a password."""
+    def work(accounts, actor, db):
+        if not _is_email_trigger_enabled('email_trigger_forgot_password'):
+            flash('Password reset e-mails are switched off (Manage Content, System Notifications).', 'danger')
+            return
+        email, token = accounts.new_reset_token(actor, student_user_id)
+        wait = security.send_wait('reset-student', email)
+        if wait or not security.send_allowed('reset-student', email):
+            db.session.rollback()
+            flash(security.send_wait_message(wait) if wait else security.SEND_LOCKED_MESSAGE, 'danger')
+            return
+        db.session.commit()
+        if send_password_reset_email(email, token)[0]:
+            flash('A password reset link was sent to %s. It works for one hour.' % email, 'success')
+        else:
+            flash('The reset e-mail to %s could not be sent. Check the e-mail settings.' % email, 'danger')
+    return _registered_account_action(work)
 
 
 @auth.route('/admin/registered-accounts/<int:student_user_id>/delete', methods=['POST'])

@@ -243,6 +243,24 @@ Deployment: `docs/DEPLOY_2026-12_H.md`. Report: `docs/REPORT_2026-12_H.md`. Guid
 | Who arranged the sections? | `section_assignment_batches`, `_items`, `_snapshots`; `registration_form_changes` `section_transfer` |
 | Did the automatic term change run? | `journalctl -u pgpc-advance-term`; Academic Term page |
 
+## 10d. Round 2026-12-I - migrations 0039-0040
+
+Report and deployment steps: `docs/REPORT_2026-12_I.md`.
+
+| Migration | What it does |
+|---|---|
+| `0039_grade_edit_audit` | Who corrected a class record from Student Records, why, before and after. |
+| `0040_grading_formula_overrides` | Own grading formula of one teacher, and the one a class was submitted with. |
+
+| Question | Where to look |
+|---|---|
+| Who changed a grade from Student Records? | The student's grade page, Edit history; `grade_edit_audit`; `enrollment_audit_log` `grade_admin_edit` |
+| Who gave a teacher an own formula? | Grading Formula page, choose the teacher; `enrollment_audit_log` `grading_formula_teacher` |
+| Did a teacher import a manipulated file? | `enrollment_audit_log` `grade_import_check` |
+| Who edited a registered account? | `enrollment_audit_log` `account_edit`, `account_reset_link` |
+| Do the copies of the academic term agree? | `python scripts/check_terms.py` (`--repair` copies the active term again; moves no student) |
+| Run every test | `DB_NAME=pgpc_test python scripts/run_all_tests.py` |
+
 ## 11. 2026-11 audit, round 3 (no migration)
 
 - Copy the new code and restart. No database change.

@@ -49,6 +49,7 @@ PLAN = [
     ('section_assignment_batch_items', "applicant_id IN :a"),
     ('section_assignment_snapshots', "applicant_id IN :a"),                                       # 2026-12-H
     ('registration_forms', "id IN :f"),
+    ('grade_edit_audit', "student_id IN :a"),                                                     # 2026-12-I
     ('grades', "student_id IN :a"),
     ('form_drafts', "student_user_id IN :s OR applicant_id IN :a"),
     ('enrollment_returns', "student_user_id IN :s OR applicant_id IN :a"),

@@ -7,6 +7,10 @@ A formula is a plain dict of numbers (never code). Versions are rows of `grading
 (`V1`) is the formula that used to be written in the program, with Python's rounding, so no stored
 grade changes. A version applies from its term onward: the version of a term is the latest saved one
 whose starting term is not after it. A submitted class keeps the version it was submitted with.
+
+2026-12-I (3.5b): a teacher can have an OWN formula from a term onward (`grading_formula_overrides`). Order: own formula in
+force for the term -> general version of the term -> version 1. `for_term(term, faculty_id)` is the only place that decides,
+so every caller that knows the class passes the teacher.
 """
 
 import json
@@ -184,9 +188,14 @@ def normalized(f):
 class Version:
     """A stored version, or version 1 from the program when the table does not exist yet."""
 
-    def __init__(self, id, number, definition, effective_term_id=None, term=None, row=None):
+    def __init__(self, id, number, definition, effective_term_id=None, term=None, row=None, override_id=None, faculty_id=None):
         self.id, self.number, self.definition, self.effective_term_id, self.term, self.row = \
             id, number, definition, effective_term_id, term, row
+        self.override_id, self.faculty_id = override_id, faculty_id           # a teacher's own formula: id is None
+
+    @property
+    def label(self):
+        return 'formula version %d%s' % (self.number, ' of this teacher (set by the Administrator)' if self.override_id else '')
 
 
 BUILT_IN = Version(None, 1, V1)
@@ -216,11 +225,56 @@ def versions():
 def forget_versions():
     from flask import g
     g.pop('_grading_versions', None)
+    g.pop('_grading_overrides', None)
 
 
-def for_term(term):
-    """The version a draft class of this term uses (term: anything with year_name and semester, or None)."""
+OVERRIDES = '0040_grading_formula_overrides'
+OVERRIDE_FLAG = 'i5_faculty_formula_override'
+
+
+def overrides():
+    """{faculty_id: [Version, newest first]} of every own formula (definition None = it ended). One query; cached for the request.
+    Empty before migration 0040."""
+    from flask import g, has_app_context
+    from website.schema_guard import migration_applied
+    if has_app_context() and '_grading_overrides' in g:
+        return g._grading_overrides
+    out = {}
+    if migration_applied(OVERRIDES):
+        from website import db
+        from website.models import AcademicTerm, GradingFormulaOverride
+        for row, term in (db.session.query(GradingFormulaOverride, AcademicTerm)
+                          .join(AcademicTerm, AcademicTerm.id == GradingFormulaOverride.effective_term_id)
+                          .order_by(GradingFormulaOverride.id.desc())):
+            out.setdefault(row.faculty_id, []).append(Version(None, row.version_no, json.loads(row.definition) if row.definition else None,
+                                                              row.effective_term_id, term, row, row.id, row.faculty_id))
+    if has_app_context():
+        g._grading_overrides = out
+    return out
+
+
+def override_for(term, faculty_id):
+    """The own formula of this teacher in force for the term, or None (none, ended, or the feature is switched off)."""
+    from website import feature_flags
     from website.terms import order_key
+    rows = overrides().get(faculty_id) if faculty_id else None
+    key = order_key(term.year_name, term.semester) if rows and term is not None else None
+    if not key or not feature_flags.enabled(OVERRIDE_FLAG):
+        return None
+    for v in rows:                                                    # newest saved first, as for the general versions
+        start = order_key(v.term.year_name, v.term.semester)
+        if start and start <= key:
+            return v if v.definition is not None else None
+    return None
+
+
+def for_term(term, faculty_id=None):
+    """The version a draft class of this term uses (term: anything with year_name and semester, or None). With faculty_id: the
+    teacher's own formula first. Without: the general formula."""
+    from website.terms import order_key
+    own = override_for(term, faculty_id)
+    if own is not None:
+        return own
     key = order_key(term.year_name, term.semester) if term is not None else None
     for v in versions():                                              # newest saved first
         if v.effective_term_id is None:
@@ -233,3 +287,7 @@ def for_term(term):
 
 def by_id(version_id):
     return next((v for v in versions() if v.id == version_id), None)
+
+
+def override_by_id(override_id):
+    return next((v for rows in overrides().values() for v in rows if v.override_id == override_id), None)

@@ -46,7 +46,7 @@ class SubstitutionRequestForm(FlaskForm):
 
 class SystemSettingsForm(FlaskForm):
     # 1. Active term
-    current_semester = SelectField('Active Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester')], validators=[DataRequired()])
+    current_semester = SelectField('Active Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester'), ('3', 'Summer')], validators=[DataRequired()])
 
     # Semester Specific Dates
     sem_start_date = DateField('Semester Start', format='%Y-%m-%d', validators=[Optional()])
@@ -104,7 +104,7 @@ class SchoolYearAnalyticsForm(FlaskForm):
 class CreateSectionForm(FlaskForm):
     program = QuerySelectField('Select Program', query_factory=program_query, get_label='program_name', validators=[DataRequired()])
     section_name = StringField('New Section Name', validators=[DataRequired()], render_kw={"placeholder": "e.g., 1C"})
-    semester = SelectField('Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester')], validators=[DataRequired()])
+    semester = SelectField('Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester'), ('3', 'Summer')], validators=[DataRequired()])
     submit = SubmitField('Create Section')
 
 class DeleteSectionForm(FlaskForm):
@@ -136,7 +136,7 @@ class EditScheduleForm(FlaskForm):
 
 class CourseForm(FlaskForm):
     year = IntegerField('Year', validators=[DataRequired()])
-    semester = SelectField('Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester')], validators=[DataRequired()])
+    semester = SelectField('Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester'), ('3', 'Summer')], validators=[DataRequired()])
     course_code = StringField('Course Code', validators=[DataRequired(), Length(max=20)])
     course_description = StringField('Course Description', validators=[DataRequired(), Length(max=200)])
     units = IntegerField('Units', validators=[DataRequired()])

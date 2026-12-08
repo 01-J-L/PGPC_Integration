@@ -8,6 +8,7 @@
         <thead class="text-left text-xs uppercase text-gray-500"><tr><th class="p-2">Student</th><th class="p-2">Prelim</th><th class="p-2">Midterm</th><th class="p-2">Standing</th><th class="p-2">Finals</th><th class="p-2">Final</th><th class="p-2">Grade</th></tr></thead>
         <tbody class="divide-y divide-gray-200 dark:divide-slate-700">
         {% for s in students %}{% set g = recs.get(s.applicant_id) %}
+        {% if students.label_before(s) %}<tr data-irregular-label class="bg-amber-100 dark:bg-amber-900 font-bold"><td colspan="7" class="p-2">IRREGULAR</td></tr>{% endif %}
         <tr><td class="p-2">{{ s.name }}</td>{% for f in ('prelim_grade', 'midterm_grade', 'midterm_standing', 'final_term_grade', 'final_grade') %}<td class="p-2">{{ g[f]|int if g and g[f] is not none else '-' }}</td>{% endfor %}
             <td class="p-2 font-semibold {{ 'text-red-600' if g and g.final_grade_point and g.final_grade_point > 3 }}">{{ '%.2f'|format(g.final_grade_point) if g and g.final_grade_point else '-' }}</td></tr>
         {% else %}<tr><td colspan="7" class="p-6 text-center text-gray-500">No student in this class.</td></tr>{% endfor %}

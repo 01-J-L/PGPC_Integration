@@ -27,7 +27,7 @@
         </a>
         <h1 class="text-2xl font-bold text-gray-800 dark:text-white mt-2">
             Scheduling for: {{ faculty.full_name }} 
-            <span class="text-lg font-medium text-gray-500 dark:text-gray-400">({% if semester == 1 %}1st Semester{% else %}2nd Semester{% endif %})</span>
+            <span class="text-lg font-medium text-gray-500 dark:text-gray-400">({{ semester|semester_name }})</span>
         </h1>
     </div>
 

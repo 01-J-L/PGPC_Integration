@@ -48,6 +48,7 @@
                                 <th class="px-4 py-3">Faculty Name</th>
                                 <th class="px-4 py-3 text-center">1st Sem Units</th>
                                 <th class="px-4 py-3 text-center">2nd Sem Units</th>
+                                <th class="px-4 py-3 text-center">Summer Units</th>
                                 <th class="px-4 py-3 text-center">Total Units</th>
                                 <th class="px-4 py-3">Peak Load Status</th>
                             </tr>
@@ -58,6 +59,7 @@
                                 <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white">{{ name }}</td>
                                 <td class="px-4 py-3 text-sm text-center text-gray-600 dark:text-slate-300">{{ data.sem1 }}</td>
                                 <td class="px-4 py-3 text-sm text-center text-gray-600 dark:text-slate-300">{{ data.sem2 }}</td>
+                                <td class="px-4 py-3 text-sm text-center text-gray-600 dark:text-slate-300">{{ data.sem3 }}</td>
                                 <td class="px-4 py-3 text-sm text-center font-bold text-gray-800 dark:text-white">{{ data.total }}</td>
                                 <td class="px-4 py-3">
                                     <div class="flex items-center">
@@ -69,7 +71,7 @@
                                 </td>
                             </tr>
                             {% else %}
-                            <tr><td colspan="5" class="text-center py-4 text-gray-500 dark:text-gray-400">No workload data found for this school year.</td></tr>
+                            <tr><td colspan="6" class="text-center py-4 text-gray-500 dark:text-gray-400">No workload data found for this school year.</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>

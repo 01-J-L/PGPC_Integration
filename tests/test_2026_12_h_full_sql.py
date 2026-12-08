@@ -27,10 +27,11 @@ def test_full_sql_needs_no_migration_and_has_every_table():
         assert pending(conn) == []
         fresh = _schema(name)
         assert set(db.metadata.tables) <= set(fresh)
-        # the tables of this round are identical to what migrations 0033-0038 made in the test database
+        # the tables of this round are identical to what migrations 0033-0040 made in the test database
         migrated = _schema(DB_NAME)
         for t in ('status_snapshots', 'academic_term_dates', 'grade_terms', 'class_term_settings', 'grading_formulas', 'grade_windows',
-                  'grade_extensions', 'class_submissions', 'section_assignment_snapshots'):
+                  'grade_extensions', 'class_submissions', 'section_assignment_snapshots', 'grade_edit_audit', 'grading_formula_overrides',
+                  'submission_formula_overrides'):
             assert fresh[t] == migrated[t], t
     finally:
         cur = conn.cursor()

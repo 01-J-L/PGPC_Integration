@@ -53,7 +53,7 @@
     <div class="info-box">
         <div class="info-row">
             <div><span class="label">Name:</span> <span class="val">{{ current_user.name }}</span></div>
-            <div><span class="label">Sem/Year:</span> <span class="val">1st Sem / 2024-2025</span></div>
+            <div><span class="label">Sem/Year:</span> <span class="val">{{ assignment.term.semester ~ ' / ' ~ assignment.term.year_name if assignment.term }}</span></div>
         </div>
         <div class="info-row">
             <div><span class="label">Course/Section:</span> <span class="val">{{ assignment.section.program.code }} {{ assignment.section.name }}</span></div>
@@ -73,6 +73,7 @@
                     <th width="50">GRADE POINT</th>
                 </tr>
                 {% for s in students[:split_idx] %}
+                {% if s.irregular_label %}<tr data-irregular-label><td colspan="4" class="name-col" style="font-weight: bold;">IRREGULAR</td></tr>{% endif %}
                 <tr>
                     <td>{{ loop.index }}</td>
                     <td class="name-col">{{ s.name }}</td>
@@ -95,6 +96,7 @@
                     <th width="50">GRADE POINT</th>
                 </tr>
                 {% for s in students[split_idx:] %}
+                {% if s.irregular_label %}<tr data-irregular-label><td colspan="4" class="name-col" style="font-weight: bold;">IRREGULAR</td></tr>{% endif %}
                 <tr>
                     <td>{{ loop.index + split_idx }}</td>
                     <td class="name-col">{{ s.name }}</td>

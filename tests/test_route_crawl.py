@@ -104,7 +104,7 @@ def seeded(app):
         'student_user_id': st['student_user_id'], 'program_id': pid, 'subject_id': sid, 'section_id': sec,
         'term_id': term['id'], 'payment_id': pay, 'user_id': dean, 'room_id': room, 'semester': 1,
         'section_name': '1A', 'year': '1st Year', 'id': 1, 'export_type': 'all', 'doc_type': 'card',
-        'filename': 'none.pdf', 'token': 'bad-token', 'batch_id': batch, 'version_id': ver, 'form_id': form, 'assignment_id': 1, 'report_type': 'prelim',
+        'filename': 'none.pdf', 'token': 'bad-token', 'batch_id': batch, 'version_id': ver, 'form_id': form, 'assignment_id': 1, 'report_type': 'prelim', 'grade_id': 1,
     }
     yield {'values': values, 'student_user_id': st['student_user_id'], 'dean': dean, 'super': sup}
     dbx.close()

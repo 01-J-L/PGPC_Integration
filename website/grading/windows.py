@@ -107,12 +107,40 @@ def submission(cls, lock=False):
 
 
 def version_of(cls, sub=None):
-    """The formula version of a class: the one it was submitted with, else the one of its term."""
+    """The formula version of a class: the one it was submitted with, else the teacher's own one, else the one of its term."""
     if sub is not None and sub.status == SUBMITTED and sub.formula_id:
-        v = F.by_id(sub.formula_id)
+        v = submitted_version(sub.id, sub.formula_id)
         if v is not None:
             return v
-    return F.for_term(cls.term)
+    return F.for_term(cls.term, cls.key[0])
+
+
+def submitted_version(submission_id, formula_id):
+    own = submitted_overrides([submission_id]).get(submission_id)
+    return (F.override_by_id(own) if own else None) or F.by_id(formula_id)
+
+
+def submitted_overrides(submission_ids):
+    """{class_submissions.id: override id} of classes submitted with a teacher's own formula (3.5b)."""
+    if not submission_ids or not F.overrides():                      # nobody ever had one: no query
+        return {}
+    from website.models import SubmissionFormulaOverride as L
+    return dict(db.session.query(L.class_submission_id, L.override_id).filter(L.class_submission_id.in_(list(submission_ids))).all())
+
+
+def _remember_override(sub, version):
+    """The link between a submission and the own formula it used; gone again when the class is submitted with the general one."""
+    from website.models import SubmissionFormulaOverride as L
+    if not F.overrides():
+        return
+    row = db.session.get(L, sub.id)
+    if version.override_id is None:
+        if row is not None:
+            db.session.delete(row)
+    elif row is None:
+        db.session.add(L(class_submission_id=sub.id, override_id=version.override_id))
+    else:
+        row.override_id = version.override_id
 
 
 def check_editable(cls):
@@ -126,16 +154,18 @@ def check_editable(cls):
 
 def summary(cls, students, recs):
     """What the teacher confirms: students without a score in a part that has a perfect score, and failing students."""
+    irregular = getattr(students, 'irregular_ids', ())
     wanted = [(f, C.field_label(f)) for f in C.SCORE_FIELDS if (cls.maxes.get(C.MAX_OF[f]) or 0) > 0]
     missing, failing = [], []
     for s in students:
         g = recs.get(s.applicant_id)
         gaps = [label for f, label in wanted if g is None or not (getattr(g, f) or 0)]
         if gaps:
-            missing.append({'student': s, 'fields': gaps, 'all': len(gaps) == len(wanted)})
+            missing.append({'student': s, 'fields': gaps, 'all': len(gaps) == len(wanted), 'irregular': s.applicant_id in irregular})
         point = g.final_grade_point if g is not None else None
         if point is None or point > F.PASSING:
-            failing.append({'student': s, 'point': point, 'score': g.final_grade if g is not None else None})
+            failing.append({'student': s, 'point': point, 'score': g.final_grade if g is not None else None,
+                            'irregular': s.applicant_id in irregular})
     return {'missing': missing, 'failing': failing, 'total': len(students), 'parts': len(wanted)}
 
 
@@ -165,18 +195,19 @@ def submit(actor, cls):
         raise WindowError('This class has no student.')
     if not any(C.has_score(recs.get(s.applicant_id)) for s in students):
         raise WindowError('No score has been encoded in this class yet.')
-    version = F.for_term(cls.term)
+    version = F.for_term(cls.term, cls.key[0])
     C.ensure_rows(cls, [s.applicant_id for s in students], recs)      # a student without any score is submitted as 5.00
     C.recalc(cls, [recs[s.applicant_id] for s in students], version)
     if not cls.settings_saved:
         C.save_maxes(cls, cls.maxes, actor.name)
     before = sub.status
-    sub.status, sub.submitted_at, sub.submitted_by, sub.formula_id = SUBMITTED, at, actor.name, version.id
+    sub.status, sub.submitted_at, sub.submitted_by, sub.formula_id = SUBMITTED, at, actor.name, version.id or F.for_term(cls.term).id
+    _remember_override(sub, version)
     sub.on_extension, sub.submit_count = d['extended'] and at > window(cls.term.id).deadline, (sub.submit_count or 0) + 1
     info = summary(cls, students, recs)
     audit('grades_submit', actor, {'class': cls.label, 'assignment_id': cls.assignment.id, 'before': before, 'after': SUBMITTED,
                                    'students': info['total'], 'missing': len(info['missing']), 'failing': len(info['failing']),
-                                   'formula_version': version.number, 'on_extension': bool(sub.on_extension)}, term_id=cls.term.id)
+                                   'formula_version': version.number, 'own_formula': bool(version.override_id), 'on_extension': bool(sub.on_extension)}, term_id=cls.term.id)
     db.session.flush()
     return sub
 
@@ -322,6 +353,13 @@ def unsubmitted_count(cur, term_id):
 # a new formula version
 # ---------------------------------------------------------------------------
 
+def _concerned(classes, term, faculty_id):
+    """The classes a formula change is about: those of the teacher, or (general formula) of everybody without an own formula."""
+    if faculty_id is not None:
+        return [c for c in classes if c.key[0] == faculty_id]
+    return [c for c in classes if F.override_for(term, c.key[0]) is None]
+
+
 def draft_classes(term, lock=False):
     """Classes of the term that are not submitted and have at least one linked score row."""
     from website.models import FacultyAssignment, GradeTerm
@@ -337,9 +375,9 @@ def draft_classes(term, lock=False):
     return C.wrap(rows, term)
 
 
-def formula_impact(term, definition):
+def formula_impact(term, definition, faculty_id=None):
     """(classes, students) of the term whose stored draft results would change with `definition`. Changes nothing."""
-    cls = draft_classes(term)
+    cls = _concerned(draft_classes(term), term, faculty_id)
     recs = C.records(cls, term)
     n_classes = n_students = 0
     for c in cls:
@@ -349,18 +387,66 @@ def formula_impact(term, definition):
     return n_classes, n_students
 
 
-def save_formula(actor, definition, effective_term, reason, current):
-    """New version from `effective_term` onward. Draft classes of the current term are recalculated when the version
-    applies to it; submitted classes are never touched. Caller commits."""
-    from website.models import GradingFormula
+def _check_start(effective_term, current):
     from website.terms import order_key
-    reason = _reason(reason)
     if effective_term is None:
         raise WindowError('Choose the term the new formula starts from.')
     start = order_key(effective_term.year_name, effective_term.semester)
     cur_key = order_key(current.year_name, current.semester) if current is not None else None
     if start is None or (cur_key and start < cur_key):
         raise WindowError('The formula can start from the current term or a later one, not from a past term.')
+
+
+def teachers():
+    """Who can have an own formula."""
+    from website.faculty import permissions as P
+    from website.models import User
+    return User.query.filter(User.role.in_(P.TEACHING_ROLES), User.system == 'faculty')
+
+
+def save_override(actor, faculty_id, definition, effective_term, reason, current):
+    """3.5b: the own formula of one teacher from `effective_term` onward; definition None = back to the general formula.
+    Only draft classes of that teacher in the current term are recalculated; submitted ones keep their version. Caller commits."""
+    from website.models import GradingFormulaOverride, User
+    reason = _reason(reason)
+    _check_start(effective_term, current)
+    teacher = teachers().filter(User.id == faculty_id).with_for_update().populate_existing().first()      # one save per teacher at a time
+    if teacher is None:
+        raise WindowError('Choose a teacher.')
+    F.forget_versions()
+    before = F.for_term(effective_term, faculty_id)
+    if definition is None and before.override_id is None:
+        raise WindowError('%s has no own formula in that term.' % teacher.full_name)
+    if definition is not None and F.same(before.definition, definition):
+        raise WindowError('Nothing changed: this is already the formula of %s in that term.' % teacher.full_name)
+    last = GradingFormulaOverride.query.filter_by(faculty_id=faculty_id).order_by(GradingFormulaOverride.version_no.desc()).first()
+    was = F.for_term(current, faculty_id) if current is not None else None
+    row = GradingFormulaOverride(faculty_id=faculty_id, version_no=(last.version_no if last else 0) + 1, effective_term_id=effective_term.id,
+                                 definition=json.dumps(F.normalized(definition)) if definition is not None else None, reason=reason,
+                                 created_by=actor.name, created_at=datetime.now())
+    db.session.add(row)
+    db.session.flush()
+    F.forget_versions()
+    changed, now_ = 0, F.for_term(current, faculty_id) if current is not None else None
+    if was is not None and (was.id, was.override_id) != (now_.id, now_.override_id):
+        cls = _concerned(draft_classes(current, lock=True), current, faculty_id)
+        recs = C.records(cls, current, lock=True)
+        for c in cls:
+            changed += C.recalc(c, recs[c.key].values(), now_)
+    audit('grading_formula_teacher', actor, {
+        'teacher': teacher.full_name, 'user_id': faculty_id, 'version': row.version_no, 'removed': definition is None,
+        'from_term': '%s %s' % (effective_term.year_name, effective_term.semester), 'before': before.definition,
+        'after': definition if definition is not None else F.for_term(effective_term).definition, 'reason': reason,
+        'drafts_recalculated': changed}, term_id=effective_term.id)
+    return row, changed, teacher
+
+
+def save_formula(actor, definition, effective_term, reason, current):
+    """New version from `effective_term` onward. Draft classes of the current term are recalculated when the version
+    applies to it; submitted classes are never touched. Caller commits."""
+    from website.models import GradingFormula
+    reason = _reason(reason)
+    _check_start(effective_term, current)
     last = GradingFormula.query.order_by(GradingFormula.id.desc()).with_for_update().first()
     F.forget_versions()
     before = F.for_term(effective_term)
@@ -373,7 +459,7 @@ def save_formula(actor, definition, effective_term, reason, current):
     F.forget_versions()
     changed = 0
     if current is not None and F.for_term(current).id == row.id:
-        cls = draft_classes(current, lock=True)
+        cls = _concerned(draft_classes(current, lock=True), current, None)
         recs = C.records(cls, current, lock=True)
         for c in cls:
             changed += C.recalc(c, recs[c.key].values(), F.by_id(row.id))

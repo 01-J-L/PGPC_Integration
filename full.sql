@@ -3,7 +3,7 @@
 --  Padre Garcia Polytechnic College: Admission + Faculty + Grading +
 --  Accounting, all in ONE database.
 --
---  Generated from website/models.py (109 tables, migrations up to 0038). Safe to re-run:
+--  Generated from website/models.py (112 tables, migrations up to 0040). Safe to re-run:
 --  every table uses CREATE TABLE IF NOT EXISTS and the seed data uses
 --  ON DUPLICATE KEY UPDATE / WHERE NOT EXISTS.
 --
@@ -1594,7 +1594,7 @@ CREATE TABLE IF NOT EXISTS auth_throttle (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
---  Tables of migrations 0012 - 0038 (2026-11 / 2026-12 rounds, round H included)
+--  Tables of migrations 0012 - 0040 (2026-11 / 2026-12 rounds, round I included)
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `academic_term_dates` (
   `academic_term_id` int(11) NOT NULL,
@@ -2135,6 +2135,54 @@ CREATE TABLE IF NOT EXISTS `tuition_unit_rates` (
   CONSTRAINT `ck_tuition_rate_positive` CHECK (`rate_per_unit` > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 2026-12-I
+CREATE TABLE IF NOT EXISTS `grade_edit_audit` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `grade_id` int NOT NULL,
+  `student_id` int NOT NULL,
+  `faculty_id` int NOT NULL,
+  `subject_id` int NOT NULL,
+  `academic_term_id` int DEFAULT NULL,
+  `editor_id` int DEFAULT NULL,
+  `editor_name` varchar(150) NOT NULL,
+  `editor_role` varchar(30) DEFAULT NULL,
+  `class_status` varchar(20) DEFAULT NULL,
+  `cause` varchar(20) NOT NULL,
+  `reason` varchar(500) NOT NULL,
+  `before_json` text NOT NULL,
+  `after_json` text NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `ix_grade_edit_audit_student` (`student_id`,`created_at`),
+  KEY `ix_grade_edit_audit_grade_id` (`grade_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `grading_formula_overrides` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `faculty_id` int NOT NULL,
+  `version_no` int NOT NULL,
+  `effective_term_id` int NOT NULL,
+  `definition` text,
+  `reason` varchar(500) NOT NULL,
+  `created_by` varchar(150) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_formula_override` (`faculty_id`,`version_no`),
+  KEY `effective_term_id` (`effective_term_id`),
+  KEY `ix_grading_formula_overrides_faculty_id` (`faculty_id`),
+  CONSTRAINT `grading_formula_overrides_ibfk_1` FOREIGN KEY (`faculty_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `grading_formula_overrides_ibfk_2` FOREIGN KEY (`effective_term_id`) REFERENCES `academic_terms` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `submission_formula_overrides` (
+  `class_submission_id` int NOT NULL,
+  `override_id` int NOT NULL,
+  PRIMARY KEY (`class_submission_id`),
+  KEY `override_id` (`override_id`),
+  CONSTRAINT `submission_formula_overrides_ibfk_1` FOREIGN KEY (`class_submission_id`) REFERENCES `class_submissions` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `submission_formula_overrides_ibfk_2` FOREIGN KEY (`override_id`) REFERENCES `grading_formula_overrides` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2182,7 +2230,9 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0035_grade_terms', 'built into full.sql', NOW()),
   ('0036_grading_formulas', 'built into full.sql', NOW()),
   ('0037_grade_submission', 'built into full.sql', NOW()),
-  ('0038_section_assignment_snapshots', 'built into full.sql', NOW());
+  ('0038_section_assignment_snapshots', 'built into full.sql', NOW()),
+  ('0039_grade_edit_audit', 'built into full.sql', NOW()),
+  ('0040_grading_formula_overrides', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 

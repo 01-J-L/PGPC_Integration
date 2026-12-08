@@ -20,6 +20,9 @@
     input[type="number"]:focus { outline: 2px solid #2563eb; background: white; }
     input[type="number"]::-webkit-outer-spin-button, input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     .sticky-col { position: sticky; left: 0; background: white; z-index: 20; border-right: 2px solid #4b5563; width: 220px; min-width: 220px; text-align: left; padding-left: 12px; font-weight: 600; color: #111827; box-shadow: 4px 0 6px -2px rgba(0,0,0,0.1); }
+    .grade-table tr.irregular-label td { background-color: #fef3c7; color: #78350f; font-weight: 800; letter-spacing: .08em; text-align: left; }
+    .grade-table tr.irregular-label span { position: sticky; left: 12px; }
+    .dark .grade-table tr.irregular-label td { background-color: #78350f; color: #fef3c7; }
     .grade-pass { color: #059669; }
     .grade-fail { color: #dc2626; font-weight: 800; }
     thead tr th { position: relative; z-index: 10; }
@@ -336,6 +339,7 @@
                     {% set f_eq_e = (((g.f_exam or 0) / f_max_e_val * 100))|round|int if (g and f_max_e_val > 0) else 0 %}
                     
 
+                    {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="64" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
                     <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
                         <input type="hidden" name="student_id" value="{{ student.id }}">
                         <td class="sticky-col">{{ student.name }}</td>
@@ -409,7 +413,7 @@
                         <td class="col-green font-bold {{ 'grade-fail' if g and g.final_grade_point is not none and g.final_grade_point > 3.0 else 'grade-pass' }}">
                             {{ "%.2f"|format(g.final_grade_point) if g and g.final_grade_point else '' }}
                         </td>
-                        <td>1</td>
+                        <td>{{ rank.get(student.id, '') }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -443,7 +447,8 @@
                 <p class="text-sm text-gray-600 dark:text-slate-400">
                     Upload an <strong>.xlsx</strong> file using the template layout.
                     Students are matched by <strong>Student ID</strong>, or by <strong>Student Name</strong> when the ID is blank.
-                    Only the score columns are imported; grades are recalculated automatically.
+                    Only the scores and the perfect scores are imported; grades are recalculated automatically.
+                    Quiz 4–5 and Activity 4–5 may be used: give them a perfect score first. Do not change the percentages or the calculated cells.
                 </p>
                 <a href="{{ url_for('faculty_main.grading_grades_template', assignment_id=selected_assignment.id) }}" class="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">
                     📄 Download the blank template for this class
@@ -591,6 +596,13 @@
 
     document.addEventListener('DOMContentLoaded', function() {
         syncScoreLimits();
+        // 2026-12-I (3.2): an added quiz / activity that is in use is shown when the page opens, as in the Excel file
+        ['col-q4', 'col-q5', 'col-a4', 'col-a5'].forEach(function(name, i, all) {
+            var used = function(n) {
+                return Array.prototype.some.call(document.querySelectorAll('td.' + n + ' input'), function(inp) { return inp.value !== '' && inp.value !== '0'; });
+            };
+            if (document.querySelector('.' + name) && (used(name) || (i % 2 === 0 && used(all[i + 1])))) showElements(name, 1);
+        });
         document.querySelectorAll('input[name^="p_max_"], input[name^="m_max_"], input[name^="f_max_"]').forEach(function(inp) {
             inp.addEventListener('input', syncScoreLimits);
         });

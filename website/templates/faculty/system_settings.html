@@ -4,7 +4,7 @@
     <div class="max-w-5xl">
         <div class="mb-6">
             <h1 class="text-2xl font-bold text-gray-800 dark:text-white">System Settings</h1>
-            <p class="text-gray-600 dark:text-gray-400">Set the school year and semester that the whole faculty system uses.</p>
+            <p class="text-gray-600 dark:text-gray-400">{{ 'The school year and semester come from Enrollment. Other faculty settings are below.' if follows else 'Set the school year and semester that the whole faculty system uses.' }}</p>
         </div>
 
         <!-- CURRENT TERM SUMMARY -->
@@ -13,7 +13,7 @@
             <div class="flex flex-wrap items-start justify-between gap-4">
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                        Current academic term
+                        Current academic term{{ ' (set in Enrollment)' if follows }}
                     </p>
                     <h2 class="text-2xl font-bold text-gray-800 dark:text-white mt-1">
                         {{ current_sy }}
@@ -44,14 +44,14 @@
                                  bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300
                              {% endif %}">
                     <span class="w-1.5 h-1.5 rounded-full {% if term_ended %}bg-red-500{% else %}bg-green-500{% endif %}"></span>
-                    {{ 'Ended' if term_ended else 'Active' }}
+                    {{ 'Ended' if term_ended else 'Active' if active or not follows else 'Enrollment closed' }}
                 </span>
             </div>
 
             {% if term_ended %}
             <div class="mt-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300">
                 <p class="font-semibold">{{ term_ended_message }} Scheduling is locked.</p>
-                <p class="mt-1">Set dates below that include today, then save. Scheduling unlocks immediately.</p>
+                <p class="mt-1">{% if follows %}Correct the dates of this term, or open the next one, in Enrollment → Academic Term. Scheduling unlocks immediately.{% else %}Set dates below that include today, then save. Scheduling unlocks immediately.{% endif %}</p>
             </div>
             {% else %}
             <p class="mt-4 text-sm text-green-700 dark:text-green-400">
@@ -66,10 +66,17 @@
             <p><strong>Term change: {{ 'Automatic' if ov.auto else 'Manual' }}.</strong>
             {% if ov.auto and ov.next %}Next change: {{ ov.next.semester }} {{ ov.next.year_name }} on {{ ov.next.start_date.strftime('%B %d, %Y') }}.{% endif %}
             {% if ov.changes %}Last change by {{ ov.changes[0].performed_by }} on {{ ov.changes[0].performed_at.strftime('%b %d, %Y %I:%M %p') }}.{% endif %}</p>
-            {% if ov.mismatch %}<p class="mt-2 text-amber-700 dark:text-amber-400">The enrollment side uses {{ ov.active.semester }} {{ ov.active.year_name }}; this side uses {{ ov.mismatch }}. The administrator can correct this in Enrollment → Academic Term.</p>{% endif %}
+            {% if ov.inconsistent and faculty_can('terms.manage') %}<div class="mt-2 text-amber-700 dark:text-amber-400" id="term-inconsistent"><strong>The copies of the term do not agree:</strong>
+            <ul class="list-disc pl-5">{% for x in ov.inconsistent %}<li>{{ x }}</li>{% endfor %}</ul>Repair: Enrollment → Academic Term, “Use this term on the faculty side”.</div>{% endif %}
             {% if ov.notice and faculty_can('terms.manage') %}<p class="mt-2 text-blue-700 dark:text-blue-300">Within 7 days: {{ ov.notice.moves }} Enrolled student(s) will move, {{ ov.notice.enrolling }} are still Enrolling{% if ov.notice.unsubmitted is not none %}, {{ ov.notice.unsubmitted }} class(es) have no submitted grades{% endif %}.</p>{% endif %}
         </div>
-        {% if confirm %}
+        {% if follows %}
+        <div class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 text-sm text-gray-700 dark:text-slate-300" id="term-readonly">
+            <p>The term and its dates are changed in <strong>Enrollment → Academic Term</strong>. The faculty side follows at once.
+            {% if not active %}No term is open for enrollment now, so classes and grading continue in the last term.{% endif %}</p>
+            {% if faculty_can('terms.manage') %}<a href="{{ url_for('auth.admin_manage_academic_term') }}" class="mt-3 min-h-[44px] inline-flex items-center px-5 border border-gray-300 dark:border-slate-600 rounded-lg font-medium">Open Academic Term (enrollment sign-in)</a>{% endif %}
+        </div>
+        {% elif confirm %}
         <form method="POST" class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 text-gray-800 dark:text-slate-200" id="confirm-term">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             {% for k, v in confirm.fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
@@ -156,6 +163,34 @@
         </form>
         {% else %}
         <p class="text-sm text-gray-500 dark:text-gray-400">Only the administrator can change the academic term.</p>
+        {% endif %}
+
+        {% if notice_flag %}
+        <!-- 2026-12-I (3.6) -->
+        <section class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mt-6 text-sm text-gray-700 dark:text-slate-300" id="notify-assignment" data-mode="{{ notice_mode }}">
+            <h2 class="text-lg font-semibold text-gray-800 dark:text-white">Notify teachers about their loads: {{ {'on': 'ON', 'off': 'OFF', 'before': 'not set'}[notice_mode] }}</h2>
+            <p class="mt-1">ON: a teacher gets one notification (and one e-mail copy) each time classes are assigned, changed or removed. OFF: no notice is sent.</p>
+            {% if notice_mode == 'before' %}<p class="mt-1">Until you choose, it works as before: one e-mail for each published class, and no notification here.</p>{% endif %}
+            {% if faculty_can('system.manage') %}
+            <form method="POST" action="{{ url_for('faculty_main.save_assignment_notice') }}" class="flex flex-wrap gap-3 mt-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% if notice_mode != 'on' %}<button name="notify" value="1" class="min-h-[44px] px-5 bg-indigo-600 text-white rounded-lg font-medium">Turn ON</button>{% endif %}
+                {% if notice_mode != 'off' %}<button name="notify" value="0" class="min-h-[44px] px-5 border border-gray-300 dark:border-slate-600 rounded-lg font-medium">Turn OFF</button>{% endif %}
+            </form>
+            {% else %}<p class="mt-2">Only the administrator can change this.</p>{% endif %}
+        </section>
+        {% endif %}
+
+        {% if import_policy and faculty_can('system.manage') %}
+        <!-- 2026-12-I (3.3) -->
+        <section class="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mt-6 text-sm text-gray-700 dark:text-slate-300" id="import-policy">
+            <h2 class="text-lg font-semibold text-gray-800 dark:text-white">Manipulated grade files: {{ 'refuse the file' if import_policy == 'block' else 'warn and import the scores' }}</h2>
+            <p class="mt-1">When a teacher imports a class record whose formulas or percentages were changed. The results are always calculated by the system, and each case is recorded.</p>
+            <form method="POST" action="{{ url_for('faculty_main.save_import_policy') }}" class="mt-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button name="policy" value="{{ 'warn' if import_policy == 'block' else 'block' }}" class="min-h-[44px] px-5 border border-gray-300 dark:border-slate-600 rounded-lg font-medium">{{ 'Change to: warn only' if import_policy == 'block' else 'Change to: refuse the file' }}</button>
+            </form>
+        </section>
         {% endif %}
     </div>
 {% endblock %}

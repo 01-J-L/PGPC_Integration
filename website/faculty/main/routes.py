@@ -6,7 +6,7 @@ from website import db
 from website.mailer import send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
-from website.faculty import accounts, permissions
+from website.faculty import accounts, load_notices, permissions, term as faculty_term
 
 from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SubstitutionRequestForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
 
@@ -21,8 +21,10 @@ from website.faculty.scheduling import (
     set_load_term,
     load_semester,
     load_ids_for_semester,
+    semesters_by_load,
 )
 
+from website.terms import SEMESTER_LABELS, semester_number
 from datetime import datetime, time, timedelta
 from collections import defaultdict
 from sqlalchemy import func, and_, or_, text
@@ -36,6 +38,12 @@ import os
 from werkzeug.utils import secure_filename
 
 main = Blueprint('faculty_main', __name__, template_folder='templates')
+
+
+@main.app_template_filter('semester_name')
+def semester_name(value):
+    """1 / '2' / 3 -> '1st Semester' / '2nd Semester' / 'Summer'."""
+    return SEMESTER_LABELS.get(semester_number(value), 'Semester %s' % value)
 
 
 @main.app_template_filter('section_display_name')
@@ -102,7 +110,7 @@ def academic_term_status():
         ('semester_end_date', 'The current Semester has ended.'),
     )
     for key, message in checks:
-        row = SystemSetting.query.filter_by(key=key).first()
+        row = faculty_term.setting(key)
         if not row or not row.value or not row.value.strip():
             continue
         try:
@@ -119,8 +127,18 @@ def term_closed_response(endpoint='faculty_main.manage_section_schedule_hub', **
     ended, message = academic_term_status()
     if not ended:
         return None
-    flash(f'{message} Update the academic term in System Settings before assigning loads.', 'error')
+    where = 'Enrollment, Academic Term,' if faculty_term.current()['follows'] else 'System Settings'
+    flash(f'{message} Update the academic term in {where} before assigning loads.', 'error')
     return redirect(url_for(endpoint, **values))
+
+
+def open_section_semester():
+    """The semester of the current term, in which every active section may be scheduled (None = only as before).
+
+    `sections` has one row per program, year and name; `semester` and `school_year` are those of its creation. Without this,
+    "1A" of last term could neither be picked nor created again after the term changed."""
+    now = faculty_term.current()
+    return semester_number(now['current_semester']) if now['follows'] else None
 
 
 def get_faculty_program_scope():
@@ -231,9 +249,9 @@ def send_substitution_notification_emails(substitution_request):
 @login_required
 def dashboard():
     # --- School Year and Semester logic ---
-    current_semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
+    current_semester_setting = faculty_term.setting('current_semester')
     current_semester = int(current_semester_setting.value) if current_semester_setting else 1
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else None
 
     # --- IMPROVED EXPIRATION CHECK (Checks Both) ---
@@ -644,7 +662,7 @@ def schedule_grid(faculty_id, semester):
     form = ScheduleForm()
     
     # Settings
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value.strip() if school_year_setting and school_year_setting.value else None
     
     # 1. Load Rooms (Force reload to prevent empty choices)
@@ -771,6 +789,8 @@ def schedule_grid(faculty_id, semester):
             if conflicts:
                 flash(" | ".join(conflicts), 'error')
             else:
+                notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
+                before = load_notices.snapshot(schedule, semester) if schedule_to_edit else None
                 schedule.section = full_section_name
                 schedule.course_code = selected_course.course_code
                 schedule.course_description = selected_course.course_description
@@ -784,11 +804,12 @@ def schedule_grid(faculty_id, semester):
                 # Record the term so the semester filters (conflicts, grids,
                 # faculty schedule) do not depend on the legacy course row.
                 set_load_term(schedule, semester, None)
+                notices.add(before, load_notices.snapshot(schedule, semester))
+                notices.store()
                 db.session.commit()
+                notices.deliver()
                 flash('Schedule saved successfully.', 'success')
-                
-                # Email notification logic here...
-                
+
             return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
         else:
             for f, e in form.errors.items(): flash(f"{f}: {e[0]}", 'error')
@@ -928,7 +949,7 @@ def section_schedule_grid(program_id, section_name, semester):
         section_name = section_name[len(program.program_code):].strip()
     full_section_name = f"{program.program_code} {section_name}"
     
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     current_school_year = school_year_setting.value.strip() if school_year_setting and school_year_setting.value else None
 
     # Which curriculum this section is scheduled under. A program can have
@@ -1139,6 +1160,8 @@ def section_schedule_grid(program_id, section_name, semester):
                     elif section_conflict: flash(f'Conflict: {full_section_name} already has a class at that time.', 'error')
                     elif room_conflict: flash(f'Conflict: {new_room} is already occupied at that time.', 'error')
                     else:
+                        notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
+                        before = load_notices.snapshot(schedule_to_edit, semester)
                         schedule_to_edit.user_id = faculty_member.id
                         schedule_to_edit.course_code = resolved['code']
                         schedule_to_edit.course_description = resolved['description']
@@ -1147,9 +1170,12 @@ def section_schedule_grid(program_id, section_name, semester):
                         schedule_to_edit.time_end = time_end
                         schedule_to_edit.room = new_room
                         set_load_term(schedule_to_edit, semester, selected_curriculum)
+                        notices.add(before, load_notices.snapshot(schedule_to_edit, semester))
+                        notices.store()
                         db.session.commit()
+                        notices.deliver()
                         flash('Schedule updated.', 'success')
-                        if schedule_to_edit.is_published:
+                        if schedule_to_edit.is_published and notices.mode == load_notices.BEFORE:
                             send_schedule_update_email(faculty_member, {'course': f"{schedule_to_edit.course_code}", 'section': schedule_to_edit.section, 'day': schedule_to_edit.day, 'time': f"{schedule_to_edit.time_start} - {schedule_to_edit.time_end}", 'room': schedule_to_edit.room}, 'updated')
             except Exception as e:
                 if str(e) not in ('unparseable time', 'unknown subject'):
@@ -1302,7 +1328,7 @@ def section_schedule_grid(program_id, section_name, semester):
     edit_form.faculty.choices = faculty_choices
     edit_form.room.choices = room_choices
 
-    section_info = { 'program': program.program_name or program.title or program.id, 'section': section_name, 'semester_display': '1st Semester' if semester == 1 else '2nd Semester' }
+    section_info = { 'program': program.program_name or program.title or program.id, 'section': section_name, 'semester_display': semester_name(semester) }
     
     # --- 9. DRAFT CHECK ---
     # Use the same semester filter as the grid so drafts from the other
@@ -1416,20 +1442,17 @@ def my_schedule():
 
     request_mode = request.args.get('request_sub', 'false').lower() == 'true'
 
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else "N/A"
     
     # --- 1. Fetch Data Function ---
+    # 2026-12-I: the teacher's own classes once, then the semester of each (it used to read every class of the school per semester)
+    my_loads = TeachingLoad.query.filter_by(user_id=current_user.id, school_year=active_school_year, is_published=True).all() \
+        if active_school_year and active_school_year != "N/A" else []
+    my_semesters = semesters_by_load(my_loads)
+
     def get_raw_schedules(semester):
-        if active_school_year and active_school_year != "N/A":
-            return db.session.query(TeachingLoad)\
-                .filter(
-                    TeachingLoad.user_id == current_user.id,
-                    TeachingLoad.school_year == active_school_year,
-                    TeachingLoad.id.in_(load_ids_for_semester(semester)),
-                    TeachingLoad.is_published == True
-                ).all()
-        return []
+        return [l for l in my_loads if semester in (my_semesters[l.id] or ())]
 
     # --- 2. Waterfall Grid (For Screen Display) ---
     def generate_waterfall_grid(schedules):
@@ -1523,21 +1546,15 @@ def my_schedule():
         return grid
 
     # Execute Logic
-    raw_sem1 = get_raw_schedules(1)
-    raw_sem2 = get_raw_schedules(2)
+    semesters = []                                           # 2026-12-I (3.4): all three semesters
+    for number, label in SEMESTER_LABELS.items():
+        raw = get_raw_schedules(number)
+        semesters.append({'number': number, 'label': label, 'grid': generate_waterfall_grid(raw), 'print': generate_compact_print_grid(raw)})
+    now_semester = faculty_term.setting('current_semester')
 
-    # Screen Data
-    grid_sem1 = generate_waterfall_grid(raw_sem1)
-    grid_sem2 = generate_waterfall_grid(raw_sem2)
-
-    # Print Data (New)
-    print_sem1 = generate_compact_print_grid(raw_sem1)
-    print_sem2 = generate_compact_print_grid(raw_sem2)
-                
     return render_template('faculty/my_schedule.html', title='My Schedule', 
                            days=DAYS_OF_WEEK, 
-                           grid_sem1=grid_sem1, grid_sem2=grid_sem2,
-                           print_sem1=print_sem1, print_sem2=print_sem2, # <--- Passing new variables
+                           semesters=semesters, current_semester=semester_number(now_semester.value) or 1 if now_semester else 1,
                            active_school_year=active_school_year,
                            request_mode=request_mode)
 
@@ -1549,7 +1566,7 @@ def manage_section_schedule_hub():
     form = CreateSectionForm() 
     delete_form = DeleteSectionForm() 
     
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else None
     
     # --- 1. HANDLE FORM SUBMISSION ---
@@ -1619,9 +1636,9 @@ def manage_section_schedule_hub():
         # Also include sections created by the admin "Manage Sections" page,
         # which are stored without a school_year (NULL) and follow the
         # "<program_code> <name>" naming convention (e.g. "bscs 1A").
-        all_sections_raw = Section.query.filter(
-            (Section.school_year == active_school_year) | (Section.school_year.is_(None))
-        ).all()
+        of_this_year = lambda s: s.school_year is None or s.school_year == active_school_year
+        now_semester = open_section_semester()
+        all_sections_raw = [s for s in Section.query.all() if of_this_year(s) or (now_semester and s.is_active)]
         
         def natural_key(s):
             return [int(text) if text.isdigit() else text.lower() for text in re.split('([0-9]+)', s.name)]
@@ -1636,8 +1653,7 @@ def manage_section_schedule_hub():
         for program in all_programs:
             program_sections = sections_by_program.get(program.id, [])
             
-            sem1_by_year = defaultdict(list)
-            sem2_by_year = defaultdict(list)
+            by_semester = {n: defaultdict(list) for n in SEMESTER_LABELS}
 
             for section in program_sections:
                 # Normalize admin-style section names ("bscs 1A") for display only;
@@ -1661,18 +1677,19 @@ def manage_section_schedule_hub():
                             try: year = int(match.group(1))
                             except: year = 0
 
-                semester = section.semester if section.semester in (1, 2) else 1
-
-                if year and semester == 1:
-                    sem1_by_year[year].append((section, section_display_name))
-                elif year and semester == 2:
-                    sem2_by_year[year].append((section, section_display_name))
+                if year:
+                    own = section.semester if section.semester in by_semester else 1
+                    for n in {own} if of_this_year(section) else set():
+                        by_semester[n][year].append((section, section_display_name))
+                    # 2026-12-I (3.4): a section is one row for all terms, so every section can be scheduled in the current term
+                    if now_semester and section.is_active and not (of_this_year(section) and own == now_semester):
+                        by_semester[now_semester][year].append((section, section_display_name))
 
             if program_sections:
                 programs_with_sections.append({
                     'program': program, 
-                    'sem1_sections_by_year': sem1_by_year, 
-                    'sem2_sections_by_year': sem2_by_year
+                    # Summer only where there is something to show
+                    'semesters': [(n, SEMESTER_LABELS[n], years) for n, years in by_semester.items() if n != 3 or years]
                 })
 
     term_ended, term_ended_message = academic_term_status()
@@ -1734,13 +1751,18 @@ def delete_schedule(schedule_id, semester):
         }
         # --- END: GATHER DETAILS ---
         
+        notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
+        notices.add(load_notices.snapshot(schedule_to_delete, load_semester(schedule_to_delete)), None)
         TeachingLoadTerm.query.filter_by(teaching_load_id=schedule_to_delete.id).delete()
         db.session.delete(schedule_to_delete)
+        notices.store()
         db.session.commit()
+        notices.deliver()
         flash('Schedule has been deleted successfully.', 'success')
         
         # --- START: SEND EMAIL NOTIFICATION ---
-        send_schedule_update_email(faculty_member, schedule_details, 'deleted')
+        if notices.mode == load_notices.BEFORE:
+            send_schedule_update_email(faculty_member, schedule_details, 'deleted')
         # --- END: SEND EMAIL NOTIFICATION ---
 
         return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
@@ -1989,7 +2011,7 @@ def accept_substitution(notification_id):
 
 
 def _setting_value(key):
-    row = SystemSetting.query.filter_by(key=key).first()
+    row = faculty_term.setting(key) if key in faculty_term.KEYS else SystemSetting.query.filter_by(key=key).first()
     return row.value.strip() if row and row.value and row.value.strip() else None
 
 
@@ -2012,8 +2034,12 @@ def _term_cursor():
 @login_required
 def system_settings():
 
+    follows = faculty_term.current()['follows']
     if request.method == 'POST':
         permissions.require('terms.manage')
+        if follows:                                          # 2026-12-I (3.4): one source of truth
+            flash('The academic term is set in Enrollment, Academic Term. Nothing was changed here.', 'error')
+            return redirect(url_for('faculty_main.system_settings'))
 
     form = SystemSettingsForm()
     confirm = None
@@ -2033,13 +2059,13 @@ def system_settings():
             current_year = grading_row[0]
 
     current_semester = _setting_value('current_semester')
-    if current_semester not in ('1', '2'):
+    if current_semester not in ('1', '2', '3'):
         grading_sem = db.session.execute(
             text("SELECT active_semester FROM grading_settings LIMIT 1")
         ).fetchone()
         current_semester = '1'
         if grading_sem and grading_sem[0]:
-            current_semester = '1' if '1st' in grading_sem[0] else '2'
+            current_semester = str(semester_number(grading_sem[0]) or 1)
 
     # --- 2. SCHOOL YEARS AVAILABLE IN THE DROPDOWN ---
     history_list = []
@@ -2120,7 +2146,8 @@ def system_settings():
                                        ('semester_start_date', sem_start), ('semester_end_date', sem_end)):
                         terms._set(cur, key, value)
                     db.session.commit()
-                    semester_label = '1st Semester' if str(semester) == '1' else '2nd Semester'
+                    semester_label = semester_name(semester)
+                    faculty_term.forget()
                     flash(f'Academic term set to {school_year} — {semester_label}.' + (
                         f" {moved} student(s) moved to 'Eligible for Enrollment'." if moved is not None else ' Dates saved.'), 'success')
                     return redirect(url_for('faculty_main.system_settings'))
@@ -2147,14 +2174,17 @@ def system_settings():
     sem_end = _setting_date('semester_end_date')
     today = datetime.now().date()
     term_ended, term_ended_message = academic_term_status()
-    semester_label = '1st Semester' if current_semester == '1' else '2nd Semester'
+    semester_label = semester_name(current_semester)
 
-    from website import terms as _terms
+    from website import feature_flags, terms as _terms
+    from website.grading import sheet as grade_sheet
     _cur = _term_cursor()
     overview = _terms.overview(_cur)
     _cur.close()
     return render_template('faculty/system_settings.html',
-                           title='System Settings', confirm=confirm, ov=overview,
+                           title='System Settings', confirm=confirm, ov=overview, follows=follows, active=faculty_term.current()['term'],
+                           notice_mode=load_notices.mode(), notice_flag=feature_flags.enabled(load_notices.FLAG),
+                           import_policy=grade_sheet.policy() if feature_flags.enabled(grade_sheet.CHECK_FLAG) else None,
                            form=form,
                            current_sy=current_year or 'Not Set',
                            current_semester_label=semester_label,
@@ -2164,6 +2194,34 @@ def system_settings():
                            term_ended=term_ended,
                            term_ended_message=term_ended_message,
                            today=today)
+
+@main.route('/system-settings/notify-assignment', methods=['POST'])
+@login_required
+def save_assignment_notice():
+    """2026-12-I (3.6): the administrator's ON / OFF switch for notices about teaching loads."""
+    from website import feature_flags
+    value = request.form.get('notify')
+    if value not in ('0', '1') or not feature_flags.enabled(load_notices.FLAG):
+        flash('Nothing was changed.', 'error')
+    else:
+        db.session.rollback()
+        changed = load_notices.save_setting(accounts.actor_from(current_user), value == '1')
+        db.session.commit()
+        flash('Notices to teachers about their loads are %s.' % ('ON' if value == '1' else 'OFF'), 'success' if changed else 'info')
+    return redirect(url_for('faculty_main.system_settings') + '#notify-assignment')
+
+
+@main.route('/system-settings/import-policy', methods=['POST'])
+@login_required
+def save_import_policy():
+    """2026-12-I (3.3): what happens with an uploaded class record whose formulas were changed: refuse it, or warn."""
+    from website.grading import sheet
+    db.session.rollback()
+    changed = sheet.save_policy(accounts.actor_from(current_user), request.form.get('policy'))
+    db.session.commit()
+    flash('Saved.' if changed else 'Nothing was changed.', 'success' if changed else 'info')
+    return redirect(url_for('faculty_main.system_settings') + '#import-policy')
+
 
 @main.route('/analytics')
 @login_required
@@ -2175,9 +2233,9 @@ def analytics():
 
     selected_department = request.args.get('department', default='')
     
-    current_semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
+    current_semester_setting = faculty_term.setting('current_semester')
     current_semester = int(current_semester_setting.value) if current_semester_setting else 1
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else None
     
     if not active_school_year:
@@ -2278,7 +2336,7 @@ def analytics():
 def absence_reports_list():
     
     # 1. Get Active School Year
-    sy_setting = SystemSetting.query.filter_by(key='school_year').first()
+    sy_setting = faculty_term.setting('school_year')
     active_sy = sy_setting.value if sy_setting else None
 
     # 2. Base Query (Filter by School Year)
@@ -2374,7 +2432,7 @@ def mark_report_completed(report_id):
 def schedule_dispatcher(faculty_id):
     
     # Get the active semester from the database setting
-    current_semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
+    current_semester_setting = faculty_term.setting('current_semester')
     active_semester = int(current_semester_setting.value) if current_semester_setting else 1
     
     # Redirect to the specific schedule grid for the active semester
@@ -2397,10 +2455,10 @@ def _get_schedule_data(faculty_list):
     
 
     # Get the currently active school year and semester from system settings
-    current_semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
+    current_semester_setting = faculty_term.setting('current_semester')
     current_semester = int(current_semester_setting.value) if current_semester_setting else 1
     
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else None
 
 
@@ -2654,7 +2712,7 @@ def school_year_analytics():
     form = SchoolYearAnalyticsForm()
 
     # --- 1. GET ACTIVE SCHOOL YEAR ---
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_global_year = school_year_setting.value if school_year_setting else None
 
     # --- 2. GET YEARS FROM SCHEDULE DATA ---
@@ -2713,7 +2771,7 @@ def school_year_analytics():
         faculty_workload = {}
         MAX_UNITS = 30.0
         
-        for sem in [1, 2]:
+        for sem in SEMESTER_LABELS:
             course_subquery = db.session.query(Course.course_code, func.avg(Course.units).label('units'))\
                                         .filter(Course.semester == sem).group_by(Course.course_code).subquery()
 
@@ -2726,15 +2784,15 @@ def school_year_analytics():
 
             for full_name, total_units in loads:
                 if full_name not in faculty_workload:
-                    faculty_workload[full_name] = {'sem1': 0, 'sem2': 0, 'total': 0}
+                    faculty_workload[full_name] = {'sem1': 0, 'sem2': 0, 'sem3': 0, 'total': 0}
                 
                 units = int(total_units) if total_units is not None else 0
                 faculty_workload[full_name][f'sem{sem}'] = units
         
         for name, data in faculty_workload.items():
-            total = data['sem1'] + data['sem2']
+            total = data['sem1'] + data['sem2'] + data['sem3']
             data['total'] = total
-            higher_load = max(data['sem1'], data['sem2'])
+            higher_load = max(data['sem1'], data['sem2'], data['sem3'])
             percentage = min((higher_load / MAX_UNITS) * 100, 100)
             status_color = 'bg-green-500'
             if higher_load > MAX_UNITS: status_color = 'bg-red-500'
@@ -2775,17 +2833,15 @@ def my_analytics():
      .all()
     
     # Process the data into a nested dictionary structure: {school_year: {sem1: data, sem2: data}}
-    workload_by_sy = defaultdict(lambda: {
-        1: {'classes': 0, 'units': 0},
-        2: {'classes': 0, 'units': 0}
-    })
+    workload_by_sy = defaultdict(lambda: {n: {'classes': 0, 'units': 0} for n in SEMESTER_LABELS})
 
     for school_year, semester, class_count, total_units in all_loads:
-        if school_year: # Ensure school_year is not None
+        if school_year and semester in SEMESTER_LABELS:
             workload_by_sy[school_year][semester]['classes'] = class_count
             workload_by_sy[school_year][semester]['units'] = int(total_units) if total_units else 0
 
-    return render_template('faculty/my_analytics.html', title='My Analytics', workload_by_sy=workload_by_sy)
+    return render_template('faculty/my_analytics.html', title='My Analytics', workload_by_sy=workload_by_sy,
+                           labels=SEMESTER_LABELS)
 
 @main.route('/request-substitution')
 @login_required
@@ -2858,9 +2914,13 @@ def delete_section_schedule(schedule_id):
                 break
         
         # 4. Delete the schedule (and its term row)
+        notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
+        notices.add(load_notices.snapshot(schedule_to_delete, semester), None)
         TeachingLoadTerm.query.filter_by(teaching_load_id=schedule_to_delete.id).delete()
         db.session.delete(schedule_to_delete)
+        notices.store()
         db.session.commit()
+        notices.deliver()
         flash('Schedule has been deleted successfully.', 'success')
 
         # 5. Redirect
@@ -2940,7 +3000,8 @@ def download_template():
 @login_required
 def get_sections(program_id, semester):
     # 1. Query ALL sections for this program and semester
-    all_program_sections = Section.query.filter_by(program_id=program_id, semester=semester).all()
+    all_program_sections = [s for s in Section.query.filter_by(program_id=program_id)
+                            if s.semester == semester or (semester == open_section_semester() and s.is_active)]
     
     valid_sections = []
     
@@ -3051,7 +3112,7 @@ def check_availability():
     exclude_id = request.args.get('exclude_id', type=int) # <--- NEW PARAMETER
 
     # 2. Get Active School Year
-    school_year_setting = SystemSetting.query.filter_by(key='school_year').first()
+    school_year_setting = faculty_term.setting('school_year')
     active_sy = school_year_setting.value.strip() if school_year_setting and school_year_setting.value else None
 
     if not (day and start_str and end_str and active_sy):
@@ -3116,8 +3177,8 @@ def check_availability():
 def room_schedule(room_id):
 
     # 1. Get System Settings
-    semester_setting = SystemSetting.query.filter_by(key='current_semester').first()
-    active_sy_setting = SystemSetting.query.filter_by(key='school_year').first()
+    semester_setting = faculty_term.setting('current_semester')
+    active_sy_setting = faculty_term.setting('school_year')
     
     current_semester = int(semester_setting.value) if semester_setting else 1
     active_school_year = active_sy_setting.value.strip() if active_sy_setting and active_sy_setting.value else None
@@ -3234,12 +3295,14 @@ def publish_section_schedule(program_id, section_name, semester):
     full_section_name = f"{program.program_code} {section_name}"
     
     # Get all DRAFTS for this section
+    year = faculty_term.setting('school_year')
     drafts = TeachingLoad.query.filter_by(
         section=full_section_name,
+        school_year=year.value if year else None,            # 2026-12-I: a forgotten draft of last year stays a draft
         is_published=False 
     ).filter(
         TeachingLoad.id.in_(load_ids_for_semester(semester, program_id))
-    ).all()
+    ).with_for_update().populate_existing().all()            # two clicks at once: the second one finds nothing to publish
 
     if not drafts:
         flash('No changes to save.', 'info')
@@ -3247,8 +3310,13 @@ def publish_section_schedule(program_id, section_name, semester):
 
     # Publish and Notify
     count = 0
+    notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
     for load in drafts:
         load.is_published = True
+        notices.add(None, load_notices.snapshot(load, semester))
+        count += 1
+        if notices.mode != load_notices.BEFORE:
+            continue
         
         # Send the notification NOW
         schedule_details = {
@@ -3259,10 +3327,12 @@ def publish_section_schedule(program_id, section_name, semester):
             'room': load.room
         }
         send_schedule_update_email(load.teacher, schedule_details, 'added')
-        count += 1
 
+    notices.store()
     db.session.commit()
-    flash(f'Successfully saved and published {count} classes. Faculty members have been notified.', 'success')
+    notices.deliver()
+    flash(f'Successfully saved and published {count} classes. ' + (
+        'Faculty members have been notified.' if notices.mode != load_notices.OFF else 'Notices to teachers are switched off.'), 'success')
     
     return redirect(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester))
 
@@ -3536,8 +3606,8 @@ def grading_faculty_id():
 
 def grading_active_term():
     """(school year, semester) currently open, or (None, None) if unset."""
-    year_row = SystemSetting.query.filter_by(key='school_year').first()
-    sem_row = SystemSetting.query.filter_by(key='current_semester').first()
+    year_row = faculty_term.setting('school_year')
+    sem_row = faculty_term.setting('current_semester')
     school_year = year_row.value.strip() if year_row and year_row.value else None
     semester = int(sem_row.value) if sem_row and str(sem_row.value).strip().isdigit() else None
     return school_year, semester
@@ -3757,8 +3827,11 @@ def grading_view_student_grades(student_id):
         year_level=selected_year, semester=selected_semester
     ).order_by(Subject.subject_title).all()
 
+    from website.grading import admin_edit
     from website.grading.classes import latest_by_subject
-    grades_dict = latest_by_subject(student.applicant_id)
+    can_edit = permissions.can('grades.admin_edit') and admin_edit.enabled()        # 2026-12-I (3.5a)
+    records = admin_edit.records_of(student.applicant_id) if can_edit else []       # newest first: the same rows give the latest attempts
+    grades_dict = {r['grade'].subject_id: r['grade'] for r in reversed(records)} if can_edit else latest_by_subject(student.applicant_id)
 
     display_data = [{'subject': s, 'grade': grades_dict.get(s.id)} for s in all_subjects]
 
@@ -3786,7 +3859,9 @@ def grading_view_student_grades(student_id):
                 latin_honor = "Dean's Lister"
 
     return render_template(
-        'grading/admin/view_student_grades.html',
+        'grading/admin/view_student_grades.html', can_edit=can_edit,
+        records=records,
+        edits=admin_edit.history(student.applicant_id) if can_edit else [],
         title=f"Grades for {student.name}", student=student,
         display_data=display_data, gwa=gwa, latin_honor=latin_honor,
         selected_year=selected_year, selected_semester=selected_semester,
@@ -4125,7 +4200,7 @@ def grading_point_for_records(grades):
     ids = [g.id for g in grades.values()]
     if ids:
         from website.grading import classes as gc
-        rows = (db.session.query(GradeTerm, AcademicTerm, ClassSubmission.formula_id)
+        rows = (db.session.query(GradeTerm, AcademicTerm, ClassSubmission.id, ClassSubmission.formula_id)
                 .join(AcademicTerm, AcademicTerm.id == GradeTerm.academic_term_id)
                 .outerjoin(FacultyAssignment, and_(FacultyAssignment.faculty_id == GradeTerm.faculty_id,
                                                    FacultyAssignment.subject_id == GradeTerm.subject_id,
@@ -4134,8 +4209,11 @@ def grading_point_for_records(grades):
                                                  ClassSubmission.academic_term_id == GradeTerm.academic_term_id,
                                                  ClassSubmission.status == 'submitted'))
                 .filter(GradeTerm.grade_id.in_(ids)).all()) if gc.tied() else []
-        for link, term, formula_id in rows:
-            version[link.grade_id] = (gf.by_id(formula_id) if formula_id else None) or gf.for_term(term)
+        from website.grading.windows import submitted_overrides
+        own = submitted_overrides({sub_id for _, _, sub_id, _ in rows if sub_id})
+        for link, term, sub_id, formula_id in rows:
+            submitted = (gf.override_by_id(own[sub_id]) if sub_id in own else None) or (gf.by_id(formula_id) if formula_id else None)
+            version[link.grade_id] = submitted or gf.for_term(term, link.faculty_id)
 
     def point_of(score, grade=None):
         if score is None or score == 0:

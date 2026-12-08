@@ -66,7 +66,11 @@ def clone(cur, source, target):
     cur.execute("SET FOREIGN_KEY_CHECKS = 0")
     for t in tables(cur, source):
         cur.execute(f"CREATE TABLE `{target}`.`{t}` LIKE `{source}`.`{t}`")
-        cur.execute(f"INSERT INTO `{target}`.`{t}` SELECT * FROM `{source}`.`{t}`")
+        # 2026-12-I: MySQL 8 refuses a value for a generated column (tuition_unit_rates.active_key), so those are left out
+        cur.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s "
+                    "AND COALESCE(GENERATION_EXPRESSION, '') = '' ORDER BY ORDINAL_POSITION", (source, t))
+        cols = ', '.join(f'`{r[0]}`' for r in cur.fetchall())
+        cur.execute(f"INSERT INTO `{target}`.`{t}` ({cols}) SELECT {cols} FROM `{source}`.`{t}`")
     # CREATE TABLE ... LIKE does not copy foreign keys: copy them so the rehearsal sees them
     cur.execute("""SELECT rc.TABLE_NAME, rc.CONSTRAINT_NAME, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION),
                           rc.REFERENCED_TABLE_NAME, GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION),

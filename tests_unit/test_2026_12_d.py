@@ -264,7 +264,8 @@ def test_delete_plan_follows_the_sql_script_order():
     new = [t for t in plan if t not in script]
     # tables made after that (manual, older) script: a new one must be added to the PLAN and named here
     assert set(new) == {'sa_fee_waivers', 'archived_students',                                                     # 2026-12-E
-                        'status_snapshots', 'section_assignment_snapshots'}                                        # 2026-12-H
+                        'status_snapshots', 'section_assignment_snapshots',                                        # 2026-12-H
+                        'grade_edit_audit'}                                                                        # 2026-12-I
     assert plan.index('applicant_addresses') < plan.index('applicants')
     assert plan.index('student_assistants') < plan.index('student_users')
     assert plan.index('regform_post_checkin_changes') < plan.index('registration_forms')

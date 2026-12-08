@@ -81,7 +81,7 @@ REDIRECTS = {
         ("/faculty/grading-admin/approvals", "/faculty/approvals"),
         ("/faculty/grading-admin/programs", "/faculty/manage-programs"),
         ("/faculty/grading-admin/programs/add", "/faculty/manage-programs"),
-        # The academic term has one screen: /faculty/system-settings.
+        # The faculty settings have one screen: /faculty/system-settings.
         ("/faculty/grading-admin/settings", "/faculty/system-settings"),
     ],
 }
@@ -328,16 +328,13 @@ def academic_term_checks():
 
         body = client.get("/faculty/system-settings").data
         check("the page shows the current term", b"Current academic term" in body)
-        check("there is one save button for the term",
-              body.count(b'name="submit_switch"') == 1,
-              f"{body.count(b'name=\"submit_switch\"')} buttons")
-        check("a new year is optional in the same form",
-              b"Create a new school year (optional)" in body)
-        check("semester dates are edited on the page", b'name="sem_start_date"' in body)
+        # 2026-12-I (3.4): the term is set in Enrollment, Academic Term; here it can only be read
+        check("the term cannot be edited on the faculty side",
+              b'name="submit_switch"' not in body and b'id="term-readonly"' in body)
         check("the scheduling lock is explained",
               b"Scheduling is locked" in body or b"Scheduling is open" in body)
 
-        # A semester that ends before it starts must be rejected without saving.
+        # A post of the old form is refused by the server.
         same_day = before['school_year_start'] or '2026-08-07'
         body = client.post("/faculty/system-settings", data={
             "select_year": before['school_year'] or '',
@@ -347,9 +344,8 @@ def academic_term_checks():
             "active_end_date": before['school_year_end'] or same_day,
             "sem_start_date": same_day,
             "sem_end_date": same_day,
-        }).data
-        check("an invalid date range is rejected",
-              b"must fall inside" in body or b"after its start date" in body)
+        }, follow_redirects=True).data
+        check("changing the term there is refused", b"set in Enrollment" in body)
 
     with app.app_context():
         after = {

@@ -35,6 +35,7 @@
                     <select id="semester" name="semester" class="mt-1 block w-full py-2 px-3 border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-900 dark:text-white rounded-md text-sm">
                         <option value="1" {% if selected_semester == 1 %}selected{% endif %}>1st Semester</option>
                         <option value="2" {% if selected_semester == 2 %}selected{% endif %}>2nd Semester</option>
+                        <option value="3" {% if selected_semester == 3 %}selected{% endif %}>Summer</option>
                     </select>
                 </div>
                 <div>
@@ -51,7 +52,7 @@
                 <span class="text-blue-600 dark:text-indigo-300 font-bold">{{ "%.2f"|format(gwa) if gwa > 0 else 'N/A' }}</span>
             </h2>
             <p class="text-xs text-gray-500 dark:text-slate-400 mt-1 uppercase font-medium">
-                {{ selected_year }}{{ 'st' if selected_year == 1 else 'nd' if selected_year == 2 else 'rd' if selected_year == 3 else 'th' }} Year, {{ selected_semester }}{{ 'st' if selected_semester == 1 else 'nd' }} Sem
+                {{ selected_year }}{{ 'st' if selected_year == 1 else 'nd' if selected_year == 2 else 'rd' if selected_year == 3 else 'th' }} Year, {{ selected_semester|semester_name }}
             </p>
         </div>
         {% if latin_honor %}
@@ -126,6 +127,30 @@
             &larr; Swipe table to view all columns &rarr;
         </div>
     </div>
+
+    {% if can_edit %}
+    <!-- 2026-12-I (3.5a) -->
+    <section class="mt-8 bg-white dark:bg-slate-800 rounded-xl shadow-md border border-gray-200 dark:border-slate-700 p-4 text-sm text-gray-800 dark:text-slate-200" id="records">
+        <h2 class="text-lg font-semibold">Class records of this student</h2>
+        <p class="text-gray-500 dark:text-slate-400">Every subject and attempt, also of other programs. Only an administrator can edit; each change needs a reason.</p>
+        <div class="overflow-x-auto"><table class="w-full min-w-[640px] mt-3">
+            <thead class="text-left text-xs uppercase text-gray-500 dark:text-slate-400"><tr><th class="p-2">Term</th><th class="p-2">Subject</th><th class="p-2">Teacher</th><th class="p-2">Final</th><th class="p-2">Grade</th><th class="p-2"></th></tr></thead>
+            <tbody class="divide-y divide-gray-100 dark:divide-slate-700">
+            {% for r in records %}<tr><td class="p-2 whitespace-nowrap">{{ r.term.semester ~ ' ' ~ r.term.year_name if r.term else 'no term yet' }}</td><td class="p-2">{{ r.code }}</td><td class="p-2">{{ r.teacher or '-' }}</td>
+                <td class="p-2">{{ r.grade.final_grade|int if r.grade.final_grade is not none else '-' }}</td><td class="p-2 font-semibold">{{ '%.2f'|format(r.grade.final_grade_point) if r.grade.final_grade_point else '-' }}</td>
+                <td class="p-2 text-right">{% if r.term %}<a href="{{ url_for('faculty_main.grade_admin_edit', grade_id=r.grade.id) }}" class="inline-flex items-center min-h-[44px] px-4 border border-gray-300 dark:border-slate-600 rounded-lg">Edit</a>{% else %}<a href="{{ url_for('faculty_main.grade_submission') }}#unlinked" class="underline">Assign the term first</a>{% endif %}</td></tr>
+            {% else %}<tr><td colspan="6" class="p-6 text-center text-gray-500">No class record yet.</td></tr>{% endfor %}
+            </tbody></table></div>
+    </section>
+    <section class="mt-6 bg-white dark:bg-slate-800 rounded-xl shadow-md border border-gray-200 dark:border-slate-700 p-4 text-sm text-gray-800 dark:text-slate-200" id="edit-history">
+        <h2 class="text-lg font-semibold">Edit history</h2>
+        <ul class="mt-2 space-y-3">
+        {% for e in edits %}<li><strong>{{ e.code }}</strong> · {{ e.row.created_at.strftime('%b %d, %Y %I:%M %p') }} · {{ e.row.editor_name }}{% if e.row.class_status == 'submitted' %} · <span class="text-amber-700 dark:text-amber-400">the class was submitted</span>{% endif %}{% if e.row.cause == 'perfect' %} · perfect score of the class{% endif %}<br>
+            Reason: {{ e.row.reason }}<br><span class="text-gray-500 dark:text-slate-400">{% for label, a, b in e.changes %}{{ label }}: {{ a }} → {{ b }}{{ '; ' if not loop.last }}{% endfor %}</span></li>
+        {% else %}<li class="text-gray-500 dark:text-slate-400">No correction has been made from Student Records.</li>{% endfor %}
+        </ul>
+    </section>
+    {% endif %}
 {% endblock content %}
 
 {% block scripts %}

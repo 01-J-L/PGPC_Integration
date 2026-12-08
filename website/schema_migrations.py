@@ -780,6 +780,24 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM section_assignment_snapshots",
         'rollback': ["DROP TABLE IF EXISTS `section_assignment_snapshots`"],
     },
+    # --- round 2026-12-I: new tables only -------------------------------------------------------
+    {
+        'id': '0039_grade_edit_audit',
+        'description': ("2026-12-I (3.5a): grade_edit_audit - who changed a student's class record from Student Records, why, and the "
+                        "scores before and after. New table only; `grades` is not changed."),
+        'build': _create_model_tables(['grade_edit_audit']),
+        'rollback_guard': "SELECT COUNT(*) FROM grade_edit_audit",
+        'rollback': ["DROP TABLE IF EXISTS `grade_edit_audit`"],
+    },
+    {
+        'id': '0040_grading_formula_overrides',
+        'description': ("2026-12-I (3.5b): grading_formula_overrides - an optional grading formula for one teacher, from a term onward - and "
+                        "submission_formula_overrides - the own formula a class was submitted with. Empty until an administrator saves "
+                        "one, so no grade changes. New tables only."),
+        'build': _create_model_tables(['grading_formula_overrides', 'submission_formula_overrides']),
+        'rollback_guard': "SELECT (SELECT COUNT(*) FROM grading_formula_overrides) + (SELECT COUNT(*) FROM submission_formula_overrides)",
+        'rollback': ["DROP TABLE IF EXISTS `submission_formula_overrides`", "DROP TABLE IF EXISTS `grading_formula_overrides`"],
+    },
 ]
 
 _LEDGER_DDL = """

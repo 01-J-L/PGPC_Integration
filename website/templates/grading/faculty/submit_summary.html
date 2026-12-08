@@ -8,12 +8,12 @@
 
     <h2 class="mt-5 font-semibold" id="missing">No score, or zero, in a part that has a perfect score: {{ info.missing|length }} student(s)</h2>
     <ul class="mt-2 text-sm space-y-1 max-h-72 overflow-y-auto">
-        {% for m in info.missing %}<li><strong>{{ m.student.name }}</strong>: {{ 'no score at all' if m.all else m.fields|join(', ') }}</li>
+        {% for m in info.missing %}{% if m.irregular and (loop.first or not loop.previtem.irregular) %}<li data-irregular-label class="font-bold text-amber-800 dark:text-amber-300">IRREGULAR</li>{% endif %}<li><strong>{{ m.student.name }}</strong>: {{ 'no score at all' if m.all else m.fields|join(', ') }}</li>
         {% else %}<li class="text-green-700 dark:text-green-400">Every student has a score in every part.</li>{% endfor %}
     </ul>
     <h2 class="mt-5 font-semibold" id="failing">Failing: {{ info.failing|length }} student(s)</h2>
     <ul class="mt-2 text-sm space-y-1 max-h-72 overflow-y-auto">
-        {% for f in info.failing %}<li><strong>{{ f.student.name }}</strong>: {{ f.score|int if f.score else 0 }} ({{ '%.2f'|format(f.point) if f.point else '5.00' }})</li>
+        {% for f in info.failing %}{% if f.irregular and (loop.first or not loop.previtem.irregular) %}<li data-irregular-label class="font-bold text-amber-800 dark:text-amber-300">IRREGULAR</li>{% endif %}<li><strong>{{ f.student.name }}</strong>: {{ f.score|int if f.score else 0 }} ({{ '%.2f'|format(f.point) if f.point else '5.00' }})</li>
         {% else %}<li class="text-green-700 dark:text-green-400">Nobody is failing.</li>{% endfor %}
     </ul>
     <p class="mt-5 text-sm">After submitting, the class is locked for editing and for Excel import. Only the administrator can return it to you.</p>

@@ -24,8 +24,8 @@ from sqlalchemy.orm import joinedload
 from website import db
 from website.curriculum.service import normalize_code
 from website.grading import formula as F
-from website.models import (AcademicTerm, Applicant, FacultyAssignment, Grade, GradeTerm, ClassTermSetting, Program, Section,
-                            Subject, SystemSetting, TeachingLoad)
+from website.models import (AcademicTerm, Applicant, FacultyAssignment, Grade, GradeTerm, ClassTermSetting, Program, RegistrationForm, Section,
+                            Subject, TeachingLoad)
 
 MIGRATION = '0035_grade_terms'
 
@@ -65,11 +65,14 @@ def tied():
 # ---------------------------------------------------------------------------
 
 def current_term():
-    """The AcademicTerm the faculty side works in (school_year + current_semester), or None."""
+    """The AcademicTerm the faculty side works in, or None: the active term of Enrollment; while none is active, the last one
+    (school_year + current_semester). See website/faculty/term.py."""
+    from website.faculty import term as faculty_term
     from website.terms import SEMESTER_LABELS, semester_number
-    rows = dict(db.session.query(SystemSetting.key, SystemSetting.value)
-                .filter(SystemSetting.key.in_(('school_year', 'current_semester'))).all())
-    year, sem = (rows.get('school_year') or '').strip(), semester_number(rows.get('current_semester'))
+    rows = faculty_term.current()
+    if rows['term'] is not None:
+        return rows['term']
+    year, sem = rows['school_year'] or '', semester_number(rows['current_semester'])
     if not year or sem is None:
         return None
     return (AcademicTerm.query.filter_by(year_name=year, semester=SEMESTER_LABELS[sem]).first()
@@ -253,8 +256,38 @@ def records(classes, term, lock=False):
     return out
 
 
+class Roster(list):
+    """The students of one class in the order of every list: regular A-Z, then irregular A-Z (2026-12-I, 3.7).
+    Reads like the plain list it used to be; `label_before` says where the IRREGULAR line goes."""
+
+    LABEL = 'IRREGULAR'
+
+    def __init__(self, students=(), irregular_ids=()):
+        self.irregular_ids = frozenset(irregular_ids)
+        super().__init__(sorted(students, key=lambda a: a.applicant_id in self.irregular_ids))      # stable: A-Z stays
+        self.first_irregular = next((a.applicant_id for a in self if a.applicant_id in self.irregular_ids), None)
+
+    def label_before(self, student):
+        return self.first_irregular is not None and student.applicant_id == self.first_irregular
+
+
+def is_irregular(section_id, home_section, form, current):
+    """Is this student a guest in the class of `section_id`? `form`: (classification, section_id) of the finalized registration
+    form of the term, or None.
+
+    Irregular = the registrar classified the student Irregular, or the student's own section is another one (a subject taken
+    with another section or program, a back subject, a student added by hand). In an earlier term only the form counts:
+    today's section says nothing about last year."""
+    if form is not None and form[0] == 'Irregular':
+        return True
+    home = (home_section or (form[1] if form else None)) if current else (form[1] if form else None)
+    if home is None:
+        return current and form is None                  # no section and no form: only adding by hand puts a student here
+    return home != section_id
+
+
 def rosters(classes, term, recs=None, current=True):
-    """{class key: [Applicant]} sorted by name.
+    """{class key: Roster of Applicant}: regular students by name, then irregular students by name.
 
     * a student with a finalized registration form of the term is in the class the FORM says, also when the
       section belongs to another program, and never in the home section's class of that subject;
@@ -264,7 +297,8 @@ def rosters(classes, term, recs=None, current=True):
     For an earlier term (current=False) today's home sections mean nothing: only forms and scores count."""
     from website import feature_flags
     recs = recs if recs is not None else records(classes, term)
-    use_forms = has_id(term) and feature_flags.enabled('h2_offered_subjects')
+    flags = feature_flags.enabled_many('h2_offered_subjects', 'i7_roster_regular_first')
+    use_forms = has_id(term) and flags['h2_offered_subjects']
     placed = _placements(term, {c.code_key for c in classes}) if use_forms else {}
     ids = {c.key: set() for c in classes}
     home = defaultdict(set)
@@ -285,9 +319,22 @@ def rosters(classes, term, recs=None, current=True):
             Applicant.control_number, Applicant.section_id, Applicant.application_status, Applicant.program_choice,
             Applicant.student_user_id)
     from sqlalchemy.orm import lazyload, load_only
-    people = {a.applicant_id: a for a in Applicant.query.options(load_only(*cols), lazyload(Applicant.section)).filter(Applicant.applicant_id.in_(everyone or {0}))}
+    q = Applicant.query.options(load_only(*cols), lazyload(Applicant.section)).filter(Applicant.applicant_id.in_(everyone or {0}))
+    split, forms = flags['i7_roster_regular_first'], {}
+    if split and has_id(term):                           # the same query also brings the student's form of the term
+        rows = q.outerjoin(RegistrationForm, db.and_(RegistrationForm.applicant_id == Applicant.applicant_id, RegistrationForm.academic_term_id == term.id,
+                                                     RegistrationForm.status == 'finalized')).add_columns(
+            RegistrationForm.id, RegistrationForm.classification, RegistrationForm.section_id).all()
+        people = {a.applicant_id: a for a, *_ in rows}
+        forms = {a.applicant_id: (kind, sec) for a, fid, kind, sec in rows if fid is not None}
+    else:
+        people = {a.applicant_id: a for a in q}
     name = lambda a: ((a.last_name or '').lower(), (a.first_name or '').lower(), a.applicant_id)
-    return {k: sorted((people[i] for i in v if i in people), key=name) for k, v in ids.items()}
+    out = {}
+    for k, v in ids.items():
+        mine = sorted((people[i] for i in v if i in people), key=name)
+        out[k] = Roster(mine, [a.applicant_id for a in mine if is_irregular(k[2], a.section_id, forms.get(a.applicant_id), current)] if split else ())
+    return out
 
 
 def has_score(grade):
@@ -317,6 +364,22 @@ def ensure_rows(cls, student_ids, existing):
 
 def row_for(cls, student_id, existing):
     return ensure_rows(cls, [student_id], existing)[student_id]
+
+
+def reload_maxes(cls):
+    """The perfect scores as they are NOW. Call it with the score rows locked: a plain read would still see the state from
+    before the lock (2026-12-I)."""
+    row = None
+    if tied() and has_id(cls.term):
+        row = (ClassTermSetting.query.filter_by(faculty_assignment_id=cls.assignment.id, academic_term_id=cls.term.id)
+               .with_for_update().populate_existing().first())
+    if row is None:
+        db.session.refresh(cls.assignment, attribute_names=MAX_FIELDS, with_for_update=True)
+        cls.maxes = {f: getattr(cls.assignment, f) or 0 for f in MAX_FIELDS}
+    else:
+        saved = json.loads(row.max_scores)
+        cls.maxes = {f: int(saved.get(f) or 0) for f in MAX_FIELDS}
+    cls.settings_saved = row is not None
 
 
 def save_maxes(cls, maxes, actor_name):

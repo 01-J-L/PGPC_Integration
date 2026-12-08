@@ -5,9 +5,30 @@
 {% set inp = 'min-h-[44px] px-2 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 disabled:opacity-100' %}
 <div class="space-y-6 max-w-5xl">
     <div><h1 class="text-2xl font-bold text-slate-800 dark:text-white">Grading Formula</h1>
-        <p class="text-sm text-slate-500 dark:text-slate-400">Version {{ current.number }} is used in {{ term.semester ~ ' ' ~ term.year_name if term else 'every term' }}. {{ 'Submitted grades never change.' if can_edit else 'View only.' }}</p></div>
+        {% if teacher %}<p class="mt-1 font-semibold text-slate-700 dark:text-slate-200" id="formula-scope">{% if current.override_id %}{{ teacher.full_name if manage else 'Your classes' }}: own formula, set by the Administrator.{% else %}{{ teacher.full_name if manage else 'Your classes' }}: the general formula is used.{% endif %}</p>{% endif %}
+        <p class="text-sm text-slate-500 dark:text-slate-400">Version {{ current.number }}{{ ' of this teacher' if current.override_id }} is used in {{ term.semester ~ ' ' ~ term.year_name if term else 'every term' }}. {{ 'Submitted grades never change.' if can_edit else 'View only.' }}</p></div>
+    {% if people %}
+    <!-- 2026-12-I (3.5b): the general formula, or the own formula of one teacher -->
+    <div class="{{ box }} text-sm space-y-3" id="who">
+        <form method="GET" class="flex flex-wrap items-center gap-3"><label>This formula is for
+            <select name="faculty_id" onchange="this.form.submit()" class="{{ inp }}"><option value="">Everybody (general formula)</option>
+            {% for u in people %}<option value="{{ u.id }}" {{ 'selected' if teacher and teacher.id == u.id }}>{{ u.full_name }}</option>{% endfor %}</select></label>
+            <noscript><button class="min-h-[44px] px-4 border rounded-lg">Show</button></noscript></form>
+        {% if with_own %}<div><strong>Teachers with an own formula</strong><ul class="mt-1 space-y-1" id="with-own">
+            {% for name, fid, v in with_own %}<li><a class="underline" href="?faculty_id={{ fid }}">{{ name }}</a>: {{ 'version ' ~ v.number ~ ' is used now' if v else 'not now (ended, or starts later)' }}</li>{% endfor %}</ul></div>
+        {% else %}<p class="text-gray-500 dark:text-slate-400">No teacher has an own formula.</p>{% endif %}
+        {% if teacher and current.override_id and can_edit %}
+        <form method="POST" action="{{ url_for('faculty_main.grading_formula_save') }}" class="flex flex-wrap items-center gap-2" id="removeOwn" onsubmit="return confirm('Use the general formula again for this teacher? Draft classes are recalculated; submitted grades are not.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="1"><input type="hidden" name="confirm" value="1">
+            <input type="hidden" name="faculty_id" value="{{ teacher.id }}"><input type="hidden" name="term_id" value="{{ term.id if term }}">
+            <input name="reason" required minlength="5" maxlength="500" placeholder="Reason" aria-label="Reason for removing the own formula" class="{{ inp }} flex-1 min-w-[200px]">
+            <button class="min-h-[44px] px-4 border border-red-300 text-red-700 dark:text-red-400 rounded-lg">Remove the own formula</button></form>
+        {% endif %}
+    </div>
+    {% endif %}
     <form method="POST" action="{{ url_for('faculty_main.grading_formula_save') }}" id="formulaForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if teacher and manage %}<input type="hidden" name="faculty_id" value="{{ teacher.id }}">{% endif %}
         <fieldset {{ 'disabled' if not can_edit }} class="space-y-6 min-w-0">
         <div class="{{ box }}">
             <h2 class="font-semibold mb-2">Parts of each period (%)</h2>
@@ -39,7 +60,7 @@
             <ul class="mt-2 text-red-700 dark:text-red-400 list-disc pl-5" id="errors" aria-live="polite"></ul>
         </div>
         <div class="{{ box }} text-sm space-y-3">
-            <h2 class="font-semibold">Save as a new version</h2>
+            <h2 class="font-semibold">{{ 'Save as the own formula of ' ~ teacher.full_name if teacher else 'Save as a new version' }}</h2>
             <label class="block">Use it from <select name="term_id" required class="{{ inp }}">{% for t in starts %}<option value="{{ t.id }}">{{ t.semester }} {{ t.year_name }}{{ ' (current)' if term and t.id == term.id }}</option>{% endfor %}</select> onward</label>
             <button type="button" id="impactBtn" class="min-h-[44px] px-4 border border-gray-300 dark:border-slate-600 rounded-lg">Check how many draft classes would change</button> <span id="impact" aria-live="polite"></span>
             <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }} w-full"></label>
@@ -49,8 +70,9 @@
         {% endif %}
         </fieldset>
     </form>
-    <div class="{{ box }} text-sm"><h2 class="font-semibold mb-2">All versions</h2><ul class="space-y-1">
-        {% for v in versions %}<li>Version {{ v.number }}{{ ' (in use now)' if v.number == current.number }} — from {{ v.term.semester ~ ' ' ~ v.term.year_name if v.term else 'the beginning' }}{% if v.row %}; {{ v.row.created_by }}, {{ v.row.created_at.strftime('%b %d, %Y') }}{% if v.row.reason %}: “{{ v.row.reason }}”{% endif %}{% endif %}</li>{% endfor %}</ul></div>
+    <div class="{{ box }} text-sm"><h2 class="font-semibold mb-2">{{ 'Versions of the own formula' if teacher and (manage or current.override_id) else 'All versions' }}</h2><ul class="space-y-1">
+        {% if not versions %}<li>None yet.</li>{% endif %}
+        {% for v in versions %}<li>Version {{ v.number }}{{ ': back to the general formula' if v.definition is none }}{{ ' (in use now)' if (v.override_id, v.number) == (current.override_id, current.number) }} — from {{ v.term.semester ~ ' ' ~ v.term.year_name if v.term else 'the beginning' }}{% if v.row %}; {{ v.row.created_by }}, {{ v.row.created_at.strftime('%b %d, %Y') }}{% if v.row.reason %}: “{{ v.row.reason }}”{% endif %}{% endif %}</li>{% endfor %}</ul></div>
 </div>
 {% if can_edit %}
 <script>

@@ -16,7 +16,7 @@ from website import db
 from website.faculty import permissions
 from website.faculty.accounts import actor_from
 from website.faculty.main.routes import grading_faculty_id, main
-from website.grading import classes as C, formula as F, windows as W
+from website.grading import admin_edit as E, classes as C, formula as F, sheet as S, windows as W
 from website.models import AcademicTerm, FacultyAssignment, User
 
 BUSY = 'Another change to this class was being saved at the same moment. Nothing was saved; please try again.'
@@ -126,14 +126,14 @@ def grading_grade_management():
     use_window = W.enabled() and C.has_id(term)
     at = W.now()
     may = W.decision(term.id, current_user.id, at) if use_window else {'ok': False, 'reason': None, 'until': None, 'extended': False}
-    version = W.version_of(cls, sub) if cls is not None else F.for_term(term)
+    version = W.version_of(cls, sub) if cls is not None else F.for_term(term, grading_faculty_id())
     unlinked = C.unlinked_count(grading_faculty_id()) if not past else 0
     return render_template(
         'grading/faculty/grade_management.html', title='Grade Management', active_nav='grades', assignments=classes,
         selected_assignment=cls, students=students, grades_dict=recs, term=term, past=past, submission=sub, submitted=submitted,
         locked=past or submitted, use_window=use_window, may=may, left=W.time_left(may['until'], at) if may['ok'] else None,
         old_terms=[t for t in C.terms_with_records(grading_faculty_id()) if not C.has_id(term) or past or t.id != term.id],
-        unlinked=unlinked, score=_score_text, point_of=lambda s: '%.2f' % F.grade_point(version.definition, s),
+        rank=S.ranks(recs, students), unlinked=unlinked, score=_score_text, point_of=lambda s: '%.2f' % F.grade_point(version.definition, s),
         pct=lambda period, part: F.percent_label(version.definition['components'][period][part]))
 
 
@@ -157,7 +157,7 @@ def _save_scores():
         maxes = C.parse_maxes(request.form)
         errors = []
         C.save_maxes(cls, maxes, current_user.full_name)
-        version = F.for_term(cls.term)
+        version = W.version_of(cls)
         posted = {_int(x) for x in request.form.getlist('student_id')}
         mine = sorted(posted & set(names))                   # an id that is not in the class list is ignored
         C.ensure_rows(cls, mine, recs)
@@ -254,7 +254,7 @@ def _grading_header_map(ws, header_row):
 
 
 def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
-    """Write the shared header/metadata/table layout used by export and template."""
+    """The layout before 2026-12-I, used while the feature flag i2_sheet_like_screen is OFF."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
     ws['A1'] = 'GRADE MANAGEMENT SHEET'
@@ -274,9 +274,13 @@ def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         cell.border = border
-    for row_offset, student in enumerate(students, start=1):
+    row = header_row
+    for student in students:
+        row += 1
+        if students.label_before(student):                              # 2026-12-I (3.7)
+            ws.cell(row=row, column=2, value=students.LABEL).font = Font(bold=True)
+            row += 1
         g = grades_dict.get(student.applicant_id)
-        row = header_row + row_offset
         ws.cell(row=row, column=1, value=student.old_student_id or '').border = border
         ws.cell(row=row, column=2, value=student.name).border = border
         for col, (_, field) in enumerate(GRADING_COLUMN_SPECS, start=3):
@@ -295,13 +299,17 @@ def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
 
 def _send_sheet(assignment_id, include_scores, prefix):
     from openpyxl import Workbook
+    from website import feature_flags
     cls, past = _own_class(assignment_id)
     if cls is None:
         return _back()
     students, recs = _open_class(cls, past)
     wb = Workbook()
-    wb.active.title = 'Grades'
-    _grading_write_sheet(wb.active, cls, students, recs, include_scores)
+    if feature_flags.enabled(S.FLAG):
+        S.write(wb, cls, students, recs, W.version_of(cls, W.submission(cls)), include_scores)
+    else:
+        wb.active.title = 'Grades'
+        _grading_write_sheet(wb.active, cls, students, recs, include_scores)
     output = io.BytesIO()
     wb.save(output)
     output.seek(0)
@@ -322,10 +330,28 @@ def grading_grades_template(assignment_id):
     return _send_sheet(assignment_id, False, 'Template_Grades')
 
 
+def _accept_file(cls, check):
+    """2026-12-I (3.3): say and record what is wrong with an uploaded class record. False = do not import it."""
+    from website.admin_tools.common import audit
+    if check['status'] in (S.OK, S.OLDER):
+        return True
+    block = check['block'] or S.policy() == 'block'
+    tampered = check['status'] == S.TAMPERED
+    audit('grade_import_check', actor_from(current_user), {
+        'class': cls.label, 'assignment_id': cls.assignment.id, 'result': check['status'], 'what': check['message'][:1000],
+        'cells': len(check['cells']), 'blocked': block}, term_id=cls.term.id if C.has_id(cls.term) else None)
+    db.session.commit()
+    flash(('The formula part of this file was manipulated. ' if tampered else 'This file is out of date. ') + check['message'],
+          'danger' if block else 'warning')
+    flash('Nothing was imported. Download a fresh template or export, copy your scores into it and import that file.' if block else
+          'Only the scores are imported. The results are calculated by the system with the formula in force.', 'warning')
+    return not block
+
+
 @main.route("/grades/grade_management/import/<int:assignment_id>", methods=['POST'])
 @login_required
 def grading_import_grades(assignment_id):
-    from openpyxl import load_workbook
+    from website import feature_flags
     cls, _ = _own_class(assignment_id, allow_past=False)
     if cls is None:
         return _back()
@@ -337,10 +363,17 @@ def grading_import_grades(assignment_id):
         flash('Only .xlsx Excel files are supported.', 'danger')
         return _back(cls)
     try:
-        ws = load_workbook(file, data_only=True).active
-    except Exception:
-        flash('The uploaded file could not be opened as an Excel workbook.', 'danger')
+        ws_formulas, ws, wb = S.open_upload(file.stream)
+    except S.SheetError as e:
+        flash(str(e), 'danger')
         return _back(cls)
+    check = {'status': S.OK, 'meta': S.read_meta(wb) or None}
+    if check['meta'] and (check['meta']['faculty'], check['meta']['subject'], check['meta']['section']) != cls.key:
+        check['meta'] = None
+    if feature_flags.enabled(S.CHECK_FLAG):
+        check = S.inspect(ws_formulas, wb, cls, W.version_of(cls))
+        if not _accept_file(cls, check):
+            return _back(cls)
     header_row = next((r for r in range(1, 16) if all(_grading_header_map(ws, r)[1:])), None)
     if header_row is None:
         flash('No header row found. Please use the downloaded template file.', 'danger')
@@ -354,21 +387,27 @@ def grading_import_grades(assignment_id):
         for key in ((s.name or '').strip().upper(), f"{(s.last_name or '').strip().upper()}, {(s.first_name or '').strip().upper()}"):
             by_name[key] = None if key in by_name and by_name[key] is not s else s      # two students, one name: needs the ID
     names = {s.applicant_id: s.name for s in students}
+    planned = {r: next((s for s in students if s.applicant_id == who), None) for r, who in (check['meta'] or {'plan': {'rows': []}})['plan']['rows']}
     errors, updated, skipped, touched = [], 0, 0, set()
     try:
         db.session.rollback()
         W.check_editable(cls)
         recs = C.records([cls], cls.term, lock=True)[cls.key]
-        version = F.for_term(cls.term)
-        if not cls.settings_saved:
-            C.save_maxes(cls, cls.maxes, current_user.full_name)
-        for row in ws.iter_rows(min_row=header_row + 1, max_row=ws.max_row):
+        C.reload_maxes(cls)
+        version = W.version_of(cls)
+        new_maxes = S.changed_maxes(ws, check['meta'], cls)
+        if new_maxes is not None or not cls.settings_saved:
+            C.save_maxes(cls, new_maxes or cls.maxes, current_user.full_name)
+        for row in ws.iter_rows(min_row=header_row + 1, max_row=min(ws.max_row, header_row + S.MAX_ROWS)):
             value = lambda col: row[col - 1].value if col and col <= len(row) else None
             id_str = '' if value(id_col) is None else str(value(id_col)).strip()
             name_str = '' if value(name_col) is None else str(value(name_col)).strip()
-            if not id_str and not name_str:
+            if not id_str and (not name_str or name_str.upper() in (C.Roster.LABEL, S.PERFECT)):
                 continue
             student = by_id.get(id_str) if id_str else None
+            if student is None and not id_str:                   # the file knows which of two equal names this row is
+                who = planned.get(row[0].row)
+                student = who if who is not None and (who.name or '').strip() == name_str else None
             if student is None and name_str:
                 student = by_name.get(name_str.upper())
             if student is None:
@@ -392,11 +431,17 @@ def grading_import_grades(assignment_id):
                     setattr(g, field, v)
                 F.apply(version.definition, cls, g)
                 updated += 1
-        if not updated:
+        if new_maxes is not None:
+            over = ['%s — %s: %g exceeds max %g.' % (names.get(sid, 'A student'), C.field_label(f), getattr(g, f), new_maxes[m])
+                    for sid, g in recs.items() for f, m in C.MAX_OF.items() if new_maxes[m] and (getattr(g, f) or 0) > new_maxes[m]]
+            if over:
+                raise C.ClassError('The perfect scores in the file are lower than scores already saved. Nothing was imported. ' + ' '.join(over[:10]))
+            C.recalc(cls, recs.values(), version)
+        if not updated and new_maxes is None:
             db.session.rollback()
         else:
             db.session.commit()
-    except W.WindowError as e:
+    except (C.ClassError, W.WindowError) as e:
         db.session.rollback()
         flash(str(e), 'danger')
         return _back(cls)
@@ -404,8 +449,8 @@ def grading_import_grades(assignment_id):
         db.session.rollback()
         flash(BUSY, 'danger')
         return _back(cls)
-    if updated:
-        flash(f'Successfully imported grades for {updated} student(s).', 'success')
+    if updated or new_maxes is not None:
+        flash(f'Successfully imported grades for {updated} student(s).' + (' The perfect scores were updated.' if new_maxes is not None else ''), 'success')
     elif errors:
         flash('No grades were imported. Please correct the file and try again.', 'warning')
     else:
@@ -435,7 +480,7 @@ def grading_print_faculty_report(assignment_id, report_type):
     for s in students:
         g = recs.get(s.applicant_id)
         pct = (getattr(g, column) or 0) if g is not None else 0
-        rows.append({'name': s.name, 'percentage': pct,
+        rows.append({'name': s.name, 'percentage': pct, 'irregular_label': students.label_before(s),
                      'grade_point': 5.00 if g is None else 0 if pct == 0 else F.grade_point(version.definition, pct)})
     return render_template('grading/faculty/print_rog.html', assignment=cls, students=rows, report_title=title,
                            current_date=datetime.now().strftime("%Y-%m-%d"))
@@ -586,13 +631,47 @@ def grading_formula():
     from website.schema_guard import migration_applied
     from website.terms import order_key
     term = C.current_term()
-    current = F.for_term(term)
+    manage = permissions.can('formula.manage')
+    own_ready = _own_formulas_ready()
+    # 2026-12-I (3.5b): the administrator looks at the general formula or at one teacher; a teacher sees the own effective formula
+    teacher, people = None, []
+    if manage and own_ready:
+        people = W.teachers().filter(User.status == 'active').order_by(User.full_name).all()
+        teacher = W.teachers().filter(User.id == (_int(request.args.get('faculty_id')) or 0)).first()
+    elif not manage and permissions.can('grades.encode') and request.args.get('general') != '1':
+        teacher = db.session.get(User, current_user.id)
+    current = F.for_term(term, teacher.id if teacher is not None else None)
+    users = {}
+    if manage and own_ready:
+        users = {u.id: u.full_name for u in User.query.filter(User.id.in_(list(F.overrides()) or [0]))}
+    with_own = sorted(((users.get(fid, '#%d' % fid), fid, F.override_for(term, fid)) for fid in users), key=lambda x: x[0].lower())
     key = order_key(term.year_name, term.semester) if term is not None else None
     starts = [t for t in AcademicTerm.query.all() if order_key(t.year_name, t.semester) and (key is None or order_key(t.year_name, t.semester) >= key)]
     starts.sort(key=lambda t: order_key(t.year_name, t.semester))
-    return render_template('grading/admin/formula.html', title='Grading Formula', current=current, versions=F.versions(), F=F, term=term,
+    return render_template('grading/admin/formula.html', title='Grading Formula', current=current, F=F, term=term,
+                           versions=F.overrides().get(teacher.id, []) if teacher is not None and (manage or current.override_id) else F.versions(),
+                           teacher=teacher, people=people, with_own=with_own, manage=manage,
                            starts=starts, can_edit=permissions.can('formula.manage') and feature_flags.enabled('h8_grading_formula')
                            and migration_applied('0036_grading_formulas') and C.tied())
+
+
+def _own_formulas_ready():
+    from website import feature_flags
+    from website.schema_guard import migration_applied
+    return feature_flags.enabled(F.OVERRIDE_FLAG) and migration_applied(F.OVERRIDES)
+
+
+def _posted_teacher():
+    """The teacher the posted formula is for; None = the general formula."""
+    raw = (request.form.get('faculty_id') or '').strip()
+    if not raw:
+        return None
+    if not _own_formulas_ready():
+        raise W.WindowError('A formula for one teacher is switched off.')
+    teacher = W.teachers().filter(User.id == (_int(raw) or 0)).first()
+    if teacher is None:
+        raise W.WindowError('Choose a teacher.')
+    return teacher
 
 
 def _posted_formula():
@@ -606,8 +685,9 @@ def grading_formula_preview():
     """Live example (and, with ?impact=1, how many draft classes would change). Changes nothing."""
     try:
         definition, start = _posted_formula()
-    except F.FormulaError as e:
-        return jsonify({'ok': False, 'errors': e.messages})
+        teacher = _posted_teacher()
+    except (F.FormulaError, W.WindowError) as e:
+        return jsonify({'ok': False, 'errors': getattr(e, 'messages', [str(e)])})
     ex = []
     for k in ('quiz', 'recitation', 'activity', 'exam'):
         try:
@@ -619,7 +699,7 @@ def grading_formula_preview():
         term = C.current_term()
         from website.terms import order_key
         applies = start is not None and C.has_id(term) and order_key(start.year_name, start.semester) <= order_key(term.year_name, term.semester)
-        out['classes'], out['students'] = W.formula_impact(term, definition) if applies else (0, 0)
+        out['classes'], out['students'] = W.formula_impact(term, definition, teacher.id if teacher is not None else None) if applies else (0, 0)
         out['applies_now'] = bool(applies)
     db.session.rollback()
     return jsonify(out)
@@ -630,7 +710,7 @@ def grading_formula_preview():
 def grading_formula_save():
     from website import feature_flags
     from website.schema_guard import migration_applied
-    back = redirect(url_for('faculty_main.grading_formula'))
+    back = redirect(url_for('faculty_main.grading_formula', faculty_id=_int(request.form.get('faculty_id'))))
     if not feature_flags.enabled('h8_grading_formula') or not migration_applied('0036_grading_formulas'):
         flash('Editing the grading formula is switched off.', 'danger')
         return back
@@ -638,13 +718,23 @@ def grading_formula_save():
         flash('Tick the confirmation first. Nothing was saved.', 'danger')
         return back
     try:
-        definition, start = _posted_formula()
+        remove = request.form.get('remove') == '1'
+        definition, start = (None, db.session.get(AcademicTerm, _int(request.form.get('term_id')) or 0)) if remove else _posted_formula()
+        teacher = _posted_teacher()
+        if remove and teacher is None:
+            raise W.WindowError('Choose a teacher.')
+        faculty_id = teacher.id if teacher is not None else None
         actor = actor_from(current_user)
         db.session.rollback()
         start = db.session.get(AcademicTerm, start.id) if start is not None else None
-        row, changed = W.save_formula(actor, definition, start, request.form.get('reason'), C.current_term())
+        if faculty_id is None:
+            row, changed = W.save_formula(actor, definition, start, request.form.get('reason'), C.current_term())
+            done = 'Version %d is saved.' % row.version_no
+        else:
+            row, changed, teacher = W.save_override(actor, faculty_id, definition, start, request.form.get('reason'), C.current_term())
+            done = ('%s uses the general formula again.' if remove else 'The own formula of %s is saved.') % teacher.full_name
         db.session.commit()
-        flash('Version %d is saved. %d draft record(s) were recalculated; submitted grades were not touched.' % (row.version_no, changed), 'success')
+        flash('%s %d draft record(s) were recalculated; submitted grades were not touched.' % (done, changed), 'success')
     except (F.FormulaError, W.WindowError) as e:
         db.session.rollback()
         for msg in getattr(e, 'messages', [str(e)]):
@@ -653,3 +743,50 @@ def grading_formula_save():
         db.session.rollback()
         flash('Somebody else saved a formula at the same moment. Nothing was saved; please check and try again.', 'danger')
     return back
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-I (3.5a): the administrator corrects a record from Student Records
+# ---------------------------------------------------------------------------
+
+@main.route('/grading-admin/grade/<int:grade_id>/edit', methods=['GET', 'POST'])
+@login_required
+def grade_admin_edit(grade_id):
+    """Administrator only (permissions: grades.admin_edit). Everything is checked again behind the locks in admin_edit.save()."""
+    from website.models import Applicant, Grade
+    g = db.session.get(Grade, grade_id) or abort(404)
+    student_id = g.student_id
+    back = redirect(url_for('faculty_main.grading_view_student_grades', student_id=student_id) + '#records')
+    if not E.enabled():
+        flash('Editing grades from Student Records is switched off, or database migration 0039 has not been applied yet.', 'danger')
+        return back
+    typed = None
+    if request.method == 'POST':
+        try:
+            actor = actor_from(current_user)
+            db.session.rollback()
+            n, label = E.save(actor, grade_id, request.form)
+            db.session.commit()
+            flash('Saved. %d record(s) of %s changed. The correction is in the edit history; nothing was released or submitted.' % (n, label), 'success')
+            return back
+        except E.EditError as e:
+            db.session.rollback()
+            for msg in e.messages:
+                flash(msg, 'danger')
+        except (IntegrityError, OperationalError):
+            db.session.rollback()
+            flash(BUSY, 'danger')
+        typed = request.form                                         # show again what was typed, with the state of now
+    try:
+        found = E.find(grade_id)
+    except E.EditError as e:
+        flash(str(e), 'danger')
+        return back
+    if found is None:
+        abort(404)
+    sub = W.submission(found.cls)
+    value = lambda name, stored: typed.get(name, '') if typed is not None and name in typed else '' if stored is None else '%g' % stored
+    return render_template('grading/admin/edit_grade.html', title='Edit grades', student=db.session.get(Applicant, student_id), found=found, sub=sub,
+                           submitted=sub is not None and sub.status == W.SUBMITTED, version=W.version_of(found.cls, sub), F=F, C=C, E=E,
+                           seen=E.stamp(found.grade, found.cls, sub), value=value, typed=typed or {},
+                           max_name=lambda m: m[:-4] + 'e' if m.endswith('_exam') else m), 400 if typed is not None else 200

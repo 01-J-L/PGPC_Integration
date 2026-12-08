@@ -10,6 +10,7 @@ import pytest
 
 from conftest import ROOT, login_as, login_student, make_student
 from h_helpers import faculty_login, flashes, footprint, make_user, set_setting, use_term
+from i_helpers import FOLLOWS
 
 Y = ('2040-2041', '2041-2042')
 
@@ -93,6 +94,7 @@ def test_manual_change_is_the_same_from_both_screens(app, client, dbx, program, 
     s, enrolling = enrolled(dbx, program), make_student(dbx, program, status='Enrolling')
     money = {k: v for k, v in footprint(dbx, s).items() if k != 'applicant'}
     admin = make_user(dbx, 'admin', system='admission')
+    set_setting(dbx, FOLLOWS, '0' if screen == 'faculty' else '1')     # 2026-12-I: the faculty form exists only with the flag OFF
     for key, want in (('t2', (Y[0], '2nd Semester')), ('t3', (Y[1], '1st Semester'))):          # both transitions
         dbx.x("UPDATE applicants SET application_status='Enrolled', original_enrollment_status=NULL WHERE applicant_id=%s", (s['applicant_id'],))
         if screen == 'enrollment':
@@ -131,6 +133,7 @@ def test_opening_clears_the_old_end_date_so_scheduling_is_not_locked(app, client
 
 
 def test_saving_dates_of_the_current_term_moves_nobody(app, dbx, program, T):
+    set_setting(dbx, FOLLOWS, '0')
     s = enrolled(dbx, program)
     c = faculty_login(app, make_user(dbx, 'admin', system='admission'))
     r = c.post('/faculty/system-settings', data={'select_year': '', 'new_year': Y[0], 'current_semester': '1', 'active_start_date': '2040-08-01',
@@ -253,7 +256,7 @@ def test_old_disagreement_is_shown_and_aligned(app, client, dbx, program, T):
     s = enrolled(dbx, program)
     set_setting(dbx, 'current_semester', '2')
     login_as(client, 'admin')
-    assert 'faculty side uses another term' in client.get('/admin/manage-academic-term').get_data(as_text=True)
+    assert 'the faculty settings (school_year, current_semester) say 2nd Semester' in client.get('/admin/manage-academic-term').get_data(as_text=True)
     client.post('/admin/academic-term/align-faculty')
     assert set(everywhere(app, dbx).values()) == {(Y[0], '1st Semester')} and status(dbx, s)['application_status'] == 'Enrolled'
 
