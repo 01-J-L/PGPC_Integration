@@ -59,10 +59,7 @@ def test_python_rounding_is_kept():
 
 
 def test_no_perfect_score_counts_as_zero():
-    assert F.equivalent(10, 0) is F.equivalent(10, None) is None and F.equivalent(None, 50) == 0
-    for f in (F.V1, F.PGPC40):                               # also with a base of 40: a part that does not exist gives nothing
-        assert F.transmute(f, 'quiz', None) == 0
-        assert F.compute(f, {k: (None,) * 4 for k in ('prelim', 'midterm', 'finals')})['final_grade'] == 0
+    assert F.equivalent(10, 0) == F.equivalent(10, None) == F.equivalent(None, 50) == 0
 
 
 def form(**over):

@@ -3,7 +3,7 @@
 --  Padre Garcia Polytechnic College: Admission + Faculty + Grading +
 --  Accounting, all in ONE database.
 --
---  Generated from website/models.py (113 tables, migrations up to 0041). Safe to re-run:
+--  Generated from website/models.py (112 tables, migrations up to 0040). Safe to re-run:
 --  every table uses CREATE TABLE IF NOT EXISTS and the seed data uses
 --  ON DUPLICATE KEY UPDATE / WHERE NOT EXISTS.
 --
@@ -1594,7 +1594,7 @@ CREATE TABLE IF NOT EXISTS auth_throttle (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
---  Tables of migrations 0012 - 0041 (2026-11 / 2026-12 rounds, round I included)
+--  Tables of migrations 0012 - 0040 (2026-11 / 2026-12 rounds, round I included)
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `academic_term_dates` (
   `academic_term_id` int(11) NOT NULL,
@@ -2183,23 +2183,6 @@ CREATE TABLE IF NOT EXISTS `submission_formula_overrides` (
   CONSTRAINT `submission_formula_overrides_ibfk_2` FOREIGN KEY (`override_id`) REFERENCES `grading_formula_overrides` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS formula_default_changes (
-	grade_id INTEGER NOT NULL, 
-	old_prelim_grade FLOAT, 
-	old_midterm_grade FLOAT, 
-	old_midterm_standing FLOAT, 
-	old_final_term_grade FLOAT, 
-	old_final_grade FLOAT, 
-	old_final_grade_point FLOAT, 
-	new_prelim_grade FLOAT, 
-	new_midterm_grade FLOAT, 
-	new_midterm_standing FLOAT, 
-	new_final_term_grade FLOAT, 
-	new_final_grade FLOAT, 
-	new_final_grade_point FLOAT, 
-	PRIMARY KEY (grade_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2249,8 +2232,7 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0037_grade_submission', 'built into full.sql', NOW()),
   ('0038_section_assignment_snapshots', 'built into full.sql', NOW()),
   ('0039_grade_edit_audit', 'built into full.sql', NOW()),
-  ('0040_grading_formula_overrides', 'built into full.sql', NOW()),
-  ('0041_default_formula_40_based', 'built into full.sql', NOW());
+  ('0040_grading_formula_overrides', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 
@@ -2456,9 +2438,6 @@ INSERT IGNORE INTO form_field_settings (`form_key`, `field_key`, `is_visible`, `
 
 INSERT IGNORE INTO grading_formulas (`id`, `version_no`, `effective_term_id`, `definition`, `reason`, `created_by`, `created_at`) VALUES
 (1, 1, NULL, '{"components": {"prelim": {"quiz": 20.0, "recitation": 20.0, "activity": 10.0, "exam": 50.0}, "midterm": {"quiz": 20.0, "recitation": 10.0, "activity": 20.0, "exam": 50.0}, "finals": {"quiz": 20.0, "recitation": 20.0, "activity": 10.0, "exam": 50.0}}, "standing": {"prelim": 50.0, "midterm": 50.0}, "final": {"standing": 60.0, "finals": 40.0}, "scale": [[96, 1.0], [92, 1.25], [88, 1.5], [84, 1.75], [80, 2.0], [75, 2.25], [70, 2.5], [65, 2.75], [60, 3.0], [0, 5.0]]}', 'The formula that was written in the program before 2026-12-H', 'migration 0036', NOW());
-
--- 2026-12-J: the default formula, the 40-based grading sheet of the school
-INSERT INTO grading_formulas (version_no, effective_term_id, definition, reason, created_by, created_at) SELECT COALESCE(MAX(version_no), 0) + 1, NULL, '{"components": {"prelim": {"quiz": 20.0, "recitation": 20.0, "activity": 10.0, "exam": 50.0}, "midterm": {"quiz": 20.0, "recitation": 20.0, "activity": 10.0, "exam": 50.0}, "finals": {"quiz": 20.0, "recitation": 20.0, "activity": 10.0, "exam": 50.0}}, "standing": {"prelim": 50.0, "midterm": 50.0}, "final": {"standing": 60.0, "finals": 40.0}, "scale": [[98, 1.0], [95, 1.25], [92, 1.5], [89, 1.75], [86, 2.0], [83, 2.25], [80, 2.5], [77, 2.75], [75, 3.0], [0, 5.0]], "base": {"quiz": 40.0, "recitation": 0.0, "activity": 40.0, "exam": 40.0}, "rounding": "half_up"}', 'The 40-based grading sheet of the school (default)', 'migration 0041', NOW() FROM grading_formulas HAVING SUM(created_by = 'migration 0041') = 0;
 
 INSERT IGNORE INTO system_settings (`setting_key`, `setting_value`) VALUES
 ('admission_form_editable', '1'),

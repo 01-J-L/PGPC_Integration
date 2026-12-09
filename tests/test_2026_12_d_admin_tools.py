@@ -95,7 +95,6 @@ def test_migrations_rerun_is_a_noop(dbx):
     for m in [m for m in MIGRATIONS if m['id'] >= '0024']:
         for sql in m['build'](cur):
             cur.execute(sql)                         # CREATE ... IF NOT EXISTS / INSERT IGNORE: nothing changes
-    cur.execute("DELETE FROM grading_formulas WHERE created_by = 'migration 0041'")     # conftest removed it: 0041 brought it back
     conn.commit()
     conn.close()
     after = {r['t']: r['n'] for r in dbx.q("SELECT 'ffs' t, COUNT(*) n FROM form_field_settings UNION ALL "

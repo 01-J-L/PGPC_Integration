@@ -88,7 +88,7 @@ _BY_CAPABILITY = {
                      'accept_substitution_request'),
     'grades.encode': ('grading_faculty_dashboard', 'grading_manage_classes', 'grading_remove_assignment',
                       'grading_grade_management', 'grading_export_grades', 'grading_grades_template',
-                      'grading_import_grades', 'grading_print_faculty_report', 'grading_print_class_record', 'grading_submit_class'),
+                      'grading_import_grades', 'grading_print_faculty_report', 'grading_submit_class'),
 }
 ENDPOINTS = {e: cap for cap, names in _BY_CAPABILITY.items() for e in names}
 PUBLIC_ENDPOINTS = ('grading_logout',)

@@ -74,7 +74,7 @@ def test_headings_are_the_headings_of_the_screen(dbx, g):
     thead = html[html.index('<thead>'):html.index('<tbody>')]
     text = lambda x: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', re.sub(r'<br>', ' ', x))).strip()
     rows_ = re.findall(r'<tr.*?</tr>', thead, re.S)
-    on_screen = [[text(c) for c in re.findall(r'<th.*?</th>', r, re.S) if 'hidden-col' not in c] for r in rows_[:4]]
+    on_screen = [[text(c) for c in re.findall(r'<th.*?</th>', r, re.S)] for r in rows_[:4]]
     _, ws = book(download(g, 'template'))
     excel = lambda row: [str(c.value) for c in ws[row] if c.value is not None and not ws.column_dimensions[c.column_letter].hidden]
     squeeze = lambda xs: [x.replace(' ', '') for x in xs]
@@ -154,12 +154,11 @@ def _grid(rng, n, maxes):
 
 @needs_office
 def test_excel_gives_exactly_the_server_result(app, tmp_path):
-    """About 2,800 rows over version 1, the 40-based default and random formulas, calculated by LibreOffice and by the server."""
+    """About 2,000 rows over the built-in formula and random ones, calculated by LibreOffice and by the server."""
     rng = random.Random(20261208)
     sheets, wb = [], Workbook()
     wb.remove(wb.active)
-    for k, definition in enumerate([F.V1, F.PGPC40] + [_formula(rng) for _ in range(6)] + [F.PGPC40] + [dict(
-            _formula(rng), base={'quiz': rng.choice([0, 50, 37.5]), 'recitation': rng.choice([0, 40]), 'activity': 50, 'exam': 0}, rounding=r) for r in ('half_up', 'half_even')]):
+    for k, definition in enumerate([F.V1, F.V1] + [_formula(rng) for _ in range(6)]):
         maxes = {m: rng.choice([0, 10, 20, 25, 50, 100]) if k % 2 else {'q': 10, 'a': 50}.get(m[6], 100) for m in S.C.MAX_FIELDS}
         data = _grid(rng, 250, maxes)
         ws = wb.create_sheet('S%d' % k)
@@ -186,18 +185,15 @@ def test_excel_gives_exactly_the_server_result(app, tmp_path):
             got = {key: ws[at(key, r)].value for key in want}
             assert got == want, (k, i, got, want, dict(row))
             for period, t in (('prelim', 'p'), ('midterm', 'm'), ('finals', 'f')):
-                eq = [F.rounded(definition, F.transmute(definition, k, v)) for (k, _), v in zip(F.PARTS, parts[period])]
-                assert ws[at(t + '_quiz_pct', r)].value == eq[0]
-                assert ws[at(t + '_act_pct', r)].value == eq[2]
-                assert ws[at(t + '_exam_pct', r)].value == eq[3]
+                assert ws[at(t + '_quiz_pct', r)].value == round(parts[period][0])
+                assert ws[at(t + '_act_pct', r)].value == round(parts[period][2])
+                assert ws[at(t + '_exam_pct', r)].value == round(parts[period][3])
             for key, point in (('prelim_grade', 'prelim_point'), ('midterm_grade', 'midterm_point'), ('midterm_standing', 'standing_point'), ('final_term_grade', 'finals_point')):
                 assert ws[at(point, r)].value == F.grade_point(definition, want[key])
             halves += sum(1 for key in ('prelim_grade', 'midterm_grade', 'midterm_standing', 'final_term_grade', 'final_grade')
                           if ws[at('x_' + key, r)].value % 1 == .5)
             compared += 1
-            values = S.row_values(definition, cls, row)                        # what the file shows before it is calculated
-            assert all(values[key] == pytest.approx(ws[at(key, r)].value, abs=1e-9) for key in values)
-    assert compared == 11 * 253 and halves > 100, halves          # the .5 cases are really in there
+    assert compared == 8 * 253 and halves > 100, halves          # the .5 cases are really in there
 
 
 @needs_office

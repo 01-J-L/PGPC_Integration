@@ -2581,24 +2581,3 @@ class SubmissionFormulaOverride(db.Model):
     override_id = db.Column(db.Integer, db.ForeignKey('grading_formula_overrides.id', ondelete='RESTRICT'), nullable=False)
 
     __table_args__ = (_INNODB,)
-
-
-class FormulaDefaultChange(db.Model):
-    """2026-12-J: the results of a draft record before and after migration 0041 made the 40-based formula the default."""
-    __tablename__ = 'formula_default_changes'
-
-    grade_id = db.Column(db.Integer, primary_key=True, autoincrement=False)
-    old_prelim_grade = db.Column(db.Float)
-    old_midterm_grade = db.Column(db.Float)
-    old_midterm_standing = db.Column(db.Float)
-    old_final_term_grade = db.Column(db.Float)
-    old_final_grade = db.Column(db.Float)
-    old_final_grade_point = db.Column(db.Float)
-    new_prelim_grade = db.Column(db.Float)
-    new_midterm_grade = db.Column(db.Float)
-    new_midterm_standing = db.Column(db.Float)
-    new_final_term_grade = db.Column(db.Float)
-    new_final_grade = db.Column(db.Float)
-    new_final_grade_point = db.Column(db.Float)
-
-    __table_args__ = (_INNODB,)
