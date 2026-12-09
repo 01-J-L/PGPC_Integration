@@ -216,7 +216,17 @@ ask "Start the update now? The app will be offline for about a minute during ste
 # ----------------------------------------------------------------------------- 2. backups
 step "2/8  Backups"
 B="$BACKUP_ROOT/$TS"; mkdir -p "$B"; chmod 700 "$BACKUP_ROOT" "$B"
-mysqldump --defaults-extra-file="$MYCNF" --single-transaction --routines --events --triggers "$DB_NAME" > "$B/database.sql"
+# 2026-12-J: uploaded documents are MEDIUMBLOB (5 MB each), so one `applicants` row can be
+# larger than the server's default max_allowed_packet (16-64 MB). That made mysqldump fail with
+# "Error 2013: Lost connection to server during query" and stopped the whole update at step 2.
+if ! mysqldump --defaults-extra-file="$MYCNF" --single-transaction --quick \
+        --max-allowed-packet=1G --routines --events --triggers "$DB_NAME" > "$B/database.sql"; then
+    echo
+    echo "   ${RED}STOPPED:${RST} the database backup failed. Nothing else was changed."
+    echo "   If the error says 'Lost connection to server during query' or 'packet bigger', raise the limit and retry:"
+    echo "     sudo mysql -e \"SET GLOBAL max_allowed_packet=1073741824\""
+    die "The database backup is incomplete ($B/database.sql)."
+fi
 tail -1 "$B/database.sql" | grep "Dump completed" >/dev/null || die "The database backup is incomplete ($B/database.sql). Nothing else was changed."
 ok "database  -> $B/database.sql ($(du -h "$B/database.sql" | cut -f1))"
 tar -czf "$B/code.tgz" -C "$APP_DIR" --exclude="./$(basename "$VENV")" --exclude='__pycache__' --exclude='*.pyc' .
