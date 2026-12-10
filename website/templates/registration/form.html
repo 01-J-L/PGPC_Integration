@@ -163,6 +163,12 @@
             <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300" data-filter="back">Back subjects</button>
             <button type="button" class="avail-filter min-h-[44px] px-3 rounded border border-gray-300" data-filter="all">All</button>
         </div>
+        <div class="w-full relative">
+            <label for="avail-search" class="sr-only">Search available subjects by course code or description</label>
+            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true"></i>
+            <input type="search" id="avail-search" autocomplete="off" placeholder="Search course code or description..."
+                   class="{{ input_class() }} w-full min-h-[44px] pl-9">
+        </div>
     </div>
     <div class="relative overflow-x-auto">
     <table class="min-w-full text-sm">
@@ -173,7 +179,7 @@
         <tbody class="divide-y divide-gray-100">
         {% for r in available %}
             {% set s = r.subject %}
-            <tr class="avail-row align-top {{ 'bg-gray-50 text-gray-400' if r.status == 'blocked' }}" data-status="{{ r.status }}" data-back="{{ '1' if r.back else '0' }}" data-offered="{{ '1' if r.offered else '0' }}">
+            <tr class="avail-row align-top {{ 'bg-gray-50 text-gray-400' if r.status == 'blocked' }}" data-status="{{ r.status }}" data-back="{{ '1' if r.back else '0' }}" data-offered="{{ '1' if r.offered else '0' }}" data-search="{{ (s.subject_code ~ ' ' ~ s.description)|lower }}">
                 <td class="px-5 py-2 font-medium whitespace-nowrap">{{ s.subject_code }}
                     {% if r.offered %}<span class="block w-max mt-1 px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-semibold">Offered this semester</span>
                     {% else %}<span class="block w-max mt-1 text-[11px] font-normal text-gray-500">Not offered this semester</span>{% endif %}</td>
@@ -203,6 +209,7 @@
                 </td>
             </tr>
         {% else %}<tr><td colspan="6" class="px-5 py-6 text-center text-gray-500">Every curriculum subject is already on the form.</td></tr>{% endfor %}
+        {% if available %}<tr id="avail-none" class="hidden"><td colspan="6" class="px-5 py-6 text-center text-gray-500" role="status">No subject matches your search in this filter.</td></tr>{% endif %}
         </tbody>
     </table>
     </div>
@@ -323,14 +330,33 @@
 <script>
 (function () {
     var buttons = document.querySelectorAll('.avail-filter');
+    var search = document.getElementById('avail-search');
+    var none = document.getElementById('avail-none');
+    var current = 'addable';
     function apply(mode) {
+        current = mode;
+        // Search by course code or description, within the chosen filter
+        var terms = search ? search.value.toLowerCase().trim().split(/\s+/).filter(Boolean) : [];
+        var shown = 0;
         document.querySelectorAll('.avail-row').forEach(function (tr) {
             var show = mode === 'all' || (mode === 'addable' && tr.dataset.status !== 'blocked') || (mode === 'offered' && tr.dataset.offered === '1' && tr.dataset.status !== 'blocked') || (mode === 'back' && tr.dataset.back === '1');
+            var text = tr.dataset.search || '';
+            if (show && terms.length) show = terms.every(function (t) { return text.indexOf(t) !== -1; });
             tr.classList.toggle('hidden', !show);
+            if (show) shown++;
         });
+        if (none) none.classList.toggle('hidden', shown > 0);
         buttons.forEach(function (b) { b.classList.toggle('bg-gray-100', b.dataset.filter === mode); b.setAttribute('aria-pressed', b.dataset.filter === mode); });
     }
     buttons.forEach(function (b) { b.addEventListener('click', function () { apply(b.dataset.filter); }); });
+    if (search) {
+        search.addEventListener('input', function () { apply(current); });
+        // Enter must not submit anything; Escape clears the search
+        search.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') e.preventDefault();
+            if (e.key === 'Escape') { search.value = ''; apply(current); }
+        });
+    }
     if (buttons.length) apply('addable');
 })();
 </script>
