@@ -685,7 +685,23 @@
                         const data = await response.json();
                         if (data.success) {
                             await Swal.fire('Success!', data.message, 'success');
-                            window.location.href = data.redirect || redirectUrl;
+                            if (data.redirect) {
+                                // Check-in: the registration form opens for printing in a new tab;
+                                // this tab reloads to show the checked-in state.
+                                const printTab = window.open(data.redirect, '_blank');
+                                if (!printTab) {
+                                    // Pop-up blocked: a link click always opens the new tab.
+                                    await Swal.fire({
+                                        title: 'Print the registration form',
+                                        html: `<a href="${data.redirect}" target="_blank" rel="noopener" class="text-blue-600 underline font-semibold">Open the registration form in a new tab</a>`,
+                                        icon: 'info',
+                                        confirmButtonText: 'Done'
+                                    });
+                                }
+                                window.location.reload();
+                            } else {
+                                window.location.href = redirectUrl;
+                            }
                         } else {
                             throw new Error(data.message);
                         }
