@@ -318,7 +318,7 @@ def _regform_print(**extra):
     g._sidebar_counts = {}
     fees, total = OF.fee_rows(SHEET_FEES)
     a = NS(last_name='Dela Cruz', first_name='Juan', middle_name='Santos', old_student_id='P202600123', control_number='P202600123')
-    return render_template('registration/print.html', f=_form(), a=a, years={}, semesters={}, section_label=str,
+    return render_template('registration/print.html', f=extra.pop('f', None) or _form(), a=a, years={}, semesters={}, section_label=str,
                            printed_at=dt.datetime(2026, 11, 30, 9), official=OF, fees=fees, fee_total=total,
                            fees_provisional=False, copies=OF.COPIES, residency='RESIDENT', with_permit=False, **extra)
 
@@ -337,6 +337,26 @@ def test_cr2_accounting_block_lists_every_or_and_the_soa_balance(app):
         assert 'SA – no down payment required' in html and 'data-acct="dp"' not in html and '6,300.00' in html
         html = _regform_print(accounting_block=None, down_payment=None)       # not enrolled / no DP: blank, as before
         assert 'regform-accounting-block' not in html and 'O.R. No.' not in html
+
+
+def test_compact_layout_for_many_subjects_keeps_the_or_and_amount_paid(app):
+    """2026-12: a long subject list tightens the layout (d1..d5) but never drops the
+    student's O.R. number, amount paid and balance from the Accounting signature area."""
+    from tests_unit.test_round3 import _form
+    block = {'down_payments': [{'receipt_number': '0012345', 'amount': D('1000'), 'payment_date': dt.date(2026, 12, 1)}],
+             'sa': False, 'sa_text': None, 'balance': D('7800.00'), 'previous_balance': D('0'), 'assessment_generated': True}
+    with app.test_request_context('/'):
+        for n, level in ((6, None), (13, 'd2'), (20, 'd4'), (26, 'd5')):
+            f = _form()
+            f.lines = [NS(subject_code='CS%03d' % i, description='Subject %d' % i, units=D('3')) for i in range(n)]
+            html = _regform_print(f=f, accounting_block=block, down_payment=None)
+            if level:
+                assert html.count('class="copy %s"' % level) == 2, n
+            else:
+                assert html.count('class="copy"') == 2, n
+            assert html.count('id="regform-accounting-block"') == 2, n       # both copies
+            assert html.count('data-acct="dp"') == 2 and '0012345' in html and '1,000.00' in html, n
+            assert html.count('data-acct="balance"') == 2 and '7,800.00' in html, n
 
 
 def test_cr3b_tuition_split_rows_on_the_printed_regform(app):
