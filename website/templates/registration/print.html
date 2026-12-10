@@ -80,6 +80,48 @@
         table.pt { border-collapse: collapse; width: 100%; table-layout: fixed; }
         table.pt th { background: #b4c6e7; border: 1px solid #000; font-size: 7.5pt; height: 0.42in; }
         table.pt td { border: 1px solid #000; height: 1.2in; font-size: 7pt; font-weight: bold; text-align: center; }
+        /* 2026-12: many subjects (irregular students) - the copy keeps its 6.2in so both copies stay on
+           one sheet; rows, header and notes tighten step by step (d1 lightest .. d4 tightest).
+           The server picks a level from the subject count; the script at the bottom goes further
+           while the copy still overflows (long descriptions wrap to two lines). */
+        .copy.d1 table.subj td { height: 0.25in; font-size: 7.5pt; }
+        .copy.d1 table.cor th { padding: 3px; }
+        .copy.d2 table.subj td, .copy.d3 table.subj td, .copy.d4 table.subj td { line-height: 1.0; }
+        .copy.d2 table.subj td { height: 0.2in; font-size: 7pt; }
+        .copy.d3 table.subj td { height: 0.165in; font-size: 6.6pt; }
+        .copy.d4 table.subj td { height: 0.14in; font-size: 6.2pt; }
+        .copy.d2 table.subj td.units, .copy.d3 table.subj td.units, .copy.d4 table.subj td.units { font-size: inherit; }
+        .copy.d2 table.cor th, .copy.d3 table.cor th, .copy.d4 table.cor th { padding: 2px 3px; font-size: 7.8pt; }
+        .copy.d2 table.cor tfoot td, .copy.d3 table.cor tfoot td, .copy.d4 table.cor tfoot td { padding: 2px 3px; }
+        .copy.d3 table.fee td, .copy.d4 table.fee td { height: 0.14in; font-size: 7pt; }
+        .copy.d2 .head img.seal { width: 0.62in; height: 0.62in; }
+        .copy.d3 .head img.seal, .copy.d4 .head img.seal { width: 0.5in; height: 0.5in; }
+        .copy.d2 .head .txt { line-height: 1.12; font-size: 9pt; }
+        .copy.d3 .head .txt, .copy.d4 .head .txt { line-height: 1.05; font-size: 8pt; }
+        .copy.d3 .head .txt .school, .copy.d4 .head .txt .school { font-size: 10pt; }
+        .copy.d3 .band, .copy.d4 .band { height: 0.12in; }
+        .copy.d2 .titlebar .title { font-size: 13pt; }
+        .copy.d3 .titlebar .title, .copy.d4 .titlebar .title { font-size: 12pt; }
+        .copy.d2 .info, .copy.d3 .info, .copy.d4 .info { margin-top: 0.05in; row-gap: 2px; }
+        .copy.d2 .body, .copy.d3 .body, .copy.d4 .body { margin-top: 0.05in; }
+        .copy.d3 .sigcol, .copy.d4 .sigcol { padding-top: 0.1in; }
+        .copy.d3 .sig .lbl, .copy.d4 .sig .lbl { margin-bottom: 0.1in; }
+        .copy.d3 .note, .copy.d4 .note, .copy.d5 .note { font-size: 6.8pt; margin-top: 2px; }
+        /* d5: last resort for very long lists (d4 + smaller rows and header) */
+        .copy.d5 table.subj td { height: 0.125in; font-size: 5.8pt; line-height: 1.0; }
+        .copy.d5 table.subj td.units { font-size: inherit; }
+        .copy.d5 table.cor th { padding: 1px 3px; font-size: 7.5pt; }
+        .copy.d5 table.cor tfoot td { padding: 1px 3px; }
+        .copy.d5 table.fee td { height: 0.13in; font-size: 6.8pt; }
+        .copy.d5 .head img.seal { width: 0.45in; height: 0.45in; }
+        .copy.d5 .head .txt { line-height: 1.0; font-size: 7.5pt; }
+        .copy.d5 .head .txt .school { font-size: 9.5pt; }
+        .copy.d5 .band { height: 0.1in; }
+        .copy.d5 .titlebar .title { font-size: 11pt; }
+        .copy.d5 .info { margin-top: 0.03in; row-gap: 1px; }
+        .copy.d5 .body { margin-top: 0.03in; }
+        .copy.d5 .sigcol { padding-top: 0.06in; }
+        .copy.d5 .sig .lbl { margin-bottom: 0.08in; }
         .toolbar { text-align: center; margin: 14px; font: 13px Arial, sans-serif; }
         .toolbar button { padding: 8px 18px; font-size: 13px; cursor: pointer; }
         .toolbar a { margin-left: 10px; }
@@ -100,7 +142,8 @@
 </div>
 
 {%- macro regform_copy(which) -%}
-<div class="copy">
+{%- set n = f.lines|length -%}
+<div class="copy{% if n > 22 %} d5{% elif n > 17 %} d4{% elif n > 14 %} d3{% elif n > 11 %} d2{% elif n > 9 %} d1{% endif %}">
     {% if f.status != 'finalized' %}<div class="draft-mark">DRAFT</div>{% endif %}
     <img class="band" src="{{ url_for('static', filename='images/regform/header_band.png') }}" alt="">
     <div class="head">
@@ -219,5 +262,23 @@
     {% endfor %}
 </div>
 {% endif %}
+<script>
+/* 2026-12: each copy gets the loosest level whose content still fits the copy's height
+   (the server's level, chosen from the subject count, stays when scripts do not run) */
+(function () {
+    var LEVELS = ['d1', 'd2', 'd3', 'd4', 'd5'];
+    function fit() {
+        document.querySelectorAll('.copy').forEach(function (c) {
+            LEVELS.forEach(function (l) { c.classList.remove(l); });
+            for (var i = 0; c.scrollHeight > c.clientHeight + 1 && i < LEVELS.length; i++) {
+                if (i) c.classList.remove(LEVELS[i - 1]);
+                c.classList.add(LEVELS[i]);
+            }
+        });
+    }
+    if (document.readyState === 'complete') fit(); else window.addEventListener('load', fit);
+    window.addEventListener('beforeprint', fit);
+})();
+</script>
 </body>
 </html>
