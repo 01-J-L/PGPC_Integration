@@ -465,6 +465,49 @@ def test_irregular_reopened_form_keeps_only_new_curriculum_subjects(app, client,
     assert full(world, 'A 102') in flashes(client)
 
 
+def test_reopened_regular_form_can_change_the_year_level(client, dbx, world):
+    s = student_in(dbx, world, section='1A')
+    login_as(client, 'registrar')
+    fid = create(client, s, world['t1'])
+    client.post('/admin/registration/forms/%d/finalize' % fid)
+
+    # Finalized: no control and the POST is refused.
+    html = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'Change the year level' not in html
+    client.post('/admin/registration/forms/%d/year-level' % fid, data={'year_level': 2, 'reason': 'wrong year'})
+    assert dbx.one("SELECT year_level y FROM registration_forms WHERE id=%s", (fid,))['y'] == 1
+
+    client.post('/admin/registration/forms/%d/reopen' % fid, data={'reason': 'Wrong year level'})
+    html = client.get('/admin/registration/forms/%d' % fid).get_data(as_text=True)
+    assert 'Change the year level' in html and 'id="year-level-change"' in html
+    # a reason is required; a year beyond the curriculum (max_year_level=2) is refused
+    client.post('/admin/registration/forms/%d/year-level' % fid, data={'year_level': 2, 'reason': ' '})
+    client.post('/admin/registration/forms/%d/year-level' % fid, data={'year_level': 3, 'reason': 'x'})
+    assert dbx.one("SELECT year_level y FROM registration_forms WHERE id=%s", (fid,))['y'] == 1
+
+    client.post('/admin/registration/forms/%d/year-level' % fid, data={'year_level': 2, 'reason': 'Student is 2nd Year'})
+    f = dbx.one("SELECT year_level y, section_id sec, semester sem FROM registration_forms WHERE id=%s", (fid,))
+    assert f['y'] == 2 and f['sem'] == 1
+    assert f['sec'] is None                                     # 1A is a 1st Year section: cleared
+    assert sorted(lines(dbx, fid)) == sorted(full(world, c) for c in ('B 201', 'B 202', 'B 203'))
+    assert dbx.one("SELECT enrollment_year_level y FROM applicants WHERE applicant_id=%s", (s['applicant_id'],))['y'] == '2nd Year'
+    change = dbx.one("SELECT details FROM registration_form_changes WHERE registration_form_id=%s AND action='year_level'", (fid,))
+    assert 'Student is 2nd Year' in change['details'] and '1st Year' in change['details'] and '2nd Year' in change['details']
+    assert '1A' in flashes(client)
+
+
+def test_irregular_form_keeps_its_subjects_when_the_year_level_changes(client, dbx, world):
+    s = student_in(dbx, world, year_level='2nd Year', section='2A')
+    login_as(client, 'registrar')
+    fid = create(client, s, world['t1'])
+    client.post('/admin/registration/forms/%d/classification' % fid, data={'classification': 'Irregular', 'reason': 'Transferee'})
+    before = sorted(lines(dbx, fid))
+    client.post('/admin/registration/forms/%d/year-level' % fid, data={'year_level': 1, 'reason': 'Still 1st Year'})
+    f = dbx.one("SELECT year_level y, classification c, section_id sec FROM registration_forms WHERE id=%s", (fid,))
+    assert f['y'] == 1 and f['c'] == 'Irregular' and f['sec'] is None
+    assert sorted(lines(dbx, fid)) == before
+
+
 def test_one_form_per_term_and_separate_history(client, dbx, world):
     s = student_in(dbx, world, section='1A')
     login_as(client, 'registrar')

@@ -373,6 +373,25 @@ def change_curriculum(form_id):
     return _back(form_id)
 
 
+@registration.route('/forms/<int:form_id>/year-level', methods=['POST'])
+@registrar_required
+def change_year_level(form_id):
+    """Change the year level of a draft/reopened form (like the curriculum change)."""
+    try:
+        f, result = service.change_year_level(form_id, _actor(), request.form.get('year_level'),
+                                              request.form.get('reason'))
+        db.session.commit()
+        msg = f"Year level changed to {YEAR_LABELS.get(f.year_level)}; the student's year level was updated."
+        if f.classification == 'Regular':
+            msg += ' The subjects were rebuilt with the regular load of the new year.'
+        if result['section_cleared']:
+            msg += f" Home section {result['section_cleared']} was cleared (another year); choose a new one."
+        flash(msg, 'success')
+    except RegformError as e:
+        _fail(e)
+    return _back(form_id)
+
+
 @registration.route('/forms/<int:form_id>/print')
 @registrar_required
 def print_form(form_id):

@@ -838,6 +838,54 @@ def change_curriculum(form_id, actor, version_id, reason):
     return form, {'kept': kept, 'removed': removed}
 
 
+def change_year_level(form_id, actor, year_level, reason):
+    """Change the year level of a draft (including reopened) form.
+
+    Same rules as change_curriculum: the form must be a draft, a reason is required and the
+    change is logged with the subjects before and after. The student's year level on the
+    application is updated too (check-in copies it from the finalized form anyway). A Regular
+    form is rebuilt with the regular load of the new year and the same semester; an Irregular
+    form keeps its chosen subjects. A home section of another year is cleared, since a student
+    may only join a section of their own year."""
+    from website.sections.year_rules import check_section_for_student
+    form = _lock_form(form_id)
+    _require_draft(form)
+    reason = (reason or '').strip()
+    if not reason:
+        raise RegformError('Give a reason for changing the year level.')
+    try:
+        new = int(year_level)
+    except (TypeError, ValueError):
+        new = None
+    top = (form.curriculum.max_year_level if form.curriculum else None) or 4
+    if new is None or not 1 <= new <= top:
+        raise RegformError(f'Choose a year level from {YEAR_LABELS.get(1)} to {YEAR_LABELS.get(top, top)}.')
+    if new == form.year_level:
+        raise RegformError(f'This form is already {YEAR_LABELS.get(new)}.')
+
+    before, before_lines = form.year_level, _snapshot(form)
+    applicant = db.session.get(Applicant, form.applicant_id)
+    before_student = applicant.enrollment_year_level if applicant else None
+    form.year_level = new
+    cleared = None
+    if form.section_id and check_section_for_student(db.session.get(Section, form.section_id), new, form.program_id):
+        cleared = section_label(form.section)
+        form.section_id = None
+        form.section = None
+    if applicant is not None:
+        applicant.enrollment_year_level = YEAR_LABELS.get(new)
+    db.session.flush()
+    if form.classification == 'Regular':
+        rebuild_regular_load(form, actor, log=False)
+    db.session.flush()
+    _log(form.id, 'year_level', actor, details={
+        'before': YEAR_LABELS.get(before), 'after': YEAR_LABELS.get(new), 'reason': reason,
+        'student_year_level_before': before_student, 'home_section_cleared': cleared,
+        'before_subjects': before_lines, 'after_subjects': _snapshot(form),
+    })
+    return form, {'section_cleared': cleared}
+
+
 def add_subject(form_id, actor, curriculum_subject_id, section_id=None, acknowledge=False, remarks=None):
     form = _lock_form(form_id)
     _require_draft(form)

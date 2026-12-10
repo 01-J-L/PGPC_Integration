@@ -21,7 +21,7 @@
             <div><dt class="text-gray-500">Student no.</dt><dd class="font-medium">{{ a.old_student_id or a.control_number or '—' }}</dd></div>
             <div><dt class="text-gray-500">Control no.</dt><dd class="font-medium">{{ f.control_number or 'Not yet assigned' }}</dd></div>
             <div class="col-span-2"><dt class="text-gray-500">Program</dt><dd class="font-medium">{{ f.program.title }}{% if f.classification == 'Irregular' %} <span class="ml-1 inline-block align-middle px-2 py-0.5 rounded border-2 border-red-600 text-red-700 text-xs font-bold tracking-wide" id="regform-irregular">IRREGULAR</span>{% endif %}</dd></div>
-            <div><dt class="text-gray-500">Level</dt><dd class="font-medium">{{ years.get(f.year_level) }} &middot; {{ semesters.get(f.semester) }}</dd></div>
+            <div><dt class="text-gray-500">Level</dt><dd class="font-medium">{{ years.get(f.year_level) }} &middot; {{ semesters.get(f.semester) }}{% if editable %} <button type="button" id="year-level-change" class="ml-2 inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-0.5 text-xs font-semibold text-gray-700 hover:bg-gray-50" onclick="document.getElementById('year-level-dialog').showModal()"><i class="ri-edit-line"></i> Change</button>{% endif %}</dd></div>
             <div><dt class="text-gray-500">Academic year</dt><dd class="font-medium">{{ f.term.year_name }}</dd></div>
             <div class="col-span-2"><dt class="text-gray-500">Curriculum</dt><dd class="font-medium"><a class="hover:underline" href="{{ url_for('curriculum.version_detail', version_id=f.curriculum_version_id) }}">{{ f.curriculum.name }}</a>{% if editable %} <button type="button" class="ml-2 inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-0.5 text-xs font-semibold text-gray-700 hover:bg-gray-50" onclick="document.getElementById('curriculum-dialog').showModal()"><i class="ri-edit-line"></i> Change</button>{% endif %}</dd></div>
             <div><dt class="text-gray-500">Home section</dt><dd class="font-medium">{{ section_label(f.section) if f.section else 'Not set' }}</dd></div>
@@ -290,6 +290,30 @@
         <div><label for="curr-reason" class="block text-sm font-medium text-gray-700 mb-1">Reason (recorded)</label>
             <input id="curr-reason" name="reason" required maxlength="255" class="{{ input_class() }}" placeholder="e.g. Student belongs to the 2026-2027 curriculum"></div>
         <div class="flex justify-end gap-2"><button type="button" class="{{ btn_secondary() }}" onclick="this.closest('dialog').close()">Cancel</button><button class="{{ btn_primary() }}">Change curriculum</button></div>
+    </form>
+</dialog>
+<dialog id="year-level-dialog" class="rounded-xl p-0 w-full max-w-lg backdrop:bg-black/40">
+    <form method="POST" action="{{ url_for('registration.change_year_level', form_id=f.id) }}" class="p-6 space-y-4">
+        <h3 class="text-lg font-semibold text-gray-800">Change the year level</h3>
+        <p class="text-sm text-gray-600">
+            The form and the student's year level are changed; the semester stays {{ semesters.get(f.semester) }}.
+            {% if f.classification == 'Regular' %}
+            This form is rebuilt with the regular subjects of the new year; sections are kept where they still offer the subject.
+            {% else %}
+            The subjects already on this form are kept. Subjects from earlier years count as back subjects.
+            {% endif %}
+            {% if f.section %}The home section {{ section_label(f.section) }} is cleared if it belongs to another year; choose a new one afterwards.{% endif %}
+        </p>
+        <div><label for="year-level" class="block text-sm font-medium text-gray-700 mb-1">Year level</label>
+            <select id="year-level" name="year_level" required class="{{ input_class() }}">
+                {% for y in range(1, (f.curriculum.max_year_level if f.curriculum and f.curriculum.max_year_level else 4) + 1) %}
+                <option value="{{ y }}" {% if y == f.year_level %}selected{% endif %}>{{ years.get(y, y) }}{% if y == f.year_level %} &middot; current{% endif %}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div><label for="year-reason" class="block text-sm font-medium text-gray-700 mb-1">Reason (recorded)</label>
+            <input id="year-reason" name="reason" required maxlength="255" class="{{ input_class() }}" placeholder="e.g. Student is in 3rd Year, not 2nd Year"></div>
+        <div class="flex justify-end gap-2"><button type="button" class="{{ btn_secondary() }}" onclick="this.closest('dialog').close()">Cancel</button><button class="{{ btn_primary() }}">Change year level</button></div>
     </form>
 </dialog>
 {% endif %}
