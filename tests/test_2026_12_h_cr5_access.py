@@ -27,7 +27,7 @@ def test_one_admin_account_signs_in_to_both_portals(app, dbx, world):
     assert dbx.one("SELECT password_hash, `system` FROM users WHERE id=%s", (a['id'],)) == before
     dbx.x("INSERT INTO system_settings VALUES ('h5_admin_both_portals','0') ON DUPLICATE KEY UPDATE setting_value='0'")
     try:
-        assert 'login' in faculty_login(app, a).login_location
+        assert faculty_login(app, a).login_location.endswith('/admin-load/admin')
     finally:
         dbx.x("DELETE FROM system_settings WHERE setting_key='h5_admin_both_portals'")
 
@@ -42,8 +42,8 @@ def test_first_deployment_admin_only_when_missing(app, dbx):
     if rows:
         dbx.x("UPDATE users SET username='admin_parked' WHERE username='admin'")
     try:
-        u = {'username': 'admin'}
-        assert 'login' in faculty_login(app, u, 'wrong-one').login_location
+        u = {'username': 'admin', 'role': 'admin'}        # the first admin is created on the admin sign-in page
+        assert faculty_login(app, u, 'wrong-one').login_location.endswith('/admin-load/admin')
         assert dbx.one("SELECT COUNT(*) n FROM users WHERE username='admin'")['n'] == 0
         import os
         faculty_login(app, u, os.environ['ADMIN_INITIAL_PASSWORD'])

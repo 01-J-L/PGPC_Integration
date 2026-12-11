@@ -113,7 +113,8 @@
         <!-- Navigation Link Macro -->
         {% macro nav_link(endpoint, icon, text) %}
             {% set is_active = request.endpoint.startswith(endpoint.split('.')[0] + '.' + endpoint.split('.')[1]) %}
-            {% set show_badge = (text == 'Notifications' and unread_notif_count > 0) %}
+            {% set badge_count = unread_notif_count if text == 'Notifications' else (pending_approvals_count if text == 'Pending Approvals' else 0) %}
+            {% set show_badge = (badge_count or 0) > 0 %}
             
              <a href="{{ url_for(endpoint) }}" 
                class="relative flex items-center px-6 py-3 mx-3 my-1 rounded-lg transition-colors duration-200
@@ -129,8 +130,8 @@
                     <i class="{{ icon }} text-lg w-5 text-center"></i>
                     <!-- RED BADGE -->
                     {% if show_badge %}
-                    <span class="absolute -top-1 -right-2 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white ring-2 ring-white dark:ring-slate-900">
-                        {{ unread_notif_count if unread_notif_count < 9 else '9+' }}
+                    <span class="absolute -top-1 -right-2 flex h-4 min-w-[1rem] px-1 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white ring-2 ring-white dark:ring-slate-900" aria-label="{{ badge_count }} {{ 'pending' if text == 'Pending Approvals' else 'unread' }}">
+                        {{ badge_count if badge_count <= 9 else '9+' }}
                     </span>
                     {% endif %}
                 </div>

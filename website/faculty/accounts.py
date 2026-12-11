@@ -40,6 +40,12 @@ def managed_query():
     return User.query.filter(User.role.in_(MANAGED_ROLES), User.system == 'faculty')
 
 
+def pending_query():
+    # Two ways an account can await approval: registration left it 'pending',
+    # or a legacy grading account was created without edit rights.
+    return managed_query().filter(db.or_(User.status == 'pending', User.can_edit.is_(False)))
+
+
 def get_managed(user_id, lock=False):
     q = managed_query().filter(User.id == user_id)
     return (q.with_for_update().populate_existing() if lock else q).first_or_404()

@@ -9427,7 +9427,8 @@ def admin_login():
 
         if user and user.get('system', 'admission') not in ('admission', None):
             # Portal separation: faculty/grading accounts have their own login.
-            flash('That account belongs to the Faculty system. Please log in at /admin-load/login.', "danger")
+            where = '/admin-load/admin' if user.get('role') in ('admin', 'dean', 'program_chair') else '/admin-load/login'
+            flash('That account belongs to the Faculty system. Please log in at %s.' % where, "danger")
             return redirect(url_for('auth.admin'))
 
         if user and _staff_password_ok(user, password):

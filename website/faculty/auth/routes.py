@@ -38,16 +38,39 @@ If you did not make this request then simply ignore this email.
 ''',
     )
 
+# Teachers sign in at /admin-load/login; the administrator, superadmin, deans and
+# program chairs sign in at /admin-load/admin. Each page refuses the other's accounts.
+STAFF_ROLES = ('admin', 'superadmin', 'dean', 'program_chair')
+
+
+def is_staff(user):
+    return (getattr(user, 'role', None) or '').strip().lower() in STAFF_ROLES
+
+
+def _home():
+    # The administrator and superadmin land on the grading overview; deans, chairs and teachers on their dashboard.
+    if current_user.role in ('admin', 'superadmin'):
+        return redirect(url_for('faculty_main.grading_admin_dashboard'))
+    return redirect(url_for('faculty_main.dashboard'))
+
+
 # --- Routes ---
 @auth.route('/', methods=['GET', 'POST'])       # Make /admin-load work directly
 @auth.route('/login', methods=['GET', 'POST'])
 def login():
+    return _sign_in(staff_portal=False)
+
+
+@auth.route('/admin', methods=['GET', 'POST'])
+def admin_login():
+    return _sign_in(staff_portal=True)
+
+
+def _sign_in(staff_portal):
+    here = 'faculty_auth.admin_login' if staff_portal else 'faculty_auth.login'
+    template = 'faculty/admin_login.html' if staff_portal else 'faculty/login.html'
     if current_user.is_authenticated:
-        # The superadmin lands on the grading overview; the deans and teachers
-        # land on their own dashboard.
-        if current_user.role in ('admin', 'superadmin'):
-            return redirect(url_for('faculty_main.grading_admin_dashboard'))
-        return redirect(url_for('faculty_main.dashboard'))
+        return _home()
     form = LoginForm()
     if form.validate_on_submit():
         login_identifier = (form.email.data or '').strip()
@@ -56,7 +79,7 @@ def login():
         wait = security.login_wait('faculty', login_identifier)
         if wait:
             flash(security.login_wait_message(wait), 'error')
-            return render_template('faculty/login.html', title='Sign In', form=form), 429
+            return render_template(template, title='Sign In', form=form), 429
 
         # Single identity table: the account's `system` decides which portal
         # it belongs to, but the credential check is the same everywhere.
@@ -68,7 +91,7 @@ def login():
         # Mirrors the admission system: the first dean account is bootstrapped
         # from the ADMIN_INITIAL_PASSWORD environment variable (.env).
         initial_dean_password = os.getenv('ADMIN_INITIAL_PASSWORD')
-        if user is None and initial_dean_password and password == initial_dean_password:
+        if staff_portal and user is None and initial_dean_password and password == initial_dean_password:
             dean_username = login_identifier.strip()
             dean_spec = {
                 'ccbaAdmin': {'full_name': 'Dean Micheal K. Almirez', 'department': 'CCBA'},
@@ -93,14 +116,14 @@ def login():
                 return redirect(url_for('faculty_main.dashboard'))
 
         # 2026-12-H (CR-5): first deployment, no 'admin' account yet: the same bootstrap as the enrollment sign-in
-        if user is None:
+        if staff_portal and user is None:
             from website.faculty import accounts
             user = accounts.bootstrap_admin(login_identifier, password, os.getenv('ADMIN_INITIAL_PASSWORD'))
 
         if user is None or not user.check_password(password):
             security.login_failed('faculty', login_identifier)
             flash('Invalid credentials. Please check your email/username and password.', 'error')
-            return redirect(url_for('faculty_auth.login'))
+            return redirect(url_for(here))
         security.login_succeeded('faculty', login_identifier)
 
         # Portal separation: admission-side accounts use the other login page.
@@ -111,30 +134,41 @@ def login():
                                                      and feature_flags.enabled('h5_admin_both_portals'))
         if (user.system or 'faculty') == 'admission' and not both_portals:
             flash('That account belongs to the Admission system. Please log in at /admin_login.', 'error')
-            return redirect(url_for('faculty_auth.login'))
+            return redirect(url_for(here))
+
+        if is_staff(user) != staff_portal:
+            # the password was right, but this is the other sign-in page: nothing is signed in
+            if staff_portal:
+                flash('Teacher accounts sign in at /admin-load/login.', 'error')
+                return redirect(url_for('faculty_auth.login'))
+            flash('Administrator, Dean and Program Chair accounts sign in at /admin-load/admin.', 'error')
+            return redirect(url_for('faculty_auth.admin_login'))
 
         if user.status == 'unverified':
             flash('Your account has not been verified. Please check your email.', 'error')
-            return redirect(url_for('faculty_auth.login'))
+            return redirect(url_for(here))
         if (user.status or '').strip().lower() == 'inactive':
             flash('This account has been deactivated. Please contact the administrator.', 'error')
-            return redirect(url_for('faculty_auth.login'))
+            return redirect(url_for(here))
         # Round 4: a self-registered account waits for the dean's approval before it can sign in
         if not user.may_sign_in:
             flash('Your account is awaiting approval by the administrator. You can sign in once it is approved.', 'error')
-            return redirect(url_for('faculty_auth.login'))
+            return redirect(url_for(here))
         # Round 4: nothing from a previous visitor (e.g. a student or admission session) survives
         security.start_authenticated_session()
         login_user(user, remember=form.remember_me.data)
-        if user.role in ('admin', 'superadmin'):
-            return redirect(url_for('faculty_main.grading_admin_dashboard'))
-        return redirect(url_for('faculty_main.dashboard'))
-    return render_template('faculty/login.html', title='Sign In', form=form)
+        return _home()
+    return render_template(template, title='Sign In', form=form)
+
+def login_page_for(user):
+    return url_for('faculty_auth.admin_login' if is_staff(user) else 'faculty_auth.login')
+
 
 @auth.route('/logout')
 def logout():
+    target = login_page_for(current_user) if current_user.is_authenticated else url_for('faculty_auth.login')
     logout_user()
-    return redirect(url_for('faculty_auth.login'))
+    return redirect(target)
 
 @auth.route('/register', methods=['GET', 'POST'])
 def register():

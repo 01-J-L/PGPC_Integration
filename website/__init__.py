@@ -289,6 +289,7 @@ def create_app():
     @app.context_processor
     def inject_faculty_notifications():
         count = 0
+        pending = 0
         if current_user.is_authenticated:
             try:
                 # Check if the current user is actually a Faculty User (has 'expertise_type')
@@ -296,10 +297,15 @@ def create_app():
                 if hasattr(current_user, 'expertise_type'):
                     from website.faculty.models import Notification
                     count = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
+                    # the red number on "Pending Approvals": only the accounts that can approve see it
+                    from website.faculty import permissions
+                    if permissions.can('users.manage'):
+                        from website.faculty import accounts
+                        pending = accounts.pending_query().count()
             except Exception:
                 pass # Fail silently if table doesn't exist or other error
         
-        return dict(unread_notif_count=count)   
+        return dict(unread_notif_count=count, pending_approvals_count=pending)   
 
     # --- 6. AUTO-CREATE DATABASE TABLES ON STARTUP ---
     # Imports all model definitions and creates any missing tables so a fresh

@@ -1713,11 +1713,7 @@ def manage_section_schedule_hub():
 @main.route('/approvals')
 @login_required
 def pending_approvals():
-    # Two ways an account can await approval: registration left it 'pending',
-    # or a legacy grading account was created without edit rights.
-    pending_list = accounts.managed_query().filter(
-        db.or_(User.status == 'pending', User.can_edit.is_(False))
-    ).order_by(User.full_name).all()
+    pending_list = accounts.pending_query().order_by(User.full_name).all()
     return render_template('faculty/approvals.html', title='Pending Approvals', pending_list=pending_list)
 
 @main.route('/approve/<int:user_id>', methods=['POST'])
@@ -3615,8 +3611,10 @@ def grading_active_term():
 
 @main.route('/logout')
 def grading_logout():
+    from website.faculty.auth.routes import login_page_for
+    target = login_page_for(current_user) if current_user.is_authenticated else url_for('faculty_auth.login')
     logout_user()
-    return redirect(url_for('faculty_auth.login'))
+    return redirect(target)
 
 # ---------------------------------------------------------------------------
 # Admin Routes
