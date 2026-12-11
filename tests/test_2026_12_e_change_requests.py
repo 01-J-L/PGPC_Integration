@@ -410,3 +410,20 @@ def test_bug_e01_same_or_by_two_cashiers_at_the_same_moment(app, client, dbx, wo
         t.join(30)
     assert results.count('ok') == 1, results
     assert dbx.one("SELECT COUNT(*) n FROM payments WHERE receipt_number=%s", (receipt,))['n'] == 1
+
+
+def test_program_form_gives_the_program_a_code_for_the_faculty_system(client, dbx, world):
+    login_as(client, 'admin')
+    dbx.x("UPDATE programs SET program_code=NULL, program_name=NULL WHERE program_id=%s", (world['pid'],))
+    client.post('/admin/program/form/%s' % world['pid'],
+                data={'program_id': world['pid'], 'title': world['title'], 'description': 'x', 'max_units': ''})
+    assert dbx.one("SELECT program_code c, program_name n FROM programs WHERE program_id=%s", (world['pid'],)) == {
+        'c': world['pid'].upper(), 'n': world['title']}
+    new = 'np' + world['pid'][-6:]
+    try:
+        client.post('/admin/program/form', data={'program_id': new.upper(), 'title': 'New Program', 'description': 'x',
+                                                 'max_units': ''})
+        assert dbx.one("SELECT program_code c, program_name n FROM programs WHERE program_id=%s", (new,)) == {
+            'c': new.upper(), 'n': 'New Program'}
+    finally:
+        dbx.x("DELETE FROM programs WHERE program_id=%s", (new,))

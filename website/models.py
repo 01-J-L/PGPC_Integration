@@ -1763,6 +1763,22 @@ class TeachingLoadTerm(db.Model):
     load = db.relationship('TeachingLoad')
 
 
+class DeanProgram(db.Model):
+    """The programs a dean holds (set in User Management). A dean sees and manages only these programs.
+
+    A dean without rows here falls back to the fixed department list (permissions.DEPARTMENT_PROGRAMS).
+    """
+    __tablename__ = 'dean_programs'
+    __table_args__ = (_INNODB,)
+
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='CASCADE'), primary_key=True,
+                           index=True)
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    program = db.relationship('Program')
+
+
 class FacultyDuty(db.Model):
     """What a teacher's load sheet holds besides classes: the weekly consultation hour, the advising class,
     and assignments such as "OIC Program Chair - BSMA" (units, but no section, subject or room).

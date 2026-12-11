@@ -57,7 +57,26 @@ def actor_from(user):
 
 def _snapshot(u):
     return {'role': u.role, 'status': u.status, 'department': u.department, 'program_id': u.program_id,
-            'username': u.username}
+            'username': u.username, 'dean_programs': held_program_ids(u.id)}
+
+
+def held_program_ids(user_id):
+    """Sorted ids of the programs a dean holds (dean_programs)."""
+    from website.models import DeanProgram
+    if user_id is None:
+        return []
+    return sorted(p for (p,) in db.session.query(DeanProgram.program_id).filter(DeanProgram.user_id == user_id).all())
+
+
+def set_held_programs(user, programs):
+    """Replace the programs a dean holds; an empty list for every other role."""
+    from flask import g
+    from website.models import DeanProgram
+    DeanProgram.query.filter_by(user_id=user.id).delete()
+    for program in programs:
+        db.session.add(DeanProgram(user_id=user.id, program_id=program.id))
+    db.session.flush()
+    g.pop('_dean_programs', None)
 
 
 def _audit(action, actor, user, before, reason=None, after=None):
@@ -97,26 +116,31 @@ def ids_with_history(user_ids):
     return found
 
 
-def role_fields(role, department, program):
-    """Validated (department, program_id) for a role: a dean needs a department, a chair a program."""
+def role_fields(role, department, program, held=None):
+    """Validated (department, program_id) for a role: a dean needs the programs held (`held`, Program
+    rows; or, as before, a department), a chair a program."""
     if role not in MANAGED_ROLES:
         raise AccountError('Choose Dean, Program Chair or Teacher.')
     department = (department or '').strip().upper() or None
     if role == P.DEAN:
+        if held:
+            return None, None                      # the programs are the scope; no department needed
         if department not in P.DEPARTMENT_PROGRAMS:
-            raise AccountError('Choose the department of the dean (%s).' % ' / '.join(P.DEPARTMENT_PROGRAMS))
+            raise AccountError('Choose the programs the dean holds.')
         return department, None
     if role == P.CHAIR and program is None:
         raise AccountError('Choose the program of the Program Chair.')
     return None, program.id if program is not None else None
 
 
-def change_role(actor, user_id, role, department, program, reason):
+def change_role(actor, user_id, role, department, program, reason, held=None):
     u = get_managed(user_id, lock=True)
     reason = _reason(reason)
-    dept, program_id = role_fields(role, department, program)
+    held = list(held or []) if role == P.DEAN else []
+    dept, program_id = role_fields(role, department, program, held)
     before = _snapshot(u)
     u.role, u.department, u.program_id = role, dept, program_id
+    set_held_programs(u, held)
     if role == P.CHAIR and not u.expertise_type:
         u.expertise_type = 'PROFED'
     if _snapshot(u) == before:

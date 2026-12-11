@@ -2202,6 +2202,17 @@ CREATE TABLE IF NOT EXISTS `faculty_duties` (
   CONSTRAINT `faculty_duties_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- dean_programs (0042): the programs each dean holds, chosen in User Management
+CREATE TABLE IF NOT EXISTS `dean_programs` (
+  `user_id` int NOT NULL,
+  `program_id` varchar(50) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`, `program_id`),
+  KEY `ix_dean_programs_program_id` (`program_id`),
+  CONSTRAINT `dean_programs_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `dean_programs_ibfk_2` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2252,7 +2263,9 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0038_section_assignment_snapshots', 'built into full.sql', NOW()),
   ('0039_grade_edit_audit', 'built into full.sql', NOW()),
   ('0040_grading_formula_overrides', 'built into full.sql', NOW()),
-  ('0041_faculty_duties', 'built into full.sql', NOW());
+  ('0041_faculty_duties', 'built into full.sql', NOW()),
+  ('0042_dean_programs', 'built into full.sql', NOW()),
+  ('0043_program_codes', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 

@@ -73,9 +73,16 @@
                     {{ form.username(class="w-full px-4 py-2 bg-black/5 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none", placeholder="Admin username") }}
                 </div>
 
-                <div x-show="role === 'dean'" x-transition>
-                    {{ form.department.label(class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2") }}
-                    {{ form.department(class="w-full min-h-[44px] px-4 py-2 bg-black/5 dark:bg-slate-800 border border-slate-300 dark:border-white/10 rounded-lg text-slate-800 dark:text-white") }}
+                <div x-show="role === 'dean'" x-transition class="md:col-span-2">
+                    <span class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2">Programs the dean holds</span>
+                    <div class="flex flex-wrap gap-x-5 gap-y-2">
+                        {% for p in programs if p.program_code %}
+                        <label class="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 min-h-[32px]">
+                            <input type="checkbox" name="dean_programs" value="{{ p.id }}" class="h-4 w-4 rounded border-slate-300 text-indigo-600"> {{ p.program_code }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">The dean sees and manages only these programs.</p>
                 </div>
                 <div x-show="role === 'program_chair'" x-transition class="md:col-span-2">
                     <label class="block text-slate-600 dark:text-slate-300 text-sm font-medium mb-2" for="chair_program">Program of the Program Chair</label>
@@ -254,7 +261,9 @@
                         </td>
                         <td class="px-6 py-4 text-sm text-slate-700 dark:text-slate-300">
                             {% if user.role == 'dean' %}
-                                {{ user.department or 'No department set' }}
+                                {% if held_by_user.get(user.id) %}{{ held_by_user[user.id]|join(', ') }}
+                                {% elif user.department %}{{ user.department }}
+                                {% else %}No programs set{% endif %}
                             {% elif user.role == 'program_chair' %}
                                 {{ user.program.program_code if user.program else 'No program set' }}
                             {% elif (user.expertise_type == 'Major' or user.expertise_type == 'PROFED') and user.program %}
@@ -279,7 +288,8 @@
                             <a href="{{ url_for('faculty_main.faculty_profile', user_id=user.id) }}" class="inline-flex items-center min-h-[44px] px-3 text-indigo-600 dark:text-indigo-400 hover:underline">View</a>
                             <button type="button" class="js-role inline-flex items-center min-h-[44px] px-3 text-indigo-600 dark:text-indigo-400 hover:underline"
                                     data-action="{{ url_for('faculty_main.edit_user_role', user_id=user.id) }}" data-name="{{ user.full_name }}"
-                                    data-role="{{ user.role }}" data-department="{{ user.department or '' }}" data-program="{{ user.program_id or '' }}">Role</button>
+                                    data-role="{{ user.role }}" data-department="{{ user.department or '' }}" data-program="{{ user.program_id or '' }}"
+                                    data-held="{{ held_ids_by_user.get(user.id, [])|join(',') }}">Role</button>
                             {% if user.status == 'inactive' %}
                             <form action="{{ url_for('faculty_main.reactivate_user', user_id=user.id) }}" method="POST">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -317,11 +327,16 @@
                 <select name="role" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
                     {% for value, label in role_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                 </select></label>
-            <label class="block text-sm" data-for="dean">Department
-                <select name="department" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
-                    <option value="">-- Select Department --</option>
-                    {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
-                </select></label>
+            <div class="block text-sm" data-for="dean">Programs the dean holds
+                <input type="hidden" name="department" value="">
+                <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                    {% for p in programs if p.program_code %}
+                    <label class="inline-flex items-center gap-2 min-h-[32px]">
+                        <input type="checkbox" name="dean_programs" value="{{ p.id }}" class="h-4 w-4 rounded border-slate-300 text-indigo-600"> {{ p.program_code }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
             <label class="block text-sm" data-for="faculty program_chair">Program
                 <select name="program_id" class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900">
                     <option value="">-- None --</option>
@@ -356,7 +371,10 @@
             : 'The person can no longer sign in. Grades, classes and schedules are kept.';
         if (isRole) {
             form.role.value = btn.dataset.role; form.department.value = btn.dataset.department;
-            form.program_id.value = btn.dataset.program; sync();
+            form.program_id.value = btn.dataset.program;
+            var held = (btn.dataset.held || '').split(',');
+            form.querySelectorAll('input[name="dean_programs"]').forEach(function (c) { c.checked = held.indexOf(c.value) >= 0; });
+            sync();
         }
         dlg.showModal();
     }

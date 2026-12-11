@@ -356,3 +356,44 @@ def sections_by_label():
         for label in _labels(s.program.program_code, s.name):
             out[label] = s
     return out
+
+
+def find_conflicts(school_year, semester):
+    """Saved classes of a term that overlap: the same room, the same section or the same teacher at the same time.
+
+    Conflicts are only refused while a class is added or edited; an import can save them on purpose ("Import the
+    conflicting classes too"), and so can older data. This finds them again so the pages can flag them.
+    Returns [{'day', 'start', 'end', 'a', 'b', 'reasons': ['Room 3', 'BSCS 1C', 'teacher X']}], drafts included.
+    """
+    if not school_year or not semester:
+        return []
+    ids = load_ids_for_semester(semester)
+    loads = (TeachingLoad.query.filter(TeachingLoad.school_year == school_year, TeachingLoad.id.in_(ids or [0]))
+             .order_by(TeachingLoad.day, TeachingLoad.time_start, TeachingLoad.id).all())
+    by_day = {}
+    for load in loads:
+        if load.day and load.time_start and load.time_end:
+            by_day.setdefault(load.day, []).append(load)
+    found = []
+    for day, items in by_day.items():
+        for i, a in enumerate(items):
+            for b in items[i + 1:]:
+                if b.time_start >= a.time_end:
+                    continue
+                if not (a.time_start < b.time_end and b.time_start < a.time_end):
+                    continue
+                reasons = []
+                room = (a.room or '').strip()
+                if room and room.upper() == (b.room or '').strip().upper():
+                    reasons.append(room)
+                if (a.section or '').strip().upper() == (b.section or '').strip().upper():
+                    reasons.append(a.section)
+                if a.user_id and a.user_id == b.user_id:
+                    reasons.append('teacher ' + ((a.teacher.full_name or '').strip() if a.teacher else str(a.user_id)))
+                if reasons:
+                    found.append({'day': day, 'start': max(a.time_start, b.time_start), 'end': min(a.time_end, b.time_end),
+                                  'a': a, 'b': b, 'reasons': reasons})
+    order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+    found.sort(key=lambda c: (order.index(c['day']) if c['day'] in order else 9, c['start']))
+    return found
+

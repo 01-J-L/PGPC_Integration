@@ -89,7 +89,7 @@
                 <!-- END: CUSTOM DROPDOWN -->
 
                 <button type="submit" class="bg-indigo-600 text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-indigo-500 transition-colors duration-300">Filter</button>
-                <a href="{{  url_for('faculty_main.dashboard') }}" class="text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline transition-colors py-2">Reset to My Department</a>
+                <a href="{{  url_for('faculty_main.dashboard') }}" class="text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline transition-colors py-2">{{ 'Reset' if faculty_can('users.manage') else 'Reset to My Programs' }}</a>
             </form>
         </div>
         <!-- END: DEPARTMENT FILTER -->

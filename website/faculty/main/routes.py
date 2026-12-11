@@ -5,6 +5,7 @@ from flask_login import login_required, logout_user, current_user
 from website import db
 from website.mailer import send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
+from website.models import DeanProgram
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
 from website.faculty import accounts, load_notices, permissions, term as faculty_term
 
@@ -263,14 +264,13 @@ def dashboard():
         
         allowed_program_codes = get_faculty_program_scope()
 
-        department_choices = [('', 'All Departments' if is_faculty_admin() else 'All My Departments')]
-        if current_user.department == 'CCBA':
-            department_choices.append(('Dean - CCBA', 'Dean - CCBA'))
-        elif current_user.department == 'COC':
-            department_choices.append(('Dean - COC', 'Dean - COC'))
-        elif is_faculty_admin():
-            # System admin (no department) outranks CCBA & COC: both available.
-            department_choices.extend([(dept, dept) for dept in DEPARTMENT_MAP])
+        if is_faculty_admin():
+            # System admin outranks every dean: both department groups are available.
+            department_choices = [('', 'All Departments')] + [(dept, dept) for dept in DEPARTMENT_MAP]
+        else:
+            # A dean (or chair): the default is every program held, combined; each one can be picked alone below.
+            department_choices = [('', 'My programs (%s)' % ' + '.join(allowed_program_codes)
+                                   if len(allowed_program_codes) > 1 else 'My program')]
 
         if allowed_program_codes:
             program_depts = db.session.query(Program.program_code)\
@@ -280,9 +280,9 @@ def dashboard():
         
         filter_form.department.choices = department_choices
 
-        USER_DEPT_TO_FILTER_MAP = {'CCBA': 'Dean - CCBA', 'COC': 'Dean - COC'}
-        default_department = USER_DEPT_TO_FILTER_MAP.get(current_user.department)
-        selected_department = request.args.get('department', default_department)
+        selected_department = request.args.get('department', '')
+        if selected_department and selected_department not in {v for v, _ in department_choices}:
+            selected_department = ''                # an old link or a program no longer held: the combined view
         
         requested_program_codes = []
         if selected_department:
@@ -515,13 +515,15 @@ def user_management():
                     program = None                     # GENED teachers do not belong to one program
             elif role == permissions.CHAIR:
                 expertise = 'PROFED'
-            department, program_id = accounts.role_fields(role, add_user_form.department.data, program)
+            held = _held_programs_from_form() if role == permissions.DEAN else []
+            department, program_id = accounts.role_fields(role, add_user_form.department.data, program, held)
             new_user = User(full_name=add_user_form.full_name.data, email=add_user_form.email.data, role=role,
                             status='active', system='faculty', username=username, department=department,
                             program_id=program_id, expertise_type=expertise if role != permissions.DEAN else None)
             new_user.set_password(add_user_form.password.data)
             db.session.add(new_user)
             db.session.flush()
+            accounts.set_held_programs(new_user, held)
             accounts._audit('faculty_account_add', accounts.actor_from(current_user), new_user, {})
             db.session.commit()
             flash(f'User "{new_user.full_name}" has been created successfully.', 'success')
@@ -565,6 +567,7 @@ def user_management():
             
             if role_filter in (None, '', 'dean'):
                 dept_conditions.append(and_(User.role == 'dean', User.department == dean_department_key))
+                dept_conditions.append(and_(User.role == 'dean', _holds_any(program_codes)))
             if role_filter in (None, '', 'program_chair'):
                 dept_conditions.append(and_(User.role == 'program_chair', Program.program_code.in_(program_codes)))
             
@@ -577,6 +580,8 @@ def user_management():
         
         else:
             # If filtering by a specific Program (e.g., "BSCS")
+            if role_filter in (None, '', 'dean'):
+                dept_conditions.append(and_(User.role == 'dean', _holds_any([dept_filter])))
             if role_filter != 'dean':
                 dept_conditions.append(and_(
                     or_(User.expertise_type == 'PROFED', User.expertise_type == 'Major', User.role == 'program_chair'),
@@ -591,11 +596,18 @@ def user_management():
             
     user_list = query.order_by(User.role.desc(), User.full_name).all()
 
+    held_by_user, held_ids_by_user = {}, {}
+    for row in (DeanProgram.query.join(Program, DeanProgram.program_id == Program.id)
+                .filter(DeanProgram.user_id.in_([u.id for u in user_list] or [0])).order_by(Program.program_code).all()):
+        held_by_user.setdefault(row.user_id, []).append(row.program.program_code)
+        held_ids_by_user.setdefault(row.user_id, []).append(row.program_id)
+
     filter_form.department.data = selected_department
 
     return render_template('faculty/user_management.html', title='User Management', user_list=user_list, form=add_user_form, filter_form=filter_form,
                            programs=all_programs, role_choices=accounts.ROLE_CHOICES,
                            departments=list(permissions.DEPARTMENT_PROGRAMS),
+                           held_by_user=held_by_user, held_ids_by_user=held_ids_by_user,
                            has_history=accounts.ids_with_history([u.id for u in user_list]))
 
 def scheduling_faculty_list(selected_department=''):
@@ -649,7 +661,46 @@ def scheduling():
     filter_form.department.data = selected_department
     
     term_ended, term_ended_message = academic_term_status()
-    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message)
+    from website.faculty import scheduling as faculty_scheduling
+    school_year, semester = _active_term()
+    clashes = [c for c in faculty_scheduling.find_conflicts(school_year, semester)
+               if permissions.label_in_scope(c['a'].section) or permissions.label_in_scope(c['b'].section)]
+    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message,
+                           conflicts=_conflict_rows(clashes, semester))
+
+def _conflict_rows(conflicts, semester, here=None):
+    """Display rows of scheduling.find_conflicts(): text and a link to each other section's page."""
+    from website.faculty import scheduling as faculty_scheduling
+    programs = {(p.program_code or '').upper(): p for p in Program.query.all() if p.program_code}
+
+    def link(label):
+        words = (label or '').split()
+        program = programs.get(words[0].upper()) if words else None
+        if program is None or len(words) < 2:
+            return None
+        return url_for('faculty_main.section_schedule_grid', program_id=program.id,
+                       section_name=' '.join(words[1:]), semester=semester)
+
+    def describe(load):
+        who = (load.teacher.full_name or '').strip() if load.teacher else 'no teacher'
+        return '%s %s, %s-%s, %s' % (load.course_code, load.section, show_time(load.time_start),
+                                     show_time(load.time_end), who)
+
+    rows = []
+    for c in conflicts:
+        a, b = c['a'], c['b']
+        if here and (b.section or '').upper() == here.upper() and (a.section or '').upper() != here.upper():
+            a, b = b, a                               # this section's class first
+        rows.append({'day': c['day'], 'time': '%s-%s' % (show_time(c['start']), show_time(c['end'])),
+                     'what': ' and '.join(c['reasons']), 'a': describe(a), 'b': describe(b),
+                     'a_link': link(a.section), 'b_link': link(b.section),
+                     'same_section': (a.section or '').upper() == (b.section or '').upper()})
+    return rows
+
+
+def show_time(t):
+    return t.strftime('%I:%M %p').lstrip('0') if t else ''
+
 
 def _active_term():
     """(school year, semester) of the active term, or (None, None)."""
@@ -1064,6 +1115,36 @@ def schedule_grid(faculty_id, semester):
                            term_ended_message=term_ended_message)
 
 
+def _print_day_rows(schedules, days):
+    """The printed section schedule: each day column lists its own classes from morning to evening.
+
+    There is no shared time column, so a class is never cut into pieces by other days' times: a class is one
+    box with its own time and the instructor right below. Back-to-back meetings of the same class (same
+    subject, teacher and room) on a day are one box. Returns rows of cells, one cell per day (None when that
+    day has fewer classes): {'s': the first meeting, 'time': "1:00 - 4:00 PM"}.
+    """
+    def label(start, end):
+        return '%s - %s' % (start.strftime('%I:%M').lstrip('0'), end.strftime('%I:%M %p').lstrip('0'))
+
+    columns = []
+    for day in days:
+        boxes = []
+        for s in sorted((x for x in schedules if x.day == day and x.time_start and x.time_end),
+                        key=lambda x: (_fix_time(x.time_start), _fix_time(x.time_end))):
+            start, end = _fix_time(s.time_start), _fix_time(s.time_end)
+            last = boxes[-1] if boxes else None
+            if (last and last['end'] == start and last['s'].course_code == s.course_code
+                    and last['s'].user_id == s.user_id and (last['s'].room or '') == (s.room or '')):
+                last['end'] = end
+            else:
+                boxes.append({'s': s, 'start': start, 'end': end})
+        for box in boxes:
+            box['time'] = label(box['start'], box['end'])
+        columns.append(boxes)
+    height = max((len(c) for c in columns), default=0)
+    return [[c[i] if i < len(c) else None for c in columns] for i in range(height)]
+
+
 @main.route('/section-grid/prog<program_id>/sec<section_name>/sem<int:semester>', methods=['GET', 'POST'])
 @login_required
 def section_schedule_grid(program_id, section_name, semester):
@@ -1423,30 +1504,8 @@ def section_schedule_grid(program_id, section_name, semester):
             'days': row_days,
         })
 
-    # --- 7. COMPACT PRINT GRID ---
-    print_grid_data = []
-    if schedules:
-        time_points = set()
-        for s in schedules:
-            time_points.add(_fix_time(s.time_start))
-            time_points.add(_fix_time(s.time_end))
-        sorted_times = sorted(list(time_points))
-        for i in range(len(sorted_times) - 1):
-            start = sorted_times[i]
-            end = sorted_times[i+1]
-            if start.hour < 6: continue
-            row_days = []
-            has_data = False
-            for day in DAYS_OF_WEEK:
-                active_sched = None
-                for s in schedules:
-                    if s.day == day:
-                        if _fix_time(s.time_start) <= start and _fix_time(s.time_end) >= end:
-                            active_sched = s; break
-                row_days.append(active_sched)
-                if active_sched: has_data = True
-            t_str = f"{start.strftime('%I:%M').lstrip('0')} - {end.strftime('%I:%M %p').lstrip('0')}"
-            print_grid_data.append({'display_time': t_str, 'days': row_days, 'is_gap': not has_data})
+    # --- 7. PRINT: one column per day, one box per class ---
+    print_rows = _print_day_rows(schedules, DAYS_OF_WEEK)
 
     # Restore Choices
     add_form.course.choices = course_choices
@@ -1478,12 +1537,19 @@ def section_schedule_grid(program_id, section_name, semester):
 
     term_ended, term_ended_message = academic_term_status()
 
-    return render_template('faculty/section_schedule_grid_final.html', 
+    # classes of this section that overlap a saved class (same room, section or teacher)
+    from website.faculty import scheduling as faculty_scheduling
+    clashes = [c for c in faculty_scheduling.find_conflicts(current_school_year, semester)
+               if full_section_name.upper() in ((c['a'].section or '').upper(), (c['b'].section or '').upper())]
+    conflict_ids = {l.id for c in clashes for l in (c['a'], c['b'])}
+    conflicts = _conflict_rows(clashes, semester, here=full_section_name)
+
+    return render_template('faculty/section_schedule_grid_final.html', conflicts=conflicts, conflict_ids=conflict_ids,
                            title=f"Scheduling for {full_section_name}", program=program,
                            section_name=section_name, semester=semester,
                            days=DAYS_OF_WEEK, 
                            schedule_grid=schedule_grid_data,
-                           print_grid_data=print_grid_data,
+                           print_rows=print_rows,
                            time_options=time_options,
                            add_form=add_form, edit_form=edit_form, delete_form=delete_form,
                            section_info=section_info,
@@ -2371,48 +2437,37 @@ def analytics():
                                filter_form=filter_form, selected_department=selected_department,
                                overloaded_faculty=[], underloaded_faculty=[])
 
-    # --- Definitive Faculty Workload Query ---
-    distinct_courses = db.session.query(
-        Course.course_code, Course.units, Course.program_id
-    ).filter(Course.semester == current_semester).distinct(Course.course_code).subquery()
+    # --- Faculty workload: the same units as the Summary of Faculty Loading (import / export) ---
+    # Each class (subject + section) counts once, however many meetings (LEC / LAB) it has; its units come
+    # from the section's curriculum (load_export._Units). The term is the class's own term row, not the old
+    # course list. Units of assignments without a class (e.g. OIC Program Chair) count in the overall view.
+    from website.faculty import load_export, scheduling as faculty_scheduling
 
-    faculty_load_query = db.session.query(
-        User,
-        func.count(TeachingLoad.id).label('class_count'),
-        func.sum(distinct_courses.c.units).label('unit_sum')
-    ).select_from(TeachingLoad)\
-     .join(User, TeachingLoad.user_id == User.id)\
-     .join(distinct_courses, TeachingLoad.course_code == distinct_courses.c.course_code)\
-     .join(Program, distinct_courses.c.program_id == Program.id)\
-     .filter(
-        TeachingLoad.school_year == active_school_year,
-        TeachingLoad.is_published == True,
-        User.role.in_(permissions.TEACHING_ROLES),
-        User.status == 'active'
-     )
+    codes = [c.upper() for c in department_filter_codes(selected_department)]
+    overall = not selected_department                  # every program the user may see
 
-    program_codes_to_query = []
-    if selected_department:
-        if selected_department in DEPARTMENT_MAP:
-            program_codes_to_query = DEPARTMENT_MAP[selected_department]
-        else:
-            program_codes_to_query = [selected_department]
+    def in_codes(label):
+        label = (label or '').strip().upper()
+        return any(label == c or label.startswith(c + ' ') for c in codes)
 
-    if program_codes_to_query:
-        faculty_load_query = faculty_load_query.filter(Program.program_code.in_(program_codes_to_query))
+    teachers = {u.id: u for u in User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').all()}
+    totals = load_export.workload(active_school_year, current_semester, user_ids=list(teachers), codes=codes,
+                                  assignments=overall)
+    term_ids = faculty_scheduling.load_ids_for_semester(current_semester)
+    term_loads = [l for l in TeachingLoad.query.filter(
+        TeachingLoad.school_year == active_school_year, TeachingLoad.is_published == True,
+        TeachingLoad.id.in_(term_ids or [0])).all() if in_codes(l.section)]
 
-    faculty_loads = faculty_load_query.group_by(User.id).order_by(User.full_name).all()
-    
     faculty_workload = []
     MAX_UNITS = 30.0
-    for faculty, class_count, unit_sum in faculty_loads:
-        units = int(unit_sum) if unit_sum is not None else 0
+    for uid in sorted(totals, key=lambda i: (teachers[i].full_name or '').upper()):
+        units = totals[uid]['units']
         percentage = min((units / MAX_UNITS) * 100, 100)
         status_color = 'bg-green-500'
         if units > MAX_UNITS: status_color = 'bg-red-500'
         elif percentage >= 90: status_color = 'bg-yellow-500'
         faculty_workload.append({
-            'faculty': faculty, 'class_count': class_count or 0, 'unit_sum': units,
+            'faculty': teachers[uid], 'class_count': totals[uid]['classes'], 'unit_sum': units,
             'load_percentage': percentage, 'status_color': status_color, 'is_overloaded': units > MAX_UNITS
         })
 
@@ -2420,24 +2475,14 @@ def analytics():
     overloaded_faculty = [item for item in faculty_workload if item['is_overloaded']]
     underloaded_faculty = [item for item in faculty_workload if item['unit_sum'] > 0 and item['unit_sum'] < UNDERLOAD_THRESHOLD]
 
-    # --- Room Utilization Query ---
-    room_usage_query = db.session.query(TeachingLoad.room, func.count(TeachingLoad.id).label('count'))\
-                            .join(Course, TeachingLoad.course_code == Course.course_code)\
-                            .join(Program, Course.program_id == Program.id)\
-                            .filter(TeachingLoad.room != None, 
-                                    TeachingLoad.room != '',
-                                    Course.semester == current_semester, 
-                                    TeachingLoad.school_year == active_school_year,
-                                    TeachingLoad.is_published == True)
-    if program_codes_to_query:
-        room_usage_query = room_usage_query.filter(Program.program_code.in_(program_codes_to_query))
-        
+    # --- Room utilization: class meetings per room in the term ---
+    room_counts = defaultdict(int)
+    for load in term_loads:
+        if (load.room or '').strip():
+            room_counts[load.room.strip()] += 1
+    room_utilization = [{'room': room, 'count': count}
+                        for room, count in sorted(room_counts.items(), key=lambda x: (-x[1], x[0]))]
 
-    room_utilization_tuples = room_usage_query.group_by(TeachingLoad.room).order_by(func.count(TeachingLoad.id).desc()).all()
-    
-
-    room_utilization = [{'room': room, 'count': count} for room, count in room_utilization_tuples]
-    
     faculty_workload_sorted_for_chart = sorted(faculty_workload, key=lambda x: x['unit_sum'], reverse=True)
     
 
@@ -2896,24 +2941,18 @@ def school_year_analytics():
         faculty_workload = {}
         MAX_UNITS = 30.0
         
+        from website.faculty import load_export
+        teachers = {u.id: u for u in User.query.filter(User.role.in_(permissions.TEACHING_ROLES)).all()}
+        units_of = load_export._Units()
         for sem in SEMESTER_LABELS:
-            course_subquery = db.session.query(Course.course_code, func.avg(Course.units).label('units'))\
-                                        .filter(Course.semester == sem).group_by(Course.course_code).subquery()
+            # the same totals as the Summary of Faculty Loading: each class once, units from the curriculum
+            for uid, row in load_export.workload(selected_school_year, sem, user_ids=list(teachers),
+                                                 units=units_of).items():
+                name = teachers[uid].full_name
+                if name not in faculty_workload:
+                    faculty_workload[name] = {'sem1': 0, 'sem2': 0, 'sem3': 0, 'total': 0}
+                faculty_workload[name][f'sem{sem}'] = row['units']
 
-            loads = db.session.query(
-                User.full_name, func.sum(course_subquery.c.units).label('total_units')
-            ).join(TeachingLoad, User.id == TeachingLoad.user_id)\
-             .join(course_subquery, TeachingLoad.course_code == course_subquery.c.course_code)\
-             .filter(TeachingLoad.school_year == selected_school_year, TeachingLoad.is_published == True, User.role.in_(permissions.TEACHING_ROLES))\
-             .group_by(User.id).all()
-
-            for full_name, total_units in loads:
-                if full_name not in faculty_workload:
-                    faculty_workload[full_name] = {'sem1': 0, 'sem2': 0, 'sem3': 0, 'total': 0}
-                
-                units = int(total_units) if total_units is not None else 0
-                faculty_workload[full_name][f'sem{sem}'] = units
-        
         for name, data in faculty_workload.items():
             total = data['sem1'] + data['sem2'] + data['sem3']
             data['total'] = total
@@ -2925,13 +2964,17 @@ def school_year_analytics():
             data['percentage'] = percentage
             data['status_color'] = status_color
 
-        program_stats = db.session.query(
-            Program.program_name,
-            func.count(TeachingLoad.id).label('class_count')
-        ).join(Course, Program.id == Course.program_id)\
-         .join(TeachingLoad, Course.course_code == TeachingLoad.course_code)\
-         .filter(TeachingLoad.school_year == selected_school_year, TeachingLoad.is_published == True)\
-         .group_by(Program.id).order_by(func.count(TeachingLoad.id).desc()).all()
+        # classes (subject + section, every term of the year) per program, by the section label "BSCS 3A"
+        per_program = defaultdict(set)
+        programs_by_code = {(p.program_code or '').upper(): p for p in Program.query.all() if p.program_code}
+        for load in TeachingLoad.query.filter(TeachingLoad.school_year == selected_school_year,
+                                              TeachingLoad.is_published == True).all():
+            code = ((load.section or '').split() or [''])[0].upper()
+            if code in programs_by_code:
+                per_program[code].add(((load.course_code or '').upper().replace(' ', ''), (load.section or '').upper()))
+        program_stats = sorted(({'program_name': programs_by_code[c].program_name or programs_by_code[c].title or c,
+                                 'class_count': len(v)} for c, v in per_program.items()),
+                               key=lambda x: -x['class_count'])
 
         analytics_data = {
             'faculty_workload': sorted(faculty_workload.items(), key=lambda item: item[1]['total'], reverse=True),
@@ -2945,25 +2988,17 @@ def school_year_analytics():
 @login_required
 def my_analytics():
 
-    # Query all teaching loads for the current user across all time
-    all_loads = db.session.query(
-        TeachingLoad.school_year,
-        Course.semester,
-        func.count(TeachingLoad.id).label('class_count'),
-        func.sum(Course.units).label('total_units')
-    ).join(Course, TeachingLoad.course_code == Course.course_code)\
-     .filter(TeachingLoad.user_id == current_user.id,TeachingLoad.is_published == True)\
-     .group_by(TeachingLoad.school_year, Course.semester)\
-     .order_by(TeachingLoad.school_year.desc(), Course.semester.asc())\
-     .all()
-    
-    # Process the data into a nested dictionary structure: {school_year: {sem1: data, sem2: data}}
+    # Every term the user has published classes in, with the totals of the Summary of Faculty Loading
+    from website.faculty import load_export
     workload_by_sy = defaultdict(lambda: {n: {'classes': 0, 'units': 0} for n in SEMESTER_LABELS})
-
-    for school_year, semester, class_count, total_units in all_loads:
-        if school_year and semester in SEMESTER_LABELS:
-            workload_by_sy[school_year][semester]['classes'] = class_count
-            workload_by_sy[school_year][semester]['units'] = int(total_units) if total_units else 0
+    years = sorted({sy for (sy,) in db.session.query(TeachingLoad.school_year).filter(
+        TeachingLoad.user_id == current_user.id, TeachingLoad.is_published == True).distinct().all() if sy}, reverse=True)
+    units_of = load_export._Units()
+    for school_year in years:
+        for semester in SEMESTER_LABELS:
+            row = load_export.workload(school_year, semester, user_ids=[current_user.id], units=units_of).get(current_user.id)
+            if row:
+                workload_by_sy[school_year][semester] = {'classes': row['classes'], 'units': row['units']}
 
     return render_template('faculty/my_analytics.html', title='My Analytics', workload_by_sy=workload_by_sy,
                            labels=SEMESTER_LABELS)
@@ -3657,7 +3692,19 @@ def edit_user_role(user_id):
     program = db.session.get(Program, request.form.get('program_id') or '')
     return _account_action('faculty_main.user_management', accounts.change_role, user_id, request.form.get('role'),
                            request.form.get('department'), program, request.form.get('reason'),
-                           done='The role of "%s" was changed.')
+                           _held_programs_from_form(), done='The role of "%s" was changed.')
+
+
+def _holds_any(program_codes):
+    """SQL condition: the user (a dean) holds one of these programs."""
+    return db.session.query(DeanProgram.user_id).join(Program, DeanProgram.program_id == Program.id).filter(
+        DeanProgram.user_id == User.id, Program.program_code.in_(list(program_codes) or [''])).exists()
+
+
+def _held_programs_from_form():
+    """The programs ticked for a dean (form field dean_programs, repeated)."""
+    ids = [i for i in request.form.getlist('dean_programs') if i]
+    return Program.query.filter(Program.id.in_(ids)).order_by(Program.program_code).all() if ids else []
 
 
 @main.route('/user/<int:user_id>/deactivate', methods=['POST'])

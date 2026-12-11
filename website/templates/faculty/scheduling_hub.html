@@ -18,6 +18,23 @@
     <p class="-mt-3 mb-6 text-sm text-slate-500 dark:text-slate-400">View each teacher's schedule here. Classes are added on the
         <a href="{{ url_for('faculty_main.manage_section_schedule_hub') }}" class="text-indigo-600 dark:text-indigo-400 hover:underline">Section Schedule</a> page, or imported from a load file.</p>
 
+    {% if conflicts %}
+    <div class="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+        <p class="font-semibold"><i class="ri-error-warning-line mr-1"></i>{{ conflicts|length }} schedule conflict{{ 's' if conflicts|length != 1 }} this term</p>
+        <p class="mt-1 text-xs">These classes were saved even though they overlap (for example by an import with "Import the conflicting classes too"). Change the room, time or teacher of one of them; the list updates when you save.</p>
+        <ul class="mt-2 space-y-1">
+            {% for c in conflicts %}
+            <li><span class="font-semibold">{{ c.day }} {{ c.time }}</span> - same {{ c.what }}:
+                {% if c.a_link %}<a href="{{ c.a_link }}" class="underline">{{ c.a }}</a>{% else %}{{ c.a }}{% endif %}
+                <span class="opacity-70">and</span>
+                {% if c.b_link %}<a href="{{ c.b_link }}" class="underline">{{ c.b }}</a>{% else %}{{ c.b }}{% endif %}
+                {% if c.same_section %}<span class="text-xs opacity-80">(both in this section: only one shows in the grid)</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
     {% if term_ended %}
     <div class="mb-6 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300">
         <p class="font-semibold">{{ term_ended_message }} Scheduling is locked.</p>

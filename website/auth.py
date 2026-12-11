@@ -7262,7 +7262,10 @@ def admin_program_form(program_id):
                 image_sql_part = ", hero_image_filename = %s" if new_image_filename else ""
                 
                 # MODIFIED: Update query to include max_units
-                update_sql = f"UPDATE programs SET title = %s, description = %s, max_units = %s{image_sql_part} WHERE program_id = %s"
+                # the faculty system finds a program by its code ('BPA 1A'): fill it when the program has none yet
+                update_sql = (f"UPDATE programs SET title = %s, description = %s, max_units = %s{image_sql_part}, "
+                              "program_code = COALESCE(NULLIF(TRIM(program_code), ''), UPPER(program_id)), "
+                              "program_name = COALESCE(NULLIF(TRIM(program_name), ''), title) WHERE program_id = %s")
                 update_params = [title, description, max_units]
                 if new_image_filename: update_params.append(new_image_filename)
                 update_params.append(program_id)
@@ -7277,8 +7280,10 @@ def admin_program_form(program_id):
             else: # --- INSERT ---
                 # MODIFIED: Insert query to include max_units
                 cursor.execute(
-                    "INSERT INTO programs (program_id, title, description, max_units, hero_image_filename, admission_link_endpoint) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (new_program_id, title, description, max_units, new_image_filename, 'views.existing_or_not')
+                    "INSERT INTO programs (program_id, title, description, max_units, hero_image_filename, admission_link_endpoint, "
+                    "program_code, program_name) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (new_program_id, title, description, max_units, new_image_filename, 'views.existing_or_not',
+                     new_program_id.upper(), title)
                 )
             
             target_id = program_id or new_program_id

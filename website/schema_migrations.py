@@ -806,6 +806,25 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM faculty_duties",
         'rollback': ["DROP TABLE IF EXISTS `faculty_duties`"],
     },
+    {
+        'id': '0042_dean_programs',
+        'description': ("dean_programs - the programs each dean holds, chosen in User Management (e.g. one dean holds BSCS "
+                        "and BSMA, another BSCRIM and BPA). New table only; deans without rows keep their department."),
+        'build': _create_model_tables(['dean_programs']),
+        'rollback_guard': "SELECT COUNT(*) FROM dean_programs",
+        'rollback': ["DROP TABLE IF EXISTS `dean_programs`"],
+    },
+    {
+        'id': '0043_program_codes',
+        'description': ("programs.program_code / program_name - fill the ones left empty by the enrollment program form "
+                        "with the upper-case program id (bpa -> BPA) and the title. The faculty system finds programs, "
+                        "sections ('BPA 1A') and a dean's programs by this code. Empty values only; nothing is overwritten."),
+        'build': lambda cur: [
+            "UPDATE programs SET program_code = UPPER(program_id) WHERE program_code IS NULL OR TRIM(program_code) = ''",
+            "UPDATE programs SET program_name = title WHERE program_name IS NULL OR TRIM(program_name) = ''",
+        ],
+        'rollback': [],                    # the filled codes are kept: sections and loads may already use them
+    },
 ]
 
 _LEDGER_DDL = """

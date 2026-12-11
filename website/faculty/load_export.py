@@ -89,6 +89,46 @@ class _Units:
         return units
 
 
+def workload(school_year, semester, user_ids=None, codes=None, assignments=True, units=None):
+    """{user id: {'classes': n, 'units': x}} for a term: the totals of the Summary of Faculty Loading.
+
+    Published classes only. A class (subject + section) counts once however many meetings (LEC / LAB) it has;
+    its units come from the section's curriculum. `codes`: only classes of these program codes. `assignments`:
+    add the units of assignments without a class (e.g. OIC Program Chair).
+    """
+    from website.faculty import scheduling
+    from website.models import FacultyDuty, TeachingLoad
+    units = units or _Units()
+    codes = [c.upper() for c in codes] if codes is not None else None
+
+    def wanted(label):
+        label = (label or '').strip().upper()
+        return codes is None or any(label == c or label.startswith(c + ' ') for c in codes)
+
+    ids = scheduling.load_ids_for_semester(semester)
+    q = TeachingLoad.query.filter(TeachingLoad.school_year == school_year, TeachingLoad.is_published == True,
+                                  TeachingLoad.id.in_(ids or [0]))
+    if user_ids is not None:
+        q = q.filter(TeachingLoad.user_id.in_(list(user_ids) or [0]))
+    classes = {}
+    for load in q.all():
+        if wanted(load.section):
+            key = ((load.course_code or '').upper().replace(' ', ''), (load.section or '').upper())
+            classes.setdefault(load.user_id, {}).setdefault(key, units(load.course_code, load.section) or 0)
+    out = {uid: {'classes': len(c), 'units': float(sum(c.values()))} for uid, c in classes.items()}
+    if assignments:
+        dq = FacultyDuty.query.filter_by(school_year=school_year, semester=semester, kind=FacultyDuty.ASSIGNMENT)
+        if user_ids is not None:
+            dq = dq.filter(FacultyDuty.user_id.in_(list(user_ids) or [0]))
+        for duty in dq.all():
+            if duty.units:
+                row = out.setdefault(duty.user_id, {'classes': 0, 'units': 0.0})
+                row['units'] += float(duty.units)
+    for row in out.values():
+        row['units'] = int(row['units']) if row['units'].is_integer() else round(row['units'], 1)
+    return out
+
+
 def sheet_for(user, school_year, semester, units=None):
     """{'name', 'advising', 'rows': [...], 'total_units', 'total_hours'}: one page of the export."""
     from website.faculty import scheduling

@@ -330,3 +330,42 @@ def test_each_year_level_uses_the_curriculum_that_fits_and_saves_it_on_the_secti
     assert desc == {'AB 101', 'AB 201'}
     assert dbx.one("SELECT course_description d FROM teaching_loads WHERE user_id=%s AND section=%s LIMIT 1",
                    (world['teachers'][0]['id'], '%s 1A' % world['code']))['d'] == 'New AB101'
+
+
+def test_analytics_units_match_the_load_sheet(app, world, dbx):
+    """A class with a LEC and a LAB meeting counts its units once, units come from the curriculum (not the old
+    course list), and assignments without a class (OIC Program Chair, 6 units) count too: 3 + 2 + 6 = 11."""
+    import json
+    c, ana = world['client'], world['teachers'][0]
+    token = token_of(upload(c, sheet(pages(world, conflict=False))).get_data(as_text=True))
+    assert c.post(URL, data={'step': 'confirm', 'token': token, 'create_missing': '1'}).status_code == 302
+    dbx.x("UPDATE teaching_loads SET is_published=1 WHERE user_id=%s", (ana['id'],))
+
+    html = c.get('/faculty/analytics').get_data(as_text=True)
+    data = json.loads(re.search(r'<script id="chart-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+    assert dict(zip(data['faculty_labels'], data['faculty_unit_counts']))['Ana %s Reyes' % world['code']] == 11
+
+    sy = c.get('/faculty/school-year-analytics?school_year=2026-2027').get_data(as_text=True)
+    row = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', sy))
+    assert 'Ana %s Reyes 0 11 0 11' % world['code'] in row
+
+    me = faculty_login(app, ana)
+    mine = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', me.get('/faculty/my-analytics').get_data(as_text=True)))
+    assert '2nd Semester 11 / 30 Units 2 classes' in mine
+
+
+def test_conflicts_saved_by_an_import_are_flagged_on_the_section_and_scheduling_pages(world, dbx):
+    c, code = world['client'], world['code']
+    token = token_of(upload(c, sheet(pages(world))).get_data(as_text=True))       # Ben's WED class clashes with Ana's room
+    assert c.post(URL, data={'step': 'confirm', 'token': token, 'create_missing': '1', 'allow_conflicts': '1'}).status_code == 302
+
+    hub = c.get('/faculty/scheduling').get_data(as_text=True)
+    assert 'schedule conflict' in hub and 'same %s' % world['rooms']['a'] in hub
+    page = c.get('/faculty/section-grid/prog%s/sec1A/sem2' % world['pid']).get_data(as_text=True)
+    assert '1 schedule conflict in this section' in page
+    assert page.count('>Conflict</span>') == 1                                       # Ben's 1A class card
+    assert '/faculty/section-grid/prog%s/sec2B/sem2' % world['pid'] in page          # link to the other section
+
+    # moving the class to another room clears it
+    dbx.x("UPDATE teaching_loads SET room=%s WHERE user_id=%s", (world['rooms']['b'], world['teachers'][1]['id']))
+    assert 'schedule conflict' not in c.get('/faculty/section-grid/prog%s/sec1A/sem2' % world['pid']).get_data(as_text=True)

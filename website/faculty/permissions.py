@@ -12,7 +12,8 @@ tests_unit/test_2026_12_h_permissions.py fails), so a new route cannot be forgot
 A capability says what KIND of thing a role may do; `program_scope()` says for WHICH programs:
 
     admin, superadmin   every program
-    dean                the programs of users.department (DEPARTMENT_PROGRAMS)
+    dean                the programs chosen for the dean in User Management (dean_programs); a dean
+                        without any keeps the programs of users.department (DEPARTMENT_PROGRAMS)
     program_chair       the one program in users.program_id
     faculty (teacher)   none (own classes only, checked by the grading code)
 
@@ -136,10 +137,29 @@ def program_scope(user=None):
     if role in ADMIN_ROLES:
         return None
     if role == DEAN:
+        held = dean_program_codes(user)
+        if held:
+            return held
         return set(DEPARTMENT_PROGRAMS.get((user.department or '').strip().upper(), ()))
     if role == CHAIR:
         return {(user.program.program_code or '').upper()} if user.program is not None else set()
     return set()
+
+
+def dean_program_codes(user):
+    """Upper-case codes of the programs a dean holds (empty when none were chosen). Cached per request."""
+    from flask import g, has_app_context
+    from website import db
+    from website.models import DeanProgram, Program
+    uid = getattr(user, 'id', None)
+    if uid is None:
+        return set()
+    cache = g.setdefault('_dean_programs', {}) if has_app_context() else {}
+    if uid not in cache:
+        rows = (db.session.query(Program.program_code).join(DeanProgram, DeanProgram.program_id == Program.id)
+                .filter(DeanProgram.user_id == uid).all())
+        cache[uid] = {(c or '').strip().upper() for (c,) in rows if c}
+    return set(cache[uid])
 
 
 def code_in_scope(program_code, user=None):

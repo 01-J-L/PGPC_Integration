@@ -114,6 +114,23 @@
     </div>
     {% endif %}
 
+
+    {% if conflicts %}
+    <div class="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+        <p class="font-semibold"><i class="ri-error-warning-line mr-1"></i>{{ conflicts|length }} schedule conflict{{ 's' if conflicts|length != 1 }} in this section</p>
+        <p class="mt-1 text-xs">These classes were saved even though they overlap (for example by an import with "Import the conflicting classes too"). Change the room, time or teacher of one of them; the list updates when you save.</p>
+        <ul class="mt-2 space-y-1">
+            {% for c in conflicts %}
+            <li><span class="font-semibold">{{ c.day }} {{ c.time }}</span> - same {{ c.what }}:
+                {% if c.a_link %}<a href="{{ c.a_link }}" class="underline">{{ c.a }}</a>{% else %}{{ c.a }}{% endif %}
+                <span class="opacity-70">and</span>
+                {% if c.b_link %}<a href="{{ c.b_link }}" class="underline">{{ c.b }}</a>{% else %}{{ c.b }}{% endif %}
+                {% if c.same_section %}<span class="text-xs opacity-80">(both in this section: only one shows in the grid)</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
     <!-- Table Container -->
     <div class="bg-white dark:bg-slate-800 rounded-lg shadow-sm overflow-hidden">
         <div class="px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-gray-500 dark:text-gray-400">
@@ -171,7 +188,8 @@
                                         data-day="{{ schedule.day }}"
                                         data-time-start="{{ schedule.time_start.strftime('%H:%M') }}"
                                         data-time-end="{{ schedule.time_end.strftime('%H:%M') }}"
-                                        class="p-2 rounded-lg text-left h-full w-full min-h-[4rem] transition-colors cursor-pointer flex flex-col shadow-sm text-xs justify-between border
+                                        {% if schedule.id in conflict_ids %}title="This class overlaps another class: see the conflicts above."{% endif %}
+                                        class="p-2 rounded-lg text-left h-full w-full min-h-[4rem] transition-colors cursor-pointer flex flex-col shadow-sm text-xs justify-between border {{ 'outline outline-2 outline-red-500' if schedule.id in conflict_ids }}
                                         {% if schedule.is_published %}
                                             bg-indigo-100 dark:bg-indigo-900/40 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-200 dark:hover:bg-indigo-900/60
                                         {% else %}
@@ -182,6 +200,7 @@
                                             <p class="font-bold {% if schedule.is_published %}text-indigo-900 dark:text-indigo-200{% else %}text-yellow-900 dark:text-yellow-200{% endif %}">
                                                 {{ schedule.course_code }}
                                                 {% if not schedule.is_published %} <span class="text-[9px] uppercase bg-yellow-500 text-white px-1 rounded ml-1">Draft</span> {% endif %}
+                                                {% if schedule.id in conflict_ids %} <span class="text-[9px] uppercase bg-red-600 text-white px-1 rounded ml-1">Conflict</span> {% endif %}
                                             </p>
 
                                             <p class="{% if schedule.is_published %}text-indigo-700 dark:text-indigo-300{% else %}text-yellow-800 dark:text-yellow-300{% endif %} truncate">{{ schedule.course_description }}</p>
@@ -401,52 +420,36 @@
     </div>
     
     <!-- TABLE -->
-    <table class="w-full border-collapse print-table" data-no-pagination>
+    <table class="w-full border-collapse print-table" data-no-pagination style="table-layout: fixed;">
         <thead>
+            <tr><th colspan="{{ days|length }}" style="text-align: left; padding-left: 6px;">{{ program.program_code }} {{ section_info['section'] }}</th></tr>
             <tr>
-                <th style="width: 10%;">{{ program.program_code }} {{ section_info['section'] }}</th>
-                {% for day in days %}<th style="width: 15%;">{{ day }}</th>{% endfor %}
+                {% for day in days %}<th>{{ day }}</th>{% endfor %}
             </tr>
         </thead>
         <tbody>
-            {% if print_grid_data %}
-                {% for row in print_grid_data %}
-                    {% if not row.is_gap %}
-                        <!-- CONTENT ROW -->
-                        <tr>
-                            <td style="font-weight: bold;">{{ row.display_time }}</td>
-                            {% for item in row.days %}
-                                <td style="vertical-align: middle; padding: 4px;">
-                                    {% if item %}
-                                        <strong style="font-size: 9pt;">{{ item.course_code }}</strong><br>
-                                        <span style="font-size: 7pt; white-space: nowrap;">ROOM {{ item.room }}</span>
-                                    {% endif %}
-                                </td>
-                            {% endfor %}
-                        </tr>
-                        <!-- INSTRUCTOR ROW -->
-                        <tr class="instructor-row">
-                            <td style="font-size: 6pt; font-weight: bold; text-align: right; padding-right: 4px; vertical-align: middle;">INSTRUCTOR</td>
-                            {% for item in row.days %}
-                                <td>
-                                    {% if item %}
-                                        {% set name_parts = item.teacher.full_name.split(' ') %}
-                                        {{ name_parts[0][0] }}. {{ name_parts[-1] }}
-                                    {% endif %}
-                                </td>
-                            {% endfor %}
-                        </tr>
-                    {% else %}
-                        <!-- GAP / BREAK ROW -->
-                        <tr>
-                            <td style="font-weight: bold; color: #666; font-size: 7pt;">{{ row.display_time }}</td>
-                            <td colspan="6" style="background-color: #f8f9fa; border-top: 1px double #ccc; height: 12px;"></td>
-                        </tr>
-                    {% endif %}
+            {% if print_rows %}
+                {% for row in print_rows %}
+                <tr>
+                    {% for cell in row %}
+                    <td style="vertical-align: top; padding: 5px 3px; height: 1px;">
+                        {% if cell %}
+                            {% set item = cell.s %}
+                            <strong style="font-size: 9pt;">{{ item.course_code }}</strong><br>
+                            <span style="font-size: 7pt;">ROOM {{ item.room }}</span><br>
+                            <span style="font-size: 7pt; white-space: nowrap;">{{ cell.time }}</span>
+                            {% if item.teacher %}
+                                {% set name_parts = item.teacher.full_name.split() %}
+                                <div style="font-size: 7pt; border-top: 1px solid #999; margin-top: 3px; padding-top: 2px;">{{ name_parts[0][0] }}. {{ name_parts[-1] }}</div>
+                            {% endif %}
+                        {% endif %}
+                    </td>
+                    {% endfor %}
+                </tr>
                 {% endfor %}
             {% else %}
                 <tr>
-                    <td colspan="7" style="padding: 50px; text-align: center;">No classes scheduled for this section.</td>
+                    <td colspan="{{ days|length }}" style="padding: 50px; text-align: center;">No classes scheduled for this section.</td>
                 </tr>
             {% endif %}
         </tbody>
