@@ -563,8 +563,14 @@ def grade_window_deadline():
 @main.route('/grade-submission/extend', methods=['POST'])
 @login_required
 def grade_window_extend():
-    return _manage_window(lambda a, t: W.extend_teacher(a, t, _int(request.form.get('user_id')) or 0, _when('until'), request.form.get('reason')),
-                          lambda r: '%s may submit until %s.' % (r[1].full_name, W._fmt(r[0].until)))
+    """One teacher or several (checkboxes named user_id): the same 'until' and reason for each."""
+    ids = [_int(v) or 0 for v in request.form.getlist('user_id')]
+
+    def done(res):
+        if len(res) == 1:
+            return '%s may submit until %s.' % (res[0][1].full_name, W._fmt(res[0][0].until))
+        return '%d teachers may submit until %s.' % (len(res), W._fmt(res[0][0].until))
+    return _manage_window(lambda a, t: W.extend_teachers(a, t, ids, _when('until'), request.form.get('reason')), done)
 
 
 @main.route('/grade-submission/return/<int:assignment_id>', methods=['POST'])

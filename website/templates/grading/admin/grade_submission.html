@@ -29,10 +29,29 @@
                 <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }}"></label>
                 <button class="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white font-semibold">Save deadline</button>
             </form>
-            <form method="POST" action="{{ url_for('faculty_main.grade_window_extend') }}" class="border border-gray-200 dark:border-slate-700 rounded-lg p-3 space-y-2">
+            <form method="POST" action="{{ url_for('faculty_main.grade_window_extend') }}" id="extendForm" class="border border-gray-200 dark:border-slate-700 rounded-lg p-3 space-y-2">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <h2 class="font-semibold">Extend for one teacher</h2>
-                <label class="block">Teacher<select name="user_id" required class="{{ inp }}"><option value="">-- Select --</option>{% for t in teachers %}<option value="{{ t.id }}">{{ t.full_name }}</option>{% endfor %}</select></label>
+                <h2 class="font-semibold">Extend for teachers</h2>
+                <div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span>Teachers <span class="text-xs text-gray-500 dark:text-slate-400" data-ext-count>(0 selected)</span></span>
+                        <span class="flex gap-1">
+                            <button type="button" data-ext-all class="px-2 py-1 text-xs rounded border border-indigo-400 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10">Select all</button>
+                            <button type="button" data-ext-none class="px-2 py-1 text-xs rounded border border-gray-300 dark:border-slate-600 hover:bg-black/5 dark:hover:bg-white/10">Clear</button>
+                        </span>
+                    </div>
+                    <input type="search" data-ext-search placeholder="Search teacher..." class="{{ inp }}">
+                    <div class="mt-1 max-h-48 overflow-y-auto border border-gray-300 dark:border-slate-600 rounded-lg divide-y divide-gray-100 dark:divide-slate-700">
+                        {% for t in teachers %}
+                        <label class="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-indigo-500/5" data-ext-row data-name="{{ t.full_name|lower }}">
+                            <input type="checkbox" name="user_id" value="{{ t.id }}" class="h-4 w-4">
+                            <span class="flex-1">{{ t.full_name }}</span>
+                            {% if extensions.get(t.id) %}<span class="text-xs text-indigo-600 dark:text-indigo-400">until {{ extensions[t.id].until.strftime('%b %d, %I:%M %p') }}</span>{% endif %}
+                        </label>
+                        {% else %}<p class="px-3 py-2 text-gray-500">No active teachers.</p>{% endfor %}
+                    </div>
+                    <p class="hidden text-xs text-red-600 mt-1" data-ext-error>Choose at least one teacher.</p>
+                </div>
                 <label class="block">Until (Manila)<input type="datetime-local" name="until" required class="{{ inp }}"></label>
                 <label class="block">Reason<input name="reason" required minlength="5" maxlength="500" class="{{ inp }}"></label>
                 <button class="w-full min-h-[44px] rounded-lg bg-indigo-600 text-white font-semibold">Give extension</button>
@@ -101,5 +120,29 @@
 document.querySelectorAll('.js-return').forEach(function (b) { b.addEventListener('click', function () {
     var d = document.getElementById('returnDialog'); d.querySelector('form').action = b.dataset.action;
     d.querySelector('[data-title]').textContent = 'Return ' + b.dataset.name + '?'; d.showModal(); }); });
+(function () {
+    var f = document.getElementById('extendForm'); if (!f) return;
+    var boxes = function () { return f.querySelectorAll('input[name="user_id"]'); };
+    var visible = function (cb) { return cb.closest('[data-ext-row]').style.display !== 'none'; };
+    var count = function () {
+        var n = Array.prototype.filter.call(boxes(), function (cb) { return cb.checked; }).length;
+        f.querySelector('[data-ext-count]').textContent = '(' + n + ' selected)';
+        if (n) f.querySelector('[data-ext-error]').classList.add('hidden');
+        return n;
+    };
+    // "Select all" takes the teachers the search shows (all of them when the search is empty)
+    f.querySelector('[data-ext-all]').addEventListener('click', function () { boxes().forEach(function (cb) { if (visible(cb)) cb.checked = true; }); count(); });
+    f.querySelector('[data-ext-none]').addEventListener('click', function () { boxes().forEach(function (cb) { cb.checked = false; }); count(); });
+    f.querySelector('[data-ext-search]').addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        f.querySelectorAll('[data-ext-row]').forEach(function (r) { r.style.display = (q && r.dataset.name.indexOf(q) < 0) ? 'none' : ''; });
+    });
+    f.addEventListener('change', count);
+    f.addEventListener('submit', function (e) {
+        var n = count();
+        if (!n) { e.preventDefault(); f.querySelector('[data-ext-error]').classList.remove('hidden'); return; }
+        if (n > 1 && !confirm('Give this extension to ' + n + ' teachers?')) e.preventDefault();
+    });
+})();
 </script>
 {% endblock %}

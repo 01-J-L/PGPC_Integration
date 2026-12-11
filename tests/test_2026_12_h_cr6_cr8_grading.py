@@ -479,3 +479,25 @@ def test_before_the_migration_the_screen_works_as_before(app, dbx, g, monkeypatc
     assert len(rows(dbx, g)) == 3 and {r['academic_term_id'] for r in rows(dbx, g)} == {None}
     assert 'value="80"></td>' in g['tc'].get('/faculty/grades/grade_management?assignment_id=%d' % g['class']).get_data(as_text=True)
     assert g['ac'].get('/faculty/grade-submission').status_code == 200
+
+
+def test_extend_several_teachers_at_once(dbx, g):
+    window(g, True, DEADLINE)
+    others = [make_user(dbx, 'faculty') for _ in range(2)]
+    ids = [g['teacher']['id']] + [o['id'] for o in others]
+    until = (DEADLINE + 90 * M).strftime('%Y-%m-%dT%H:%M')
+    page = g['ac'].get('/faculty/grade-submission').get_data(as_text=True)
+    assert 'Extend for teachers' in page and 'data-ext-all' in page
+    g['ac'].post('/faculty/grade-submission/extend', data={'user_id': ids, 'until': until, 'reason': 'records were late'})
+    assert '3 teachers may submit until' in flashes(g['ac'])
+    got = {r['user_id'] for r in dbx.q("SELECT user_id FROM grade_extensions WHERE academic_term_id=%s", (g['t1']['id'],))}
+    assert set(ids) <= got
+    # all or none: a wrong id among them changes nothing
+    later = (DEADLINE + 300 * M).strftime('%Y-%m-%dT%H:%M')
+    g['ac'].post('/faculty/grade-submission/extend', data={'user_id': [others[0]['id'], 999999999], 'until': later, 'reason': 'records were late'})
+    assert 'Choose the teacher' in flashes(g['ac'])
+    row = dbx.one("SELECT until FROM grade_extensions WHERE academic_term_id=%s AND user_id=%s", (g['t1']['id'], others[0]['id']))
+    assert row['until'] == DEADLINE + 90 * M
+    # nobody chosen
+    g['ac'].post('/faculty/grade-submission/extend', data={'until': later, 'reason': 'records were late'})
+    assert 'at least one teacher' in flashes(g['ac'])

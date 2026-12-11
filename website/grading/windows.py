@@ -280,6 +280,14 @@ def extend_teacher(actor, term_id, user_id, until, reason):
     return e, u
 
 
+def extend_teachers(actor, term_id, user_ids, until, reason):
+    """The same extension for several teachers at once: all of them or none (one transaction)."""
+    ids = list(dict.fromkeys(i for i in user_ids if i))
+    if not ids:
+        raise WindowError('Choose at least one teacher.')
+    return [extend_teacher(actor, term_id, i, until, reason) for i in ids]
+
+
 def give_back(actor, term_id, assignment_id, reason):
     """Return a submitted class to the teacher. The window or an extension must be open to submit it again."""
     reason = _reason(reason)
