@@ -332,7 +332,7 @@ def dashboard():
                 User.role == 'faculty', User.status == 'active'
             ).count()
             if gened_count > 0:
-                dept_labels.append("GENED")
+                dept_labels.append(permissions.EXPERTISE_LABELS["GENED"])
                 dept_counts.append(gened_count)
 
         pending_approvals_count = User.query.filter_by(status='pending').count()
@@ -510,7 +510,7 @@ def user_management():
             program = add_user_form.program.data
             if role == permissions.TEACHER:
                 if expertise == 'PROFED' and not program:
-                    raise accounts.AccountError('You must select a program for PROFED faculty.')
+                    raise accounts.AccountError('You must select a program for a Professional Subject Teacher.')
                 if expertise != 'PROFED':
                     program = None                     # GENED teachers do not belong to one program
             elif role == permissions.CHAIR:

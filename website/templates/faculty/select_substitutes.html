@@ -86,7 +86,7 @@
                                     {% if item.faculty.expertise_type == 'PROFED' and item.faculty.program %}
                                         {{ item.faculty.program.program_code }}
                                     {% elif item.faculty.expertise_type == 'GENED' %}
-                                        GENED
+                                        {{ item.faculty.expertise_type|expertise_label }}
                                     {% else %}
                                         {{ item.faculty.department or 'N/A' }}
                                     {% endif %}
@@ -133,7 +133,7 @@
                                     {% if item.faculty.expertise_type == 'PROFED' and item.faculty.program %}
                                         {{ item.faculty.program.program_code }}
                                     {% elif item.faculty.expertise_type == 'GENED' %}
-                                        GENED
+                                        {{ item.faculty.expertise_type|expertise_label }}
                                     {% else %}
                                         {{ item.faculty.department or 'N/A' }}
                                     {% endif %}

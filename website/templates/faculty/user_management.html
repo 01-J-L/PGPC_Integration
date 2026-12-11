@@ -248,13 +248,7 @@
                             {{ user.role|faculty_role }}
                             {% if user.role == 'faculty' and user.expertise_type %}
                                 <span class="text-xs text-slate-500 dark:text-slate-400">
-                                    {% if user.expertise_type == 'Major' %}
-                                        (PROFED)
-                                    {% elif user.expertise_type == 'Minor' %}
-                                        (GENED)
-                                    {% else %}
-                                        ({{ user.expertise_type }})
-                                    {% endif %}
+                                    ({{ user.expertise_type|expertise_label }})
                                 </span>
                             {% endif %}
                         </td>
@@ -266,7 +260,7 @@
                             {% elif (user.expertise_type == 'Major' or user.expertise_type == 'PROFED') and user.program %}
                                 {{ user.program.program_code }}
                             {% elif user.expertise_type == 'Minor' or user.expertise_type == 'GENED' %}
-                                GENED / Minor
+                                {{ user.expertise_type|expertise_label }}
                             {% else %}
                                 N/A
                             {% endif %}
@@ -417,7 +411,7 @@
                 <td>{{ user.industry_experience or 'N/A' }}</td>
                 <td>{{ 'Yes' if user.is_licensed else 'No' }}</td>
                 <td>
-                    {% if user.expertise_type == 'Major' %}PROFED{% elif user.expertise_type == 'Minor' %}GENED{% else %}{{ user.expertise_type or 'N/A' }}{% endif %}
+                    {{ (user.expertise_type|expertise_label) or 'N/A' }}
                 </td>
                 <td>
                     {% if user.program %}{{ user.program.program_code }}{% else %}N/A{% endif %}

@@ -6,6 +6,7 @@ from wtforms.validators import DataRequired, Email, EqualTo, Optional
 from wtforms.validators import Length
 from wtforms_sqlalchemy.fields import QuerySelectField
 from website.faculty.models import Program
+from website.faculty.permissions import EXPERTISE_CHOICES
 
 
 def program_query():
@@ -35,21 +36,11 @@ class RegistrationForm(FlaskForm):
     password = PasswordField('Password', validators=[DataRequired()])
     password2 = PasswordField('Repeat Password', validators=[DataRequired(), EqualTo('password')])
     
-    baccalaureate_degree = StringField('Baccalaureate Degree', validators=[DataRequired()])
-    baccalaureate_year_grad = IntegerField('Year Graduated (Baccalaureate)', validators=[DataRequired()])
-    highest_edu_attainment = StringField('Highest Educational Attainment', validators=[Optional()])
-    highest_edu_year_grad = StringField('Year Graduated (Highest Degree)', validators=[Optional()])
-    industry_experience = TextAreaField('Industry Experience (separate with commas)', validators=[Optional()])
-    is_licensed = SelectField('Licensed Professional?', choices=[('Yes', 'Yes'), ('No', 'No')], validators=[DataRequired()])
     
     # REMOVED: major = TextAreaField(...)
     
     # UPDATED CHOICES
-    expertise_type = SelectField('Expertise Type', choices=[
-        ('', '-- Select Type --'),
-        ('PROFED', 'PROFED'),
-        ('GENED', 'GENED')
-    ], validators=[DataRequired()])
+    expertise_type = SelectField('Expertise Type', choices=[('', '-- Select Type --')] + EXPERTISE_CHOICES, validators=[DataRequired()])
     
     major_program = QuerySelectField('Major Program', 
                                      query_factory=program_query, 
@@ -72,13 +63,9 @@ class AdminAddUserForm(FlaskForm):
     department = SelectField('Department (if role is Dean)', choices=[('', '-- Select Department --'), ('CCBA', 'CCBA'), ('COC', 'COC')],
                              validators=[Optional()])
     
-    expertise_type = SelectField('Expertise Type (for Faculty)', choices=[
-        ('', '-- Select Type --'),
-        ('PROFED', 'PROFED'),
-        ('GENED', 'GENED')
-    ], validators=[Optional()])
+    expertise_type = SelectField('Expertise Type (for Faculty)', choices=[('', '-- Select Type --')] + EXPERTISE_CHOICES, validators=[Optional()])
 
-    program = QuerySelectField('Program (PROFED teacher or Program Chair)', 
+    program = QuerySelectField('Program (Professional Subject Teacher or Program Chair)', 
                                query_factory=lambda: Program.query.order_by(Program.program_code).all(), 
                                get_label='program_code', 
                                allow_blank=True, 

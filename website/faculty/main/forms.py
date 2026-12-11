@@ -3,6 +3,7 @@ from wtforms import StringField, SelectField, SubmitField, TimeField, DateField,
 from wtforms.validators import DataRequired, Email, Optional, Length
 from wtforms_sqlalchemy.fields import QuerySelectField
 from website.faculty.models import Program, User
+from website.faculty.permissions import EXPERTISE_CHOICES
 from wtforms import BooleanField, IntegerField
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 
@@ -83,7 +84,7 @@ class EditProfileForm(FlaskForm):
     subjects_taught = TextAreaField('Subjects Taught (comma-separated)')
     
     # UPDATED CHOICES
-    expertise_type = SelectField('Expertise Type', choices=[('PROFED', 'PROFED'), ('GENED', 'GENED')], validators=[DataRequired()])
+    expertise_type = SelectField('Expertise Type', choices=EXPERTISE_CHOICES, validators=[DataRequired()])
     
     major_program = QuerySelectField('Major Program', query_factory=program_query, get_label='program_name', allow_blank=True, blank_text='-- Select Program --', validators=[Optional()])
     submit = SubmitField('Save Changes')

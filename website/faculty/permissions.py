@@ -110,6 +110,20 @@ def role_label(role):
     return ROLE_LABELS.get((role or '').strip().lower(), (role or '').replace('_', ' ').title())
 
 
+# Stored expertise codes stay PROFED / GENED (old rows may say Major / Minor); people see these names.
+EXPERTISE_LABELS = {
+    'PROFED': 'Professional Subject Teacher',
+    'MAJOR': 'Professional Subject Teacher',
+    'GENED': 'GenEd Subject Teacher',
+    'MINOR': 'GenEd Subject Teacher',
+}
+EXPERTISE_CHOICES = [('PROFED', EXPERTISE_LABELS['PROFED']), ('GENED', EXPERTISE_LABELS['GENED'])]
+
+
+def expertise_label(code):
+    return EXPERTISE_LABELS.get((code or '').strip().upper(), code or '')
+
+
 # ---------------------------------------------------------------------------
 # program scope
 # ---------------------------------------------------------------------------
@@ -201,3 +215,4 @@ def init_blueprint(bp):
     bp.before_request(enforce)
     bp.app_template_global('faculty_can')(can)
     bp.app_template_filter('faculty_role')(role_label)
+    bp.app_template_filter('expertise_label')(expertise_label)

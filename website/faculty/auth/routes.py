@@ -152,19 +152,13 @@ def register():
             full_name=form.full_name.data, 
             email=form.email.data,
             contact_number=form.contact_number.data,
-            baccalaureate_degree=form.baccalaureate_degree.data,
-            baccalaureate_year_grad=form.baccalaureate_year_grad.data,
-            highest_edu_attainment=form.highest_edu_attainment.data,
-            highest_edu_year_grad=form.highest_edu_year_grad.data,
-            industry_experience=form.industry_experience.data,
-            is_licensed=(form.is_licensed.data == 'Yes')
         )
         
         # Handle PROFED vs GENED
         user.expertise_type = form.expertise_type.data
         if form.expertise_type.data == 'PROFED':
             if not form.major_program.data:
-                flash('You must select a program if expertise is "PROFED".', 'error')
+                flash('You must select a program for a Professional Subject Teacher.', 'error')
                 return render_template('faculty/register.html', title='Register', form=form)
             user.program_id = form.major_program.data.id
         else: 

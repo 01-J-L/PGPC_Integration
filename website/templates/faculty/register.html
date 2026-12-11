@@ -35,12 +35,22 @@
 
                 <div>
                     {{ form.password.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.password(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.password.errors else "border-gray-300 focus:ring-primary")) }}
+                    <div class="relative" x-data="{ show: false }">
+                        {{ form.password(class="w-full pl-3 pr-10 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.password.errors else "border-gray-300 focus:ring-primary"), **{':type': "show ? 'text' : 'password'"}) }}
+                        <button type="button" @click="show = !show" class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-500 hover:text-gray-700 focus:outline-none" :aria-label="show ? 'Hide password' : 'Show password'" :title="show ? 'Hide password' : 'Show password'">
+                            <i :class="show ? 'ri-eye-off-line' : 'ri-eye-line'" class="text-lg"></i>
+                        </button>
+                    </div>
                     {% for error in form.password.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
                 </div>
                 <div>
                     {{ form.password2.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.password2(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.password2.errors else "border-gray-300 focus:ring-primary")) }}
+                    <div class="relative" x-data="{ show: false }">
+                        {{ form.password2(class="w-full pl-3 pr-10 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.password2.errors else "border-gray-300 focus:ring-primary"), **{':type': "show ? 'text' : 'password'"}) }}
+                        <button type="button" @click="show = !show" class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-500 hover:text-gray-700 focus:outline-none" :aria-label="show ? 'Hide password' : 'Show password'" :title="show ? 'Hide password' : 'Show password'">
+                            <i :class="show ? 'ri-eye-off-line' : 'ri-eye-line'" class="text-lg"></i>
+                        </button>
+                    </div>
                     {% for error in form.password2.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
                 </div>
 
@@ -61,36 +71,6 @@
                     {% for error in form.major_program.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
                 </div>
 
-                <div>
-                    {{ form.baccalaureate_degree.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.baccalaureate_degree(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.baccalaureate_degree.errors else "border-gray-300 focus:ring-primary")) }}
-                    {% for error in form.baccalaureate_degree.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
-                <div>
-                    {{ form.baccalaureate_year_grad.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.baccalaureate_year_grad(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.baccalaureate_year_grad.errors else "border-gray-300 focus:ring-primary")) }}
-                    {% for error in form.baccalaureate_year_grad.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
-                <div>
-                    {{ form.highest_edu_attainment.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.highest_edu_attainment(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.highest_edu_attainment.errors else "border-gray-300 focus:ring-primary")) }}
-                    {% for error in form.highest_edu_attainment.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
-                <div>
-                    {{ form.highest_edu_year_grad.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.highest_edu_year_grad(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.highest_edu_year_grad.errors else "border-gray-300 focus:ring-primary")) }}
-                    {% for error in form.highest_edu_year_grad.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
-                <div class="md:col-span-2">
-                    {{ form.industry_experience.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.industry_experience(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.industry_experience.errors else "border-gray-300 focus:ring-primary"), rows=3) }}
-                    {% for error in form.industry_experience.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
-                <div>
-                    {{ form.is_licensed.label(class="block text-gray-700 text-sm font-medium mb-1") }}
-                    {{ form.is_licensed(class="w-full px-3 py-2 bg-gray-50 border rounded-md focus:outline-none focus:ring-2 " + ("border-red-500 focus:ring-red-500" if form.is_licensed.errors else "border-gray-300 focus:ring-primary")) }}
-                    {% for error in form.is_licensed.errors %}<span class="text-red-500 text-xs">{{ error }}</span>{% endfor %}
-                </div>
             </div>
 
             <div class="mt-8">
