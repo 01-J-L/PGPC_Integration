@@ -267,6 +267,13 @@
 
                 <!-- Header Actions -->
                 <div class="flex items-center space-x-2 p-2 rounded-full bg-white/70 dark:bg-slate-900/60 backdrop-blur-xl border border-slate-200/80 dark:border-white/10">
+                    {% if current_user.is_authenticated and (current_user.role or '')|lower == 'admin' %}
+                        <a href="{{ url_for('faculty_auth.switch_to_admission') }}" id="switchToAdmission"
+                           class="flex items-center h-10 px-4 rounded-full text-sm font-medium text-indigo-600 dark:text-indigo-300 border border-indigo-500/40 hover:bg-indigo-500/10 transition-colors"
+                           title="Open the enrollment admin (/admin) without signing in again">
+                            <i class="ri-swap-line mr-1"></i><span class="hidden sm:inline">Enrollment Admin</span>
+                        </a>
+                    {% endif %}
                     <button @click="toggleTheme()" class="w-10 h-10 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 transition-colors">
                         <i class="ri-sun-line text-xl" x-show="theme === 'light'" style="display:none;"></i>
                         <i class="ri-moon-line text-xl" x-show="theme === 'dark'" style="display:none;"></i>

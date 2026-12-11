@@ -637,6 +637,13 @@
                     {% endif %}
                 </div>
                 <div class="flex items-center space-x-2 sm:space-x-4 ml-2 sm:ml-0">
+                    {% if session.user_role == 'admin' %}
+                    <a href="{{ url_for('faculty_auth.switch_from_admission') }}" id="switchToTeachersLoad"
+                        class="flex items-center px-3 py-1.5 text-sm font-medium text-primary border border-primary rounded-button hover:bg-primary hover:text-white transition-colors"
+                        title="Open the Teachers Load admin without signing in again">
+                        <i class="ri-swap-line mr-1"></i><span class="hidden sm:inline">Teachers Load</span>
+                    </a>
+                    {% endif %}
                     <span class="text-sm text-gray-500 hidden sm:inline-block">Logged in as: <strong>{{
                             session.user_role|title }}</strong></span>
                     <a href="{{ url_for('auth.logout') }}" class="text-gray-500 hover:text-primary" title="Logout">

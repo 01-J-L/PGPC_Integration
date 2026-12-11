@@ -160,6 +160,52 @@ def _sign_in(staff_portal):
         return _home()
     return render_template(template, title='Sign In', form=form)
 
+# --- Admin portal switch (/admin <-> /teachers-load/admin) ---
+# The administrator is ONE account in both portals (CR-5). These two routes move between
+# them without a second sign-in: each one adds the other portal's identity to the session
+# and leaves the current one in place, so switching back and forth keeps both signed in.
+
+def _admin_may_switch(user):
+    from website import feature_flags
+    return (user is not None
+            and (user.role or '').strip().lower() == 'admin'
+            and feature_flags.enabled('h5_admin_both_portals')
+            and (user.status or '').strip().lower() != 'inactive'
+            and user.may_sign_in)
+
+
+@auth.route('/switch-to-teachers-load')
+def switch_from_admission():
+    """From the enrollment admin (/admin) to the Teachers Load admin."""
+    from flask import session
+    if session.get('user_role') != 'admin' or not session.get('user_id'):
+        flash('Sign in to the administrator account first.', 'error')
+        return redirect(url_for('faculty_auth.admin_login'))
+    user = db.session.get(User, int(session['user_id']))
+    if not _admin_may_switch(user):
+        flash('This account cannot open the Teachers Load admin.', 'error')
+        return redirect(url_for('faculty_auth.admin_login'))
+    if not (current_user.is_authenticated and current_user.id == user.id):
+        login_user(user)
+    return _home()
+
+
+@auth.route('/switch-to-admission')
+def switch_to_admission():
+    """From the Teachers Load admin to the enrollment admin (/admin)."""
+    from flask import session
+    if not current_user.is_authenticated or not _admin_may_switch(current_user):
+        flash('Only the administrator can open the enrollment admin from here.', 'error')
+        return redirect(url_for('faculty_auth.admin_login'))
+    if session.get('user_id') != current_user.id or session.get('user_role') != 'admin':
+        # the same keys auth.admin_login stores for the administrator
+        session['user_id'] = current_user.id
+        session['user_name'] = current_user.full_name
+        session['user_role'] = 'admin'
+        session['can_edit_student'] = True
+    return redirect(url_for('auth.admin_dashboard'))
+
+
 def login_page_for(user):
     return url_for('faculty_auth.admin_login' if is_staff(user) else 'faculty_auth.login')
 
