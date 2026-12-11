@@ -134,7 +134,7 @@
             <span class="ml-auto hidden sm:inline">Rows follow each class's own time frame; free time is shown in one-hour blocks.</span>
         </div>
         <div class="overflow-x-auto">
-            <table class="w-full min-w-[800px] table-fixed">
+            <table class="w-full min-w-[800px] table-fixed" data-no-pagination>
                 <thead class="bg-gray-50 dark:bg-slate-700">
                     <tr class="divide-x divide-gray-200 dark:divide-gray-600">
                         <th class="px-2 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-40">Time</th>
@@ -401,7 +401,7 @@
     </div>
     
     <!-- TABLE -->
-    <table class="w-full border-collapse print-table">
+    <table class="w-full border-collapse print-table" data-no-pagination>
         <thead>
             <tr>
                 <th style="width: 10%;">{{ program.program_code }} {{ section_info['section'] }}</th>

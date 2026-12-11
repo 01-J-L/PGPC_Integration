@@ -598,17 +598,8 @@ def user_management():
                            departments=list(permissions.DEPARTMENT_PROGRAMS),
                            has_history=accounts.ids_with_history([u.id for u in user_list]))
 
-@main.route('/scheduling')
-@login_required
-def scheduling():
-    
-    filter_form = UserFilterForm(request.args)
-    
-    # Setup Department Choices
-    filter_form.department.choices = department_filter_choices()
-    
-    # Determine Filter
-    selected_department = request.args.get('department', '')
+def scheduling_faculty_list(selected_department=''):
+    """The teachers the scheduling page lists for a department filter ('' = the user's own scope)."""
     program_codes_to_query = department_filter_codes(selected_department)
 
     # --- 1. GET GENED FACULTY (Visible to Everyone) ---
@@ -644,20 +635,154 @@ def scheduling():
     # --- 3. COMBINE & SORT ---
     # Use a dictionary to remove duplicates if a user accidentally appears in both lists
     all_faculty_map = {user.id: user for user in gened_faculty + profed_faculty}
-    faculty_list = sorted(all_faculty_map.values(), key=lambda x: x.full_name)
-    
+    return sorted(all_faculty_map.values(), key=lambda x: x.full_name)
+
+
+@main.route('/scheduling')
+@login_required
+def scheduling():
+    # View only, one teacher at a time; classes are added on the section pages or imported from a load file
+    filter_form = UserFilterForm(request.args)
+    filter_form.department.choices = department_filter_choices()
+    selected_department = request.args.get('department', '')
+    faculty_list = scheduling_faculty_list(selected_department)
     filter_form.department.data = selected_department
     
     term_ended, term_ended_message = academic_term_status()
     return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message)
+
+def _active_term():
+    """(school year, semester) of the active term, or (None, None)."""
+    year = faculty_term.setting('school_year')
+    sem = faculty_term.setting('current_semester')
+    school_year = year.value.strip() if year and year.value else None
+    semester = int(sem.value) if sem and str(sem.value).strip().isdigit() else None
+    return school_year, semester
+
+
+@main.route('/scheduling/import', methods=['GET', 'POST'])
+@login_required
+def import_faculty_loads():
+    """Upload a "Summary of Faculty Loading" .docx, check every row, then save it in one go."""
+    from website.faculty import load_import
+    school_year, semester = _active_term()
+    if not school_year or not semester:
+        flash('Set the active school year and semester first.', 'error')
+        return redirect(url_for('faculty_main.scheduling'))
+    blocked = term_closed_response('faculty_main.scheduling')
+    if blocked:
+        return blocked
+    context = {'title': 'Import Faculty Loads', 'school_year': school_year, 'semester': semester,
+               'term_label': '%s, %s' % (SEMESTER_LABELS.get(semester, 'Semester %s' % semester), school_year)}
+    if request.method == 'GET':
+        return render_template('faculty/load_import.html', **context)
+
+    step = request.form.get('step', 'preview')
+    try:
+        if step == 'preview':
+            upload = request.files.get('load_file')
+            if upload is None or not upload.filename:
+                flash('Choose the load file (.docx) to upload.', 'error')
+                return render_template('faculty/load_import.html', **context)
+            if not upload.filename.lower().endswith('.docx'):
+                flash('Only Word files (.docx) can be imported. Save the file as .docx first.', 'error')
+                return render_template('faculty/load_import.html', **context)
+            parsed = load_import.read_docx(io.BytesIO(upload.read()))
+            parsed['filename'] = secure_filename(upload.filename) or 'load file'
+        else:
+            parsed = load_import.unsign(request.form.get('token'))
+        chosen = {k[len('teacher_'):]: v for k, v in request.form.items() if k.startswith('teacher_') and v}
+        curriculum_choice = {k[len('curriculum_'):].replace('_', ':'): v for k, v in request.form.items()
+                             if k.startswith('curriculum_') and v}
+        result = load_import.preview(parsed, school_year, semester, chosen=chosen, in_scope=permissions.label_in_scope,
+                                     curriculum_choice=curriculum_choice)
+
+        if step == 'confirm':
+            counts = load_import.apply(result, school_year, semester,
+                                       create_missing=bool(request.form.get('create_missing')),
+                                       allow_conflicts=bool(request.form.get('allow_conflicts')))
+            flash('Imported %(loads)d class meetings and %(duties)d consultation/advising/other entries for %(teachers)d '
+                  'teachers (%(removed)d earlier classes replaced; %(sections)d sections and %(rooms)d rooms created; '
+                  'curriculum set on %(curricula)d sections). '
+                  'The classes are drafts: open each section on the Section Schedule page and click "Save & Notify '
+                  'Faculty" to publish them.' % counts, 'success')
+            return redirect(url_for('faculty_main.scheduling'))
+    except load_import.ImportError_ as e:
+        flash(str(e), 'error')
+        if step == 'preview' or 'result' not in locals():
+            return render_template('faculty/load_import.html', **context)
+    return render_template('faculty/load_import.html', result=result, token=load_import.sign(parsed), parsed=parsed,
+                           chosen=chosen, teachers=load_import.teacher_choices(),
+                           create_missing=bool(request.form.get('create_missing')),
+                           allow_conflicts=bool(request.form.get('allow_conflicts')),
+                           show_hm=load_import.show_hm, **context)
+
+
+def _export_people(faculty_id, department):
+    if faculty_id:
+        return [User.query.get_or_404(faculty_id)]
+    return scheduling_faculty_list(department or '')
+
+
+@main.route('/scheduling/export', methods=['GET'])
+@login_required
+def export_faculty_loads_page():
+    from website.faculty import load_export
+    school_year, semester = _active_term()
+    filter_form = UserFilterForm(request.args)
+    filter_form.department.choices = department_filter_choices()
+    return render_template('faculty/load_export.html', title='Export Faculty Loads', signers=load_export.default_signatories(),
+                           faculty_list=scheduling_faculty_list(request.args.get('department', '')),
+                           departments=filter_form.department.choices, selected_department=request.args.get('department', ''),
+                           term_label=load_export.term_label(school_year, semester) if school_year and semester else '')
+
+
+@main.route('/scheduling/export/<fmt>', methods=['GET', 'POST'])
+@login_required
+def export_faculty_loads(fmt):
+    """The Summary of Faculty Loading of one teacher (faculty_id) or of everyone listed, as .docx or a print page."""
+    from website.faculty import load_export
+    if fmt not in ('docx', 'print'):
+        return redirect(url_for('faculty_main.export_faculty_loads_page'))
+    school_year, semester = _active_term()
+    if not school_year or not semester:
+        flash('Set the active school year and semester first.', 'error')
+        return redirect(url_for('faculty_main.scheduling'))
+    values = request.form if request.method == 'POST' else request.args
+    signers = load_export.default_signatories()
+    if request.method == 'POST':
+        signers = {k: (values.get(k) or '').strip() for k in load_export.SIGN_KEYS}
+        if values.get('remember'):
+            load_export.save_signatories(signers)
+    people = _export_people(values.get('faculty_id', type=int), values.get('department'))
+    units = load_export._Units()
+    sheets = [load_export.sheet_for(u, school_year, semester, units) for u in people]
+    if not values.get('faculty_id'):
+        sheets = [sh for sh in sheets if sh['rows']]          # "all faculty": only those with a load
+    if not sheets:
+        flash('No loads to export for the active term.', 'info')
+        return redirect(url_for('faculty_main.export_faculty_loads_page'))
+    if fmt == 'print':
+        return render_template('faculty/load_sheets_print.html', sheets=sheets, signers=signers,
+                               term_label=load_export.term_label(school_year, semester))
+    data = load_export.build_docx(sheets, school_year, semester, signers)
+    name = ('Faculty-Loading-%s.docx' % re.sub(r'[^A-Za-z0-9]+', '-', sheets[0]['name']).strip('-')
+            if len(sheets) == 1 else 'Summary-of-Faculty-Loading-%s-Sem%s.docx' % (school_year, semester))
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
 
 @main.route('/schedule-grid/<int:faculty_id>/sem/<int:semester>', methods=['GET', 'POST'])
 @login_required
 def schedule_grid(faculty_id, semester):
         
     faculty_member = User.query.get_or_404(faculty_id)
-    schedule_id_to_edit = request.args.get('edit', type=int)
-    schedule_to_edit = TeachingLoad.query.get(schedule_id_to_edit) if schedule_id_to_edit else None
+    # View only: classes are added and changed on the section schedule pages, or imported from a load file
+    if request.method == 'POST':
+        flash('This page is view-only. Add or change classes on the Section Schedule page, or import a load file.', 'info')
+        return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
+    schedule_id_to_edit = None
+    schedule_to_edit = None
     
     form = ScheduleForm()
     
@@ -893,6 +1018,7 @@ def schedule_grid(faculty_id, semester):
         
         if not found_program:
             all_programs = Program.query.all()
+            all_programs = [p for p in all_programs if (p.program_code or '').strip()]
             all_programs.sort(key=lambda x: len(x.program_code), reverse=True)
             for prog in all_programs:
                 if full_section.startswith(prog.program_code):
@@ -924,7 +1050,10 @@ def schedule_grid(faculty_id, semester):
 
     term_ended, term_ended_message = academic_term_status()
 
-    return render_template('faculty/schedule_grid.html', title=f"Scheduling for {faculty_member.full_name}", 
+    from website.faculty import load_export
+    duties = load_export.duties_for(faculty_member.id, active_school_year, semester) if active_school_year else []
+    return render_template('faculty/schedule_grid.html', title=f"Schedule of {faculty_member.full_name}",
+                           read_only=True, duties=duties, 
                            faculty=faculty_member, semester=semester, time_slots=[], 
                            days=DAYS_OF_WEEK, schedule_grid=schedule_grid_data, form=form, 
                            time_slot_form=time_slot_form, delete_form=delete_form, 
@@ -2897,16 +3026,19 @@ def delete_section_schedule(schedule_id):
         target_program = None
         target_section_name = ""
         
-        all_programs = Program.query.all()
+        # Programs without a code (possible in older data) cannot own a section label: skip them
+        all_programs = [p for p in Program.query.all() if (p.program_code or '').strip()]
         # Sort by length descending to match "BSCS" before "BS" if names overlap
-        all_programs.sort(key=lambda p: len(p.program_code), reverse=True)
-        
+        all_programs.sort(key=lambda p: len(p.program_code.strip()), reverse=True)
+        label = (full_section_name or '').strip()
+
         for prog in all_programs:
-            # Check if "BSCS 1A" starts with "BSCS"
-            if full_section_name.startswith(prog.program_code):
+            # "BSCS 1A" belongs to BSCS: the whole code, then a space
+            code = prog.program_code.strip()
+            if label.upper() == code.upper() or label.upper().startswith(code.upper() + ' '):
                 target_program = prog
                 # Remove the program code to get just "1A"
-                target_section_name = full_section_name[len(prog.program_code):].strip()
+                target_section_name = label[len(code):].strip()
                 break
         
         # 4. Delete the schedule (and its term row)

@@ -1,5 +1,5 @@
-"""Faculty sign-in pages: teachers at /admin-load/login; the administrator, deans and program
-chairs at /admin-load/admin. Each page refuses the other's accounts. The admin sidebar shows a
+"""Faculty sign-in pages: teachers at /teachers-load/login; the administrator, deans and program
+chairs at /teachers-load/admin. Each page refuses the other's accounts. The admin sidebar shows a
 red count on Pending Approvals."""
 import re
 
@@ -7,7 +7,7 @@ import pytest
 
 from h_helpers import PASSWORD, flashes, make_program, make_user
 
-TEACHER_PAGE, STAFF_PAGE = '/admin-load/login', '/admin-load/admin'
+TEACHER_PAGE, STAFF_PAGE = '/teachers-load/login', '/teachers-load/admin'
 
 
 @pytest.fixture()
@@ -44,12 +44,12 @@ def test_staff_page_renders(client):
 def test_staff_sign_in_only_on_the_admin_page(app, people, who):
     c, r = sign_in(app, TEACHER_PAGE, people[who])
     assert r.status_code == 302 and r.headers['Location'].endswith(STAFF_PAGE)
-    assert not signed_in(c) and '/admin-load/admin' in flashes(c)
+    assert not signed_in(c) and '/teachers-load/admin' in flashes(c)
 
     c, r = sign_in(app, STAFF_PAGE, people[who])
     assert r.status_code == 302 and '/faculty/' in r.headers['Location']
     assert signed_in(c)
-    assert c.get('/admin-load/logout').headers['Location'].endswith(STAFF_PAGE)
+    assert c.get('/teachers-load/logout').headers['Location'].endswith(STAFF_PAGE)
 
 
 def test_teacher_signs_in_only_on_the_teacher_page(app, people):
@@ -59,7 +59,7 @@ def test_teacher_signs_in_only_on_the_teacher_page(app, people):
 
     c, r = sign_in(app, TEACHER_PAGE, people['teacher'])
     assert r.status_code == 302 and '/faculty/dashboard' in r.headers['Location']
-    assert c.get('/admin-load/logout').headers['Location'].endswith(TEACHER_PAGE)
+    assert c.get('/teachers-load/logout').headers['Location'].endswith(TEACHER_PAGE)
 
 
 def badge(html):
@@ -75,3 +75,14 @@ def test_pending_approvals_badge_counts_waiting_accounts(app, dbx, people):
     html = c.get('/faculty/approvals').get_data(as_text=True)
     assert badge(html) == before + 2
     assert 'bg-red-500' in html
+
+
+def test_old_admin_load_addresses_redirect_to_teachers_load(app):
+    c = app.test_client()
+    assert c.get('/teachers-load/login').status_code == 200
+    assert c.get('/teachers-load/admin').status_code == 200
+    r = c.get('/admin-load/admin')
+    assert r.status_code == 308 and r.headers['Location'].endswith('/teachers-load/admin')
+    r = c.post('/admin-load/reset_password/abc?x=1')
+    assert r.status_code == 308 and r.headers['Location'].endswith('/teachers-load/reset_password/abc?x=1')
+    assert c.get('/teachers-load').headers['Location'].endswith('/teachers-load/login')

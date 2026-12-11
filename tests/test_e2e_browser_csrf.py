@@ -140,7 +140,7 @@ def test_cashier_payment_form(server, browser, dbx, program):
 def test_faculty_login_flaskform(server, browser, dbx):
     _staff(dbx, 'e2e_dean', 'dean', system='faculty')
     page = _new_page(browser)
-    page.goto(server + '/admin-load/admin')
+    page.goto(server + '/teachers-load/admin')
     page.fill('input[name="email"]', 'e2e_dean')
     page.fill('input[name="password"]', PASSWORD)
     with page.expect_navigation():

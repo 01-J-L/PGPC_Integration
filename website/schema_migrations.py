@@ -798,6 +798,14 @@ MIGRATIONS = [
         'rollback_guard': "SELECT (SELECT COUNT(*) FROM grading_formula_overrides) + (SELECT COUNT(*) FROM submission_formula_overrides)",
         'rollback': ["DROP TABLE IF EXISTS `submission_formula_overrides`", "DROP TABLE IF EXISTS `grading_formula_overrides`"],
     },
+    {
+        'id': '0041_faculty_duties',
+        'description': ("faculty_duties - a teacher's consultation hours, advising class and assignments without a class (e.g. OIC "
+                        "Program Chair), as imported from or exported to the Summary of Faculty Loading. New table only."),
+        'build': _create_model_tables(['faculty_duties']),
+        'rollback_guard': "SELECT COUNT(*) FROM faculty_duties",
+        'rollback': ["DROP TABLE IF EXISTS `faculty_duties`"],
+    },
 ]
 
 _LEDGER_DDL = """

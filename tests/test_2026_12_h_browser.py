@@ -30,7 +30,7 @@ def pages(server, browser):
         elif who.get('student'):
             _login_student(page, server, who['student'])
         elif who.get('faculty'):
-            page.goto(server + '/admin-load/login')
+            page.goto(server + '/teachers-load/login')
             page.fill('[name="email"]', who['faculty'])
             page.fill('[name="password"]', TEACHER_PASSWORD)
             with page.expect_navigation():

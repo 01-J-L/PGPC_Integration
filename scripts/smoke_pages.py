@@ -203,7 +203,7 @@ def phase2_checks():
 
     # Assign Loads is gone: grading classes come from the section schedule.
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/users")
         check("/faculty/users no longer links to Assign Loads",
@@ -236,7 +236,7 @@ def phase2_checks():
             check(f"sidebar has no '{stale.decode()}' entry", stale not in resp.data, "entry still present")
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_super", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_super", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/manage-programs")
         check("superadmin also gets the read-only curriculum view",
@@ -255,7 +255,7 @@ def phase2_checks():
         pending_id = pending.id
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.get("/faculty/approvals")
         check("pending account appears in the queue",
@@ -289,7 +289,7 @@ def phase2_checks():
         has_assignment = FacultyAssignment.query.filter_by(faculty_id=victim_id).count() > 0
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
         resp = client.post(f"/faculty/user/delete/{victim_id}", follow_redirects=True)
         check("delete answers with a page", resp.status_code == 200, f"got {resp.status_code}")
@@ -323,7 +323,7 @@ def academic_term_checks():
         }
 
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                     follow_redirects=True)
 
         body = client.get("/faculty/system-settings").data
@@ -394,7 +394,7 @@ def term_lock_checks():
     saved = set_term_end('2000-01-01')
     try:
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+            client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                         follow_redirects=True)
 
             body = client.get(url).data
@@ -478,7 +478,7 @@ def scheduling_checks():
     purge()
     try:
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": "sm_admin", "password": PASSWORD},
+            client.post("/teachers-load/login", data={"email": "sm_admin", "password": PASSWORD},
                         follow_redirects=True)
             resp = client.get(url)
             body = resp.data
@@ -683,7 +683,7 @@ def dark_mode_checks():
     }
     for username, urls in pages.items():
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": username, "password": PASSWORD},
+            client.post("/teachers-load/login", data={"email": username, "password": PASSWORD},
                         follow_redirects=True)
             for url in urls:
                 body = client.get(url).data
@@ -691,7 +691,7 @@ def dark_mode_checks():
                 check(f"{name} has dark: variants", b"dark:bg-" in body and b"dark:text-" in body)
                 check(f"{name} themes its card borders", b"dark:border-" in body)
     with app.test_client() as client:
-        client.post("/admin-load/login", data={"email": "sm_teacher", "password": PASSWORD},
+        client.post("/teachers-load/login", data={"email": "sm_teacher", "password": PASSWORD},
                     follow_redirects=True)
         body = client.get("/faculty/grades/grade_management").data
         check("the class record table has dark overrides",
@@ -746,7 +746,7 @@ def grading_schedule_checks():
 
     try:
         with app.test_client() as client:
-            client.post("/admin-load/login", data={"email": "sm_teacher", "password": PASSWORD},
+            client.post("/teachers-load/login", data={"email": "sm_teacher", "password": PASSWORD},
                         follow_redirects=True)
             code = subject_code.encode()
             body = client.get("/faculty/grades/manage_classes").data
@@ -897,7 +897,7 @@ def main():
         for username, pages in PAGES.items():
             print(f"== {username} ==")
             with app.test_client() as client:
-                r = client.post("/admin-load/login", data={"email": username, "password": PASSWORD},
+                r = client.post("/teachers-load/login", data={"email": username, "password": PASSWORD},
                                 follow_redirects=True)
                 check(f"{username} logged in", r.status_code == 200, f"got {r.status_code}")
                 for page in pages:

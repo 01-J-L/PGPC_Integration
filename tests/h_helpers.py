@@ -23,8 +23,8 @@ def make_user(dbx, role, department=None, program_id=None, system='faculty', use
 
 def faculty_login(app, user, password=PASSWORD):
     c = app.test_client()
-    # teachers sign in at /admin-load/login; administrator, superadmin, dean and program chair at /admin-load/admin
-    page = '/admin-load/admin' if user.get('role') in ('admin', 'superadmin', 'dean', 'program_chair') else '/admin-load/login'
+    # teachers sign in at /teachers-load/login; administrator, superadmin, dean and program chair at /teachers-load/admin
+    page = '/teachers-load/admin' if user.get('role') in ('admin', 'superadmin', 'dean', 'program_chair') else '/teachers-load/login'
     r = c.post(page, data={'email': user['username'], 'password': password})
     assert r.status_code == 302, r.get_data(as_text=True)[:400]
     c.login_location = r.headers['Location']

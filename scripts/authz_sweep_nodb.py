@@ -32,7 +32,7 @@ SESSIONS = {
 }
 BLOCKED = {301, 302, 303, 401, 403, 404, 405}
 STAFF = ('/admin', '/accounting', '/cashier', '/registrar')
-PUBLIC = ('/admin-load', '/admin/login')
+PUBLIC = ('/teachers-load', '/admin/login')
 
 
 def main(pattern=''):

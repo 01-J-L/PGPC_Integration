@@ -239,8 +239,8 @@ def create_app():
         from .faculty.auth.routes import auth as faculty_auth
         from .faculty.main.routes import main as faculty_main
         
-        # Register it with the prefix /admin-load
-        app.register_blueprint(faculty_auth, url_prefix='/admin-load')
+        # Register it with the prefix /teachers-load
+        app.register_blueprint(faculty_auth, url_prefix='/teachers-load')
         app.register_blueprint(faculty_main, url_prefix='/faculty')
         
         print("[OK] Faculty System Integrated Successfully")

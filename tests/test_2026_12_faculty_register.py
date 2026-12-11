@@ -1,11 +1,11 @@
-"""Faculty self-registration (/admin-load/register): only the expertise type is asked under
+"""Faculty self-registration (/teachers-load/register): only the expertise type is asked under
 Professional & Educational Details, the expertise names are the readable ones, and the
 password fields have a show/hide toggle. The OTP e-mail is replaced by a stub: nothing is sent."""
 import pytest
 
 from h_helpers import flashes, make_program, uniq
 
-URL = '/admin-load/register'
+URL = '/teachers-load/register'
 
 
 @pytest.fixture()

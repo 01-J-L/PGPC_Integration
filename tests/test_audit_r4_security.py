@@ -50,7 +50,7 @@ def _session(client):
 
 def test_r4_01_pending_faculty_cannot_sign_in(client, dbx):
     f = _staff(dbx, role='faculty', status='pending', system='faculty')
-    r = client.post('/admin-load/login', data={'email': f['email'], 'password': f['password']})
+    r = client.post('/teachers-load/login', data={'email': f['email'], 'password': f['password']})
     assert r.status_code == 302 and 'awaiting approval' in flashes(client)
     assert '_user_id' not in _session(client)
     assert client.get('/faculty/dashboard').status_code == 302          # still anonymous
@@ -58,7 +58,7 @@ def test_r4_01_pending_faculty_cannot_sign_in(client, dbx):
 
 def test_r4_01_an_unapproved_account_is_signed_out_on_its_next_request(client, dbx):
     f = _staff(dbx, role='faculty', status='active', system='faculty')
-    client.post('/admin-load/login', data={'email': f['email'], 'password': f['password']})
+    client.post('/teachers-load/login', data={'email': f['email'], 'password': f['password']})
     assert client.get('/faculty/dashboard').status_code == 200
     dbx.x("UPDATE users SET status='pending' WHERE id=%s", (f['id'],))   # e.g. approval withdrawn
     assert client.get('/faculty/dashboard').status_code == 302
@@ -66,7 +66,7 @@ def test_r4_01_an_unapproved_account_is_signed_out_on_its_next_request(client, d
 
 def test_r4_01_approved_faculty_still_signs_in(client, dbx):
     f = _staff(dbx, role='faculty', status='active', system='faculty')
-    r = client.post('/admin-load/login', data={'email': f['email'], 'password': f['password']})
+    r = client.post('/teachers-load/login', data={'email': f['email'], 'password': f['password']})
     assert r.status_code == 302 and r.location.endswith('/faculty/dashboard')
 
 
@@ -96,7 +96,7 @@ def test_r4_02_staff_login_drops_a_student_identity(client, dbx, program):
 def test_r4_02_faculty_login_drops_an_admission_session(client, dbx):
     f = _staff(dbx, role='faculty', status='active', system='faculty')
     login_as(client, 'cashier')
-    client.post('/admin-load/login', data={'email': f['email'], 'password': f['password']})
+    client.post('/teachers-load/login', data={'email': f['email'], 'password': f['password']})
     s = _session(client)
     assert 'user_role' not in s and s.get('_user_id') == str(f['id'])
 
@@ -161,7 +161,7 @@ def test_r4_03_staff_logins_lock_too(client, dbx, kind):
     elif kind == 'superadmin':
         u = _staff(dbx, role='superadmin'); url, field, ident = '/superadminlogin', 'username', None
     else:
-        u = _staff(dbx, role='faculty', system='faculty'); url, field, ident = '/admin-load/login', 'email', 'email'
+        u = _staff(dbx, role='faculty', system='faculty'); url, field, ident = '/teachers-load/login', 'email', 'email'
     login = u[ident] if ident else u['username']
     for _ in range(5):
         client.post(url, data={field: login, 'password': 'wrong-password'})
@@ -211,7 +211,7 @@ def test_r4_04_faculty_otp_is_void_after_five_wrong_codes(app, client, dbx):
     f = _staff(dbx, role='faculty', status='unverified', system='faculty')
     dbx.x("UPDATE users SET otp='654321', otp_expiration=UTC_TIMESTAMP() + INTERVAL 10 MINUTE WHERE id=%s", (f['id'],))
     for guess in ('000001', '000002', '000003', '000004', '000005'):
-        client.post('/admin-load/verify-otp?email=' + f['email'], data={'otp': guess})
+        client.post('/teachers-load/verify-otp?email=' + f['email'], data={'otp': guess})
     assert dbx.one("SELECT otp, status FROM users WHERE id=%s", (f['id'],)) == {'otp': None, 'status': 'unverified'}
 
 
@@ -260,9 +260,9 @@ def test_r4_05_reset_requests_have_a_one_minute_cooldown(client, dbx, program):
 
 def test_r4_05_faculty_reset_requests_have_a_one_minute_cooldown(client, dbx):
     f = _staff(dbx, role='faculty', system='faculty')
-    assert client.post('/admin-load/reset_password_request',
+    assert client.post('/teachers-load/reset_password_request',
                        data={'email': f['email']}).status_code == 302
-    r = client.post('/admin-load/reset_password_request', data={'email': f['email']})
+    r = client.post('/teachers-load/reset_password_request', data={'email': f['email']})
     body = r.get_data(as_text=True)
     assert r.status_code == 429 and 'Please wait' in body and ('second' in body or 'minute' in body)
 
@@ -308,9 +308,9 @@ def test_r4_07_faculty_reset_link_works_once(app, client, dbx):
     from website.models import User
     with app.app_context():
         token = User.query.get(f['id']).get_reset_password_token()
-    r = client.post('/admin-load/reset_password/' + token, data={'password': 'NewPass123!', 'password2': 'NewPass123!'})
+    r = client.post('/teachers-load/reset_password/' + token, data={'password': 'NewPass123!', 'password2': 'NewPass123!'})
     assert 'reset successfully' in flashes(client)
-    client.post('/admin-load/reset_password/' + token, data={'password': 'Attacker1!', 'password2': 'Attacker1!'})
+    client.post('/teachers-load/reset_password/' + token, data={'password': 'Attacker1!', 'password2': 'Attacker1!'})
     assert 'invalid or expired' in flashes(client)
     from werkzeug.security import check_password_hash
     assert check_password_hash(dbx.one("SELECT password_hash h FROM users WHERE id=%s", (f['id'],))['h'], 'NewPass123!')

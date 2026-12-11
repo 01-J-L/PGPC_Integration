@@ -1763,6 +1763,31 @@ class TeachingLoadTerm(db.Model):
     load = db.relationship('TeachingLoad')
 
 
+class FacultyDuty(db.Model):
+    """What a teacher's load sheet holds besides classes: the weekly consultation hour, the advising class,
+    and assignments such as "OIC Program Chair - BSMA" (units, but no section, subject or room).
+    `teaching_loads` has no place for these; one row per item and term."""
+    __tablename__ = 'faculty_duties'
+    __table_args__ = (_INNODB,)
+
+    CONSULTATION, ADVISING, ASSIGNMENT = 'consultation', 'advising', 'assignment'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    school_year = db.Column(db.String(9), nullable=False)
+    semester = db.Column(db.Integer, nullable=False)
+    kind = db.Column(db.String(20), nullable=False)
+    title = db.Column(db.String(200))
+    days = db.Column(db.String(60))                   # "Monday" or "Thursday/Friday"; empty when the sheet gives none
+    time_start = db.Column(db.Time)
+    time_end = db.Column(db.Time)
+    section = db.Column(db.String(50))
+    units = db.Column(db.Numeric(4, 1))
+    created_at = db.Column(db.DateTime, server_default=db.func.current_timestamp())
+
+    teacher = db.relationship('User')
+
+
 class Announcement(db.Model):
     __tablename__ = 'announcements'
 

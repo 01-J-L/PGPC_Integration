@@ -168,7 +168,7 @@ def add_noindex_header(response):
     path = request.path or ''
     private_prefixes = ('/admin', '/cashier', '/accounting', '/student', '/faculty',
                         '/api', '/my-statement', '/new-student', '/existing_or_not',
-                        '/application-status', '/enrollment-form', '/admin-load',
+                        '/application-status', '/enrollment-form', '/admin-load', '/teachers-load',
                         '/grading-admin')
     if path.startswith(private_prefixes):
         response.headers['X-Robots-Tag'] = 'noindex, nofollow'
@@ -933,9 +933,20 @@ def new_student():
         active_school_year=active_term['year_name']
     )
 
-@views.route('/admin-load')
+@views.route('/teachers-load')
 def redirect_to_faculty_login():
     return redirect(url_for('faculty_auth.login'))
+
+
+@views.route('/admin-load', defaults={'rest': ''})
+@views.route('/admin-load/<path:rest>', methods=['GET', 'POST'])
+def old_faculty_login_address(rest):
+    """The faculty sign-in pages moved from /admin-load to /teachers-load. Old bookmarks and the links in
+    e-mails already sent (password resets) keep working; 308 keeps a POST a POST."""
+    target = '/teachers-load/' + rest
+    if request.query_string:
+        target += '?' + request.query_string.decode('latin-1')
+    return redirect(target, code=308)
 
 @views.route('/grading-admin')
 def shortcut_to_grading_admin():

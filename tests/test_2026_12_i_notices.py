@@ -112,14 +112,14 @@ def test_edit_reassign_and_delete(dbx, w):
 
 
 def test_teacher_grid(dbx, w):
-    """The grid of one teacher saves published classes directly."""
+    """The grid of one teacher is view-only now: a post saves nothing and notifies nobody."""
     switch(w, True)
     cid = dbx.one("SELECT id FROM courses WHERE course_code=%s", (w['codes'][0],))['id']
     w['c'].post('/faculty/schedule-grid/%d/sem/1' % w['t1']['id'], data={
         'add_schedule_submit': '1', 'program': w['program']['id'], 'course': cid, 'section': '1A', 'room': w['room'], 'day': 'Monday',
         'time_start': '08:00 AM', 'time_end': '09:00 AM'})
-    assert 'saved' in flashes(w['c'])
-    assert len(notes(dbx, w['t1'])) == 1
+    assert 'view-only' in flashes(w['c'])
+    assert notes(dbx, w['t1']) == []
 
 
 def test_off_means_nothing_and_unset_is_as_before(dbx, w):

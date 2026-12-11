@@ -2183,6 +2183,25 @@ CREATE TABLE IF NOT EXISTS `submission_formula_overrides` (
   CONSTRAINT `submission_formula_overrides_ibfk_2` FOREIGN KEY (`override_id`) REFERENCES `grading_formula_overrides` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- faculty_duties (0041): consultation hours, advising class and assignments without a class of a teacher's load sheet
+CREATE TABLE IF NOT EXISTS `faculty_duties` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL,
+  `school_year` varchar(9) NOT NULL,
+  `semester` int NOT NULL,
+  `kind` varchar(20) NOT NULL,
+  `title` varchar(200) DEFAULT NULL,
+  `days` varchar(60) DEFAULT NULL,
+  `time_start` time DEFAULT NULL,
+  `time_end` time DEFAULT NULL,
+  `section` varchar(50) DEFAULT NULL,
+  `units` decimal(4,1) DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `ix_faculty_duties_user_id` (`user_id`),
+  CONSTRAINT `faculty_duties_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2232,7 +2251,8 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0037_grade_submission', 'built into full.sql', NOW()),
   ('0038_section_assignment_snapshots', 'built into full.sql', NOW()),
   ('0039_grade_edit_audit', 'built into full.sql', NOW()),
-  ('0040_grading_formula_overrides', 'built into full.sql', NOW());
+  ('0040_grading_formula_overrides', 'built into full.sql', NOW()),
+  ('0041_faculty_duties', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 

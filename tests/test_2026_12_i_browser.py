@@ -201,7 +201,7 @@ def test_my_schedule_has_three_semesters(server, pages, dbx, w, width):
     make_load(dbx, w['teacher'], w['code'], w['program']['code'] + ' 1A', sy='2026-2027', semester=3, day='Friday')
     t = pages(width)
     alpine(t)
-    t.goto(server + '/admin-load/login')
+    t.goto(server + '/teachers-load/login')
     t.fill('[name=email]', w['teacher']['username'])
     t.fill('[name=password]', 'Teacher123!')
     with t.expect_navigation():

@@ -3,10 +3,20 @@
 {% block content %}
     <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
         <h1 class="text-2xl font-bold text-slate-800 dark:text-slate-100">Faculty Scheduling</h1>
-        <a href="{{ url_for('faculty_main.print_all_schedules', department=selected_department) }}" target="_blank" class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 transition-colors flex items-center">
-            <i class="ri-printer-line mr-2"></i>Print All Schedules
-        </a>
+        <div class="flex flex-wrap gap-2">
+            <a href="{{ url_for('faculty_main.import_faculty_loads') }}" class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 transition-colors flex items-center">
+                <i class="ri-upload-2-line mr-2"></i>Import Loads
+            </a>
+            <a href="{{ url_for('faculty_main.export_faculty_loads_page', department=selected_department) }}" class="bg-white dark:bg-white/10 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium py-2 px-5 rounded-lg text-sm hover:bg-slate-50 dark:hover:bg-white/20 transition-colors flex items-center">
+                <i class="ri-download-2-line mr-2"></i>Export Loads
+            </a>
+            <a href="{{ url_for('faculty_main.print_all_schedules', department=selected_department) }}" target="_blank" class="bg-white dark:bg-white/10 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium py-2 px-5 rounded-lg text-sm hover:bg-slate-50 dark:hover:bg-white/20 transition-colors flex items-center">
+                <i class="ri-printer-line mr-2"></i>Print All Schedules
+            </a>
+        </div>
     </div>
+    <p class="-mt-3 mb-6 text-sm text-slate-500 dark:text-slate-400">View each teacher's schedule here. Classes are added on the
+        <a href="{{ url_for('faculty_main.manage_section_schedule_hub') }}" class="text-indigo-600 dark:text-indigo-400 hover:underline">Section Schedule</a> page, or imported from a load file.</p>
 
     {% if term_ended %}
     <div class="mb-6 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300">
@@ -66,7 +76,7 @@
                     <div class="text-sm text-slate-500 dark:text-slate-400">{{ faculty.email }}</div>
                 </div>
                 <a href="{{ url_for('faculty_main.schedule_dispatcher', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 transition-colors">
-                    Manage Schedule
+                    View Schedule
                 </a>
             </div>
             {% else %}

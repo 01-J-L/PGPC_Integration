@@ -1,0 +1,181 @@
+{% extends "faculty/base.html" %}
+
+{% block content %}
+{% set chip = {
+    'ok': 'bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-300',
+    'warn': 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
+    'conflict': 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300',
+    'error': 'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300'} %}
+{% set chip_text = {'ok': 'OK', 'warn': 'Check', 'conflict': 'Conflict', 'error': 'Error'} %}
+
+<div class="mb-6">
+    <a href="{{ url_for('faculty_main.scheduling') }}" class="text-sm text-primary dark:text-indigo-400 hover:underline flex items-center">
+        <i class="ri-arrow-left-s-line mr-1"></i> Back to Faculty Scheduling
+    </a>
+    <h1 class="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-2">Import Faculty Loads</h1>
+    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Active term: {{ term_label }}</p>
+</div>
+
+{% if not result %}
+<div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-white/10 p-6 max-w-2xl">
+    <form method="post" enctype="multipart/form-data" class="space-y-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="step" value="preview">
+        <div>
+            <label for="load_file" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Summary of Faculty Loading (.docx)</label>
+            <input id="load_file" name="load_file" type="file" accept=".docx" required
+                   class="block w-full text-sm text-slate-700 dark:text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-500/20 dark:file:text-indigo-300">
+        </div>
+        <ul class="text-sm text-slate-600 dark:text-slate-400 list-disc pl-5 space-y-1">
+            <li>One page per teacher: a <b>NAME:</b> line, then a table with DAY, TIME, CODE, COURSE TITLE, Units, COURSE/YR/SEC and Rm # (an Hours column is optional).</li>
+            <li>Nothing is saved yet. You'll see every row first, matched to a teacher, subject, section and room.</li>
+            <li>Importing a teacher <b>replaces</b> that teacher's classes, consultation hours and assignments for this term.</li>
+            <li>Classes are saved as drafts. Publish them from each section's page with "Save &amp; Notify Faculty".</li>
+        </ul>
+        <button type="submit" class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 flex items-center"><i class="ri-upload-2-line mr-2"></i>Upload and check</button>
+    </form>
+</div>
+{% else %}
+
+<form method="post" id="import-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+
+    <!-- SUMMARY -->
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-white/10 p-5 mb-4">
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-700 dark:text-slate-300">
+            <span><i class="ri-file-word-line mr-1"></i>{{ parsed.filename }}{% if parsed.term %} &middot; {{ parsed.term.text }}{% endif %}</span>
+            <span><b>{{ result.blocks|length }}</b> teachers</span>
+            <span><b>{{ result.classes }}</b> class meetings</span>
+            <span><b>{{ result.duties }}</b> consultation / advising / other</span>
+            <span><b>{{ result.replaced }}</b> earlier classes replaced</span>
+            <span class="px-2 py-0.5 rounded {{ chip.error }}">{{ result.errors }} errors</span>
+            <span class="px-2 py-0.5 rounded {{ chip.conflict }}">{{ result.conflicts }} conflicts</span>
+            <span class="px-2 py-0.5 rounded {{ chip.warn }}">{{ result.warnings }} to check</span>
+        </div>
+        {% if result.term_error %}
+        <p class="mt-3 text-sm font-medium text-red-700 dark:text-red-300"><i class="ri-error-warning-line mr-1"></i>{{ result.term_error }}</p>
+        {% endif %}
+        {% if result.curricula %}
+        <div class="mt-4 text-sm text-slate-700 dark:text-slate-300">
+            <p class="font-semibold mb-1">Curriculum used per year level</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-2">1st years use the plan marked "default for new students"; 2nd year and up use the other active plan. The numbers show how many of the file's subjects for that year sit in that year and semester of each plan. The import saves it on every section of that year, so the Section Schedule pages list the same subjects. Change one and click "Check again".</p>
+            <table class="text-sm">
+                {% for c in result.curricula %}
+                <tr>
+                    <td class="pr-3 py-1 whitespace-nowrap">{{ c.program }} Year {{ c.year }}</td>
+                    <td class="pr-3 py-1">
+                        <select name="curriculum_{{ c.key|replace(':', '_') }}" class="px-2 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white text-sm">
+                            {% for vid, vname, n in c.options %}
+                            <option value="{{ vid }}" {% if vid == c.version.id %}selected{% endif %}>{{ vname }} ({{ n }}/{{ c.total }} subjects match)</option>
+                            {% endfor %}
+                        </select>
+                    </td>
+                    <td class="py-1 text-xs text-slate-500 dark:text-slate-400">{% if c.changes %}Changes the saved curriculum of {{ c.changes|join(', ') }}.{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </table>
+        </div>
+        {% endif %}
+        {% if result.missing_sections or result.missing_rooms %}
+        <div class="mt-3 text-sm text-slate-700 dark:text-slate-300">
+            {% if result.missing_sections %}<p><b>Sections that don't exist yet:</b> {{ result.missing_sections.keys()|join(', ') }}</p>{% endif %}
+            {% if result.missing_rooms %}<p><b>Rooms that don't exist yet:</b> {{ result.missing_rooms|join(', ') }}</p>{% endif %}
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- ONE CARD PER TEACHER -->
+    {% for block in result.blocks %}
+    {% set bad = block.user is none or block.scope_error or (block.rows|selectattr('status', 'ne', 'ok')|list) %}
+    <details class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-white/10 mb-3" {% if bad %}open{% endif %}>
+        <summary class="cursor-pointer px-5 py-3 flex flex-wrap items-center gap-3">
+            <span class="font-semibold text-slate-800 dark:text-white">{{ block.name }}</span>
+            {% if block.advising %}<span class="text-xs text-slate-500 dark:text-slate-400">Advising {{ block.advising }}</span>{% endif %}
+            {% for status in ['error', 'conflict', 'warn'] %}
+                {% set n = block.rows|selectattr('status', 'equalto', status)|list|length %}
+                {% if n %}<span class="text-xs px-2 py-0.5 rounded {{ chip[status] }}">{{ n }} {{ chip_text[status]|lower }}</span>{% endif %}
+            {% endfor %}
+            {% if block.user is none %}<span class="text-xs px-2 py-0.5 rounded {{ chip.error }}">no teacher</span>{% endif %}
+        </summary>
+        <div class="px-5 pb-4">
+            <div class="flex flex-wrap items-center gap-3 text-sm mb-2">
+                <label class="text-slate-600 dark:text-slate-300" for="teacher_{{ block.index }}">Account:</label>
+                <select id="teacher_{{ block.index }}" name="teacher_{{ block.index }}" class="px-3 py-1.5 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white text-sm">
+                    <option value="">-- Choose the teacher --</option>
+                    {% for t in teachers %}
+                    <option value="{{ t.id }}" {% if block.user and block.user.id == t.id %}selected{% endif %}>{{ t.full_name|trim }} ({{ t.role|faculty_role }})</option>
+                    {% endfor %}
+                </select>
+                {% if block.match_note %}<span class="text-slate-500 dark:text-slate-400">{{ block.match_note }}</span>{% endif %}
+            </div>
+            {% if block.scope_error %}<p class="text-sm text-red-700 dark:text-red-300 mb-2">{{ block.scope_error }}</p>{% endif %}
+            {% if block.user and (block.replaced or block.replaced_duties) %}
+            <p class="text-sm text-amber-700 dark:text-amber-300 mb-2"><i class="ri-refresh-line mr-1"></i>Replaces
+                {{ block.replaced|length }} class meeting{{ '' if block.replaced|length == 1 else 's' }}{% if block.replaced %}
+                ({% for l in block.replaced %}{{ l.course_code }} {{ l.section }} {{ l.day[:3] }} {{ show_hm(l.time_start.strftime('%H:%M')) }}{{ ', ' if not loop.last }}{% endfor %}){% endif %}{% if block.replaced_duties %}
+                and {{ block.replaced_duties }} consultation/advising/other entr{{ 'y' if block.replaced_duties == 1 else 'ies' }}{% endif %} already saved for this term.</p>
+            {% endif %}
+            <div class="overflow-x-auto">
+            <table class="w-full text-sm" data-no-pagination>
+                <thead class="bg-gray-50 dark:bg-slate-700 text-xs uppercase text-gray-500 dark:text-gray-400">
+                    <tr><th class="px-2 py-2 text-left">Status</th><th class="px-2 py-2 text-left">Day &amp; time</th><th class="px-2 py-2 text-left">Code</th>
+                        <th class="px-2 py-2 text-left">Title</th><th class="px-2 py-2 text-left">Section</th><th class="px-2 py-2 text-left">Room</th><th class="px-2 py-2 text-left">Notes</th></tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700 text-slate-700 dark:text-slate-300">
+                    {% for row in block.rows %}
+                    <tr class="align-top">
+                        <td class="px-2 py-2"><span class="text-xs px-2 py-0.5 rounded {{ chip[row.status] }}">{{ chip_text[row.status] }}</span></td>
+                        <td class="px-2 py-2 whitespace-nowrap">
+                            {% if row.kind == 'advising' %}&mdash;
+                            {% elif row.kind == 'assignment' and not row.meetings[0].start %}{% for d in row.days or [] %}{{ d[:3] }}{{ ' / ' if not loop.last }}{% endfor %}
+                            {% else %}{% for m in row.meetings %}{{ m.day[:3] }} {{ show_hm(m.start) }}&ndash;{{ show_hm(m.end) }}{% if m.tag %} ({{ m.tag }}){% endif %}<br>{% endfor %}{% endif %}
+                        </td>
+                        <td class="px-2 py-2">{{ row.subject.code if row.subject else (row.code or '') }}</td>
+                        <td class="px-2 py-2">
+                            {% if row.kind == 'class' %}{{ row.subject.title if row.subject else row.title }}
+                            {% elif row.kind == 'consultation' %}<i>Consultation hour</i>
+                            {% elif row.kind == 'advising' %}<i>Advising class</i>
+                            {% else %}<i>{{ row.title }}</i>{% if row.units %} ({{ '%g'|format(row.units) }} units){% endif %}{% endif %}
+                        </td>
+                        <td class="px-2 py-2 whitespace-nowrap">{{ row.section }}</td>
+                        <td class="px-2 py-2 whitespace-nowrap">{% for m in row.meetings %}{{ m.room_name or m.room or '' }}<br>{% endfor %}</td>
+                        <td class="px-2 py-2 text-xs">
+                            {% for n in row.notes %}<p class="{{ 'text-red-700 dark:text-red-300' if row.status == 'error' else 'text-amber-700 dark:text-amber-300' }}">{{ n }}</p>{% endfor %}
+                            {% for n in row.conflicts %}<p class="text-orange-700 dark:text-orange-300">Conflict: {{ n }}</p>{% endfor %}
+                            {% for n in row.info %}<p class="text-slate-500 dark:text-slate-400">{{ n }}</p>{% endfor %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        </div>
+    </details>
+    {% endfor %}
+
+    <!-- CONFIRM -->
+    <div class="sticky bottom-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-white/10 -mx-4 px-4 py-4 mt-4 flex flex-wrap items-center gap-4">
+        {% if result.missing_sections or result.missing_rooms %}
+        <label class="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+            <input type="checkbox" name="create_missing" value="1" {% if create_missing %}checked{% endif %} class="h-4 w-4">
+            Create the missing sections and rooms
+        </label>
+        {% endif %}
+        {% if result.conflicts %}
+        <label class="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+            <input type="checkbox" name="allow_conflicts" value="1" {% if allow_conflicts %}checked{% endif %} class="h-4 w-4">
+            Import the conflicting classes too (fix them on the section pages afterwards)
+        </label>
+        {% endif %}
+        <div class="ml-auto flex gap-2">
+            <a href="{{ url_for('faculty_main.import_faculty_loads') }}" class="py-2 px-4 rounded-lg text-sm border border-slate-300 dark:border-white/20 text-slate-700 dark:text-slate-200">Upload another file</a>
+            <button type="submit" name="step" value="recheck" class="py-2 px-4 rounded-lg text-sm border border-indigo-300 text-indigo-700 dark:text-indigo-300 dark:border-indigo-500/50">Check again</button>
+            <button type="submit" name="step" value="confirm" {% if result.errors or result.term_error %}disabled title="Fix the errors first"{% endif %}
+                    class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed">Import {{ result.classes }} classes</button>
+        </div>
+        {% if result.errors %}<p class="w-full text-xs text-red-700 dark:text-red-300">Rows marked Error can't be imported. Pick the right account above, or fix the file and upload it again.</p>{% endif %}
+    </div>
+</form>
+{% endif %}
+{% endblock %}

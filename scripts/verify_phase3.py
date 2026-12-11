@@ -146,7 +146,7 @@ with app.app_context():
 
     print("\n== requests ==")
     client = app.test_client()
-    for url, expected in (("/", 200), ("/admin-load/login", 200), ("/faculty/", 302)):
+    for url, expected in (("/", 200), ("/teachers-load/login", 200), ("/faculty/", 302)):
         resp = client.get(url, follow_redirects=False)
         check(f"GET {url} -> {expected}", resp.status_code == expected, f"got {resp.status_code}")
 

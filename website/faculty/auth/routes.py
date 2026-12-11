@@ -38,8 +38,8 @@ If you did not make this request then simply ignore this email.
 ''',
     )
 
-# Teachers sign in at /admin-load/login; the administrator, superadmin, deans and
-# program chairs sign in at /admin-load/admin. Each page refuses the other's accounts.
+# Teachers sign in at /teachers-load/login; the administrator, superadmin, deans and
+# program chairs sign in at /teachers-load/admin. Each page refuses the other's accounts.
 STAFF_ROLES = ('admin', 'superadmin', 'dean', 'program_chair')
 
 
@@ -55,7 +55,7 @@ def _home():
 
 
 # --- Routes ---
-@auth.route('/', methods=['GET', 'POST'])       # Make /admin-load work directly
+@auth.route('/', methods=['GET', 'POST'])       # Make /teachers-load work directly
 @auth.route('/login', methods=['GET', 'POST'])
 def login():
     return _sign_in(staff_portal=False)
@@ -139,9 +139,9 @@ def _sign_in(staff_portal):
         if is_staff(user) != staff_portal:
             # the password was right, but this is the other sign-in page: nothing is signed in
             if staff_portal:
-                flash('Teacher accounts sign in at /admin-load/login.', 'error')
+                flash('Teacher accounts sign in at /teachers-load/login.', 'error')
                 return redirect(url_for('faculty_auth.login'))
-            flash('Administrator, Dean and Program Chair accounts sign in at /admin-load/admin.', 'error')
+            flash('Administrator, Dean and Program Chair accounts sign in at /teachers-load/admin.', 'error')
             return redirect(url_for('faculty_auth.admin_login'))
 
         if user.status == 'unverified':

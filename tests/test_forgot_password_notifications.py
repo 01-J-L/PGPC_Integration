@@ -159,7 +159,7 @@ def test_resend_otp_cooldown_is_server_side(app, dbx, monkeypatch):
 
 def test_the_switch_also_covers_the_faculty_reset_page(client, dbx):
     _set(dbx, 'email_trigger_forgot_password', 'false')
-    r = client.post('/admin-load/reset_password_request', data={'email': 'staff@example.com'})
+    r = client.post('/teachers-load/reset_password_request', data={'email': 'staff@example.com'})
     assert r.status_code == 200
     assert 'currently unavailable' in r.get_data(as_text=True)
     assert dbx.one("SELECT COUNT(*) AS n FROM auth_throttle "

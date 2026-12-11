@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Summary of Faculty Loading &middot; {{ term_label }}</title>
+<style>
+    @page { size: 8.5in 13in; margin: 0.35in 0.5in 0.5in; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: #000; margin: 0; background: #e5e7eb; }
+    .sheet { background: #fff; width: 8.5in; min-height: 13in; margin: 16px auto; padding: 0.35in 0.5in 0.5in; }
+    .sheet + .sheet { page-break-before: always; break-before: page; }
+    h1 { font-size: 11pt; text-align: center; margin: 0; }
+    .term { text-align: center; margin: 2px 0 14px; }
+    .name { font-weight: bold; font-size: 11pt; display: flex; justify-content: space-between; margin-bottom: 6px; }
+    table.load { width: 100%; border-collapse: collapse; font-size: 9pt; }
+    table.load th, table.load td { border: 1px solid #000; padding: 2px 4px; vertical-align: top; }
+    table.load th { font-weight: bold; text-align: center; }
+    .c { text-align: center; } .r { text-align: right; } .b { font-weight: bold; }
+    .draft { font-size: 7pt; color: #b45309; }
+    .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 40px; margin-top: 26px; }
+    .signs .who { font-weight: bold; margin-top: 22px; }
+    .toolbar { position: sticky; top: 0; background: #1f2937; color: #fff; padding: 8px 16px; display: flex; gap: 12px; align-items: center; font-size: 13px; }
+    .toolbar button { background: #4f46e5; color: #fff; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+    @media print {
+        body { background: #fff; }
+        .toolbar { display: none; }
+        .sheet { margin: 0; padding: 0; width: auto; min-height: 0; }
+        .draft { display: none; }
+    }
+</style>
+</head>
+<body>
+<div class="toolbar">
+    <button type="button" onclick="window.print()">Print / Save as PDF</button>
+    <span>{{ sheets|length }} page{{ '' if sheets|length == 1 else 's' }} &middot; paper 8.5 &times; 13 in. Choose "Save as PDF" as the printer for a PDF.</span>
+</div>
+{% for sheet in sheets %}
+<section class="sheet">
+    <h1>SUMMARY OF FACULTY LOADING</h1>
+    <p class="term">{{ term_label }}</p>
+    <div class="name"><span>NAME: {{ sheet.name }}</span><span>ADVISING CLASS: {{ sheet.advising }}</span></div>
+    <table class="load">
+        <thead><tr><th>DAY</th><th>TIME</th><th>CODE</th><th>COURSE TITLE</th><th>Units</th><th>Hours</th><th>COURSE/YR/SEC</th><th>Rm #</th></tr></thead>
+        <tbody>
+            {% for row in sheet.rows %}
+            <tr>
+                <td class="c">{{ row.days|join('<br>'|safe) }}</td>
+                <td>{{ row.times|join('<br>'|safe) }}</td>
+                <td>{{ row.code }}</td>
+                <td>{{ row.title }}{% if row.draft %} <span class="draft">(draft)</span>{% endif %}</td>
+                <td class="c">{{ row.units }}</td>
+                <td class="c">{{ row.hours }}</td>
+                <td class="c">{{ row.section }}</td>
+                <td>{{ row.rooms|join('<br>'|safe) }}</td>
+            </tr>
+            {% endfor %}
+            <tr><td></td><td></td><td></td><td class="r b">TOTAL</td><td class="c b">{{ sheet.total_units }}</td><td class="c b">{{ sheet.total_hours }}</td><td></td><td></td></tr>
+        </tbody>
+    </table>
+    <div class="signs">
+        <div>Prepared by:<div class="who">{{ signers.chair }}</div>Program Chair</div>
+        <div>CONFORME:<div class="who">{{ sheet.name }}</div>Instructor's Name</div>
+        <div>Recommending Approval:<div class="who">{{ signers.dean }}</div>Dean</div>
+        <div></div>
+        <div>Approved by:<div class="who">{{ signers.vpaa }}</div>VPAA</div>
+    </div>
+</section>
+{% endfor %}
+</body>
+</html>

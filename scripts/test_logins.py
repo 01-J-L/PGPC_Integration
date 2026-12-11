@@ -98,26 +98,26 @@ def main():
             check("dean is refused by the admission portal", r.status_code == 302 and "/admin/dashboard" not in location,
                   f"{r.status_code} -> {location}")
 
-        print("\n== faculty portal (/admin-load/login) ==")
+        print("\n== faculty portal (/teachers-load/login) ==")
         with app.test_client() as client:
-            r = post_login(client, "/admin-load/login", "p3_teacher", PASSWORD)
+            r = post_login(client, "/teachers-load/login", "p3_teacher", PASSWORD)
             check("teacher logs in", r.status_code == 302 and "/faculty/dashboard" in r.headers.get("Location", ""),
                   f"{r.status_code} -> {r.headers.get('Location')}")
 
         with app.test_client() as client:
-            r = post_login(client, "/admin-load/login", "p3_dean", PASSWORD)
+            r = post_login(client, "/teachers-load/login", "p3_dean", PASSWORD)
             check("dean logs in", r.status_code == 302 and "/faculty/dashboard" in r.headers.get("Location", ""),
                   f"{r.status_code} -> {r.headers.get('Location')}")
 
         # There is no separate grading-admin account: the dean administers the
         # grading screens for their department through the same login.
         with app.test_client() as client:
-            post_login(client, "/admin-load/login", "p3_dean", PASSWORD)
+            post_login(client, "/teachers-load/login", "p3_dean", PASSWORD)
             r = client.get("/faculty/grading-admin/dashboard", follow_redirects=False)
             check("dean reaches the grading dashboard", r.status_code == 200, f"got {r.status_code}")
 
         with app.test_client() as client:
-            r = post_login(client, "/admin-load/login", "p3_admission", PASSWORD)
+            r = post_login(client, "/teachers-load/login", "p3_admission", PASSWORD)
             location = r.headers.get("Location", "")
             check("admission account is refused by the faculty portal",
                   r.status_code == 302 and "/faculty/dashboard" not in location,
