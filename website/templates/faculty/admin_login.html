@@ -31,11 +31,7 @@
 
     <!-- START: Right Panel (Login Form) -->
     <div class="p-8 md:p-12">
-        <h2 class="text-3xl font-bold text-gray-800 mb-2">Admin Sign In</h2>
-        <p class="text-gray-500 mb-8">
-            For Administrator, Dean and Program Chair accounts.
-            Teacher? <a href="{{ url_for('faculty_auth.login') }}" class="font-medium text-primary hover:underline">Sign in here</a>
-        </p>
+        <h2 class="text-3xl font-bold text-gray-800 mb-8">Admin Sign In</h2>
 
         <form action="" method="post" class="space-y-6">
             {{ form.hidden_tag() }}

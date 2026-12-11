@@ -35,7 +35,9 @@ def signed_in(c):
 def test_staff_page_renders(client):
     html = client.get(STAFF_PAGE).get_data(as_text=True)
     assert 'Admin Sign In' in html and 'name="password"' in html
-    assert STAFF_PAGE in client.get(TEACHER_PAGE).get_data(as_text=True)
+    assert TEACHER_PAGE not in html
+    teacher = client.get(TEACHER_PAGE).get_data(as_text=True)
+    assert STAFF_PAGE not in teacher and 'Admin Username' not in teacher
 
 
 @pytest.mark.parametrize('who', ['chair', 'dean', 'admin'])
