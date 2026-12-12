@@ -501,3 +501,16 @@ def test_extend_several_teachers_at_once(dbx, g):
     # nobody chosen
     g['ac'].post('/faculty/grade-submission/extend', data={'until': later, 'reason': 'records were late'})
     assert 'at least one teacher' in flashes(g['ac'])
+
+
+def test_deans_are_not_offered_extensions(dbx, g):
+    window(g, True, DEADLINE)
+    dean = make_user(dbx, 'dean', department='CCBA', name='Zz Dean Extension')
+    chair = make_user(dbx, 'program_chair', name='Zz Chair Extension')
+    page = g['ac'].get('/faculty/grade-submission').get_data(as_text=True)
+    form = page.split('id="extendForm"', 1)[1].split('</form>', 1)[0]
+    assert 'value="%d"' % chair['id'] in form and 'value="%d"' % dean['id'] not in form
+    until = (DEADLINE + 90 * M).strftime('%Y-%m-%dT%H:%M')
+    g['ac'].post('/faculty/grade-submission/extend', data={'user_id': [chair['id'], dean['id']], 'until': until, 'reason': 'records were late'})
+    assert 'is a dean' in flashes(g['ac'])
+    assert not dbx.q("SELECT 1 FROM grade_extensions WHERE user_id IN (%s, %s)", (chair['id'], dean['id']))

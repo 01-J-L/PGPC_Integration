@@ -257,6 +257,10 @@ def set_deadline(actor, term_id, deadline, reason):
     return w
 
 
+# Who may get a personal extension: teachers and program chairs. Deans are left out.
+EXTENDABLE_ROLES = ('faculty', 'program_chair')
+
+
 def extend_teacher(actor, term_id, user_id, until, reason):
     from website.faculty import permissions as P
     from website.models import User
@@ -269,6 +273,8 @@ def extend_teacher(actor, term_id, user_id, until, reason):
     u = db.session.get(User, user_id)
     if u is None or u.system != 'faculty' or u.role not in P.TEACHING_ROLES:
         raise WindowError('Choose the teacher.')
+    if u.role not in EXTENDABLE_ROLES:
+        raise WindowError('%s is a dean: extensions are for teachers and program chairs only.' % u.full_name)
     e = GradeExtension.query.filter_by(academic_term_id=term_id, user_id=user_id).with_for_update().first()
     before = e.until if e else None
     if e is None:

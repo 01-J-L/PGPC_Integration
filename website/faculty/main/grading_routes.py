@@ -506,7 +506,8 @@ def grade_submission():
         unlinked = C.unlinked_groups()
     counts = {k: sum(1 for r in rows if r['state'] == k) for k in (W.NOT_STARTED, W.DRAFT, W.SUBMITTED, W.RETURNED)}
     counts['late'] = sum(1 for r in rows if r['late'])
-    teachers = (User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.system == 'faculty', User.status == 'active')
+    # deans are not given grade-submission extensions: teachers and program chairs only
+    teachers = (User.query.filter(User.role.in_(W.EXTENDABLE_ROLES), User.system == 'faculty', User.status == 'active')
                 .order_by(User.full_name).all()) if manage else []
     terms = AcademicTerm.query.order_by(AcademicTerm.year_name.desc(), AcademicTerm.semester.desc()).all()
     return render_template('grading/admin/grade_submission.html', title='Grade Submission', term=term, rows=rows, window=w, counts=counts,
