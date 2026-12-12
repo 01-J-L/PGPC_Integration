@@ -825,6 +825,26 @@ MIGRATIONS = [
         ],
         'rollback': [],                    # the filled codes are kept: sections and loads may already use them
     },
+    {
+        'id': '0044_lab_grading',
+        'description': ("Lecture / Laboratory grading sheets: subject_grading_types (Lecture only or with Laboratory, per curriculum "
+                        "subject; no row = Lecture), grade_lab_scores (Laboratory Exercises 1-3 and Practical Exam of each period of a "
+                        "class-record row) and submission_grading_types (the sheet a class was submitted with). New tables only; "
+                        "`grades`, `curriculum_subjects` and the formula versions are not changed, so no grade changes."),
+        'build': _create_model_tables(['subject_grading_types', 'grade_lab_scores', 'submission_grading_types']),
+        'rollback_guard': ("SELECT (SELECT COUNT(*) FROM subject_grading_types) + (SELECT COUNT(*) FROM grade_lab_scores) + "
+                           "(SELECT COUNT(*) FROM submission_grading_types)"),
+        'rollback': ["DROP TABLE IF EXISTS `submission_grading_types`", "DROP TABLE IF EXISTS `grade_lab_scores`",
+                     "DROP TABLE IF EXISTS `subject_grading_types`"],
+    },
+    {
+        'id': '0045_grade_extra_scores',
+        'description': ("School grading sheets: grade_extra_scores (the 6th Finals activity of GRADING SHEET LECTURE ONLY, Book Review "
+                        "+ Activity 1-5; `grades` has five). New table only; no grade changes."),
+        'build': _create_model_tables(['grade_extra_scores']),
+        'rollback_guard': "SELECT COUNT(*) FROM grade_extra_scores WHERE f_act6 IS NOT NULL",
+        'rollback': ["DROP TABLE IF EXISTS `grade_extra_scores`"],
+    },
 ]
 
 _LEDGER_DDL = """

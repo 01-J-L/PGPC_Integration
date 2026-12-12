@@ -118,7 +118,21 @@
             <tr id="subject-{{ s.id }}" class="curriculum-subject-row align-top"
                 data-search-string="{{ [s.subject_code, s.description, s.notes or '', s.units] | join(' ') | lower | e }}">
                 <td class="px-5 py-3 font-medium text-gray-900 whitespace-nowrap">{{ s.subject_code }}
-                    {% if s.subject_id %}<i class="ri-links-line text-green-600" title="Linked to existing grading subject"></i>{% endif %}</td>
+                    {% if s.subject_id %}<i class="ri-links-line text-green-600" title="Linked to existing grading subject"></i>{% endif %}
+                    {% if grading_types is not none %}{% set gt = grading_types.get(s.id, 'lecture') %}
+                    {% if can_set_grading %}
+                    <form method="POST" action="{{ url_for('curriculum.set_grading_type', subject_id=s.id) }}" class="mt-1" data-grading-type="{{ s.id }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <select name="grading_type" aria-label="Grading sheet of {{ s.subject_code }}" onchange="if (confirm('Change the grading sheet of {{ s.subject_code }}? Draft classes of this term are recalculated; submitted grades are not.')) this.form.submit(); else this.value = '{{ gt }}';"
+                                class="text-xs font-normal border border-gray-300 rounded px-1 py-1 {{ 'bg-purple-50 text-purple-800' if gt == 'lab' else 'bg-white text-gray-600' }}">
+                            <option value="lecture" {{ 'selected' if gt != 'lab' }}>Lecture only</option>
+                            <option value="lab" {{ 'selected' if gt == 'lab' }}>With Laboratory</option>
+                        </select>
+                        <noscript><button class="text-xs text-primary underline">Save</button></noscript>
+                        {% if gt == 'lab' %}<span class="block text-[11px] font-normal text-gray-500" title="Grading Formula: Laboratory part">Lab sheet when the grading formula has the Laboratory part</span>{% endif %}
+                    </form>
+                    {% elif gt == 'lab' %}<span class="block mt-1 text-xs font-normal text-purple-700">With Laboratory</span>{% endif %}
+                    {% endif %}</td>
                 <td class="px-3 py-3 text-gray-700">{{ s.description }}</td>
                 <td class="px-3 py-3 text-right">{{ s.units|units }}</td>
                 <td class="px-3 py-3">

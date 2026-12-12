@@ -1,0 +1,46 @@
+{# 2026-12: the class record as the school's grading sheet (website/grading/school_sheet.py): the same columns, headings and
+   calculations as GRADING_SHEET_LECTURE_ONLY.xlsx / GRADING_SHEET_TEMPLATE_WITH_LAB.xlsx. #}
+<p class="text-xs text-gray-500 dark:text-slate-400 mb-2 no-print" data-school-sheet-note>
+    Grading sheet: <strong>{{ school.title }}</strong>. The columns and the calculations are those of the school's grading sheet;
+    Excel ▾ gives you the same file, filled in.
+</p>
+<div class="bg-white dark:bg-slate-800 table-wrapper" data-school-sheet="{{ school.kind }}">
+    <table class="grade-table">
+        <thead>
+            {% for row in school.header %}
+            {% set header_row = loop.index0 %}
+            <tr>
+                {% if loop.first %}<th rowspan="4" class="sticky-col">STUDENT NAME</th>{% endif %}
+                {% for text, colspan, rowspan, css in row %}
+                <th colspan="{{ colspan }}" rowspan="{{ rowspan }}" class="{{ css }}">{% if rowspan > 1 or header_row == 3 %}<div class="vertical-text">{{ text }}</div>{% else %}{{ text }}{% endif %}</th>
+                {% endfor %}
+            </tr>
+            {% endfor %}
+            <tr class="bg-yellow-50 dark:bg-slate-900" data-perfect-row>
+                <td class="sticky-col">PERFECT SCORE</td>
+                {% for what, name, value in school.perfect %}
+                {% if what == 'input' %}<td><input type="number" name="{{ name }}" value="{{ value }}" min="0" max="1000"></td>
+                {% elif what == 'total' %}<td class="bg-gray-100 dark:bg-slate-700">{{ value }}</td>
+                {% else %}<td class="bg-gray-200 dark:bg-slate-600">{{ value }}</td>{% endif %}
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for student in students %}
+            {% set v = school.rows.get(student.id, {}) %}
+            {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="{{ 1 + school.cols|length }}" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
+            <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
+                <input type="hidden" name="student_id" value="{{ student.id }}">
+                <td class="sticky-col">{{ student.name }}</td>
+                {% for c in school.cols %}
+                {% if c.kind == 'score' %}<td><input type="number" step="any" name="{{ c.field }}_{{ student.id }}" value="{{ v.get(c.key, '') }}"></td>
+                {% elif c.key == 'rank' %}<td>{{ rank.get(student.id, '') }}</td>
+                {% elif c.key == 'final_point' %}<td class="col-green font-bold {{ 'grade-fail' if v.get(c.key) and v[c.key]|float > 3.0 else 'grade-pass' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
+                {% elif c.group == 'result' %}<td class="{{ 'col-lab' if c.key.endswith(('lab_grade', 'lec_grade')) else 'col-blue' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
+                {% else %}<td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>{% endif %}
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

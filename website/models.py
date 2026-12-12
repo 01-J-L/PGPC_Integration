@@ -2571,6 +2571,59 @@ class ClassSubmission(db.Model):
     __table_args__ = (db.UniqueConstraint('academic_term_id', 'faculty_assignment_id', name='uq_class_submission'), _INNODB)
 
 
+# --- 2026-12: Lecture / Laboratory grading sheets (migration 0044) ----------------------------------------------------
+
+class SubjectGradingType(db.Model):
+    """Which grading sheet a curriculum subject uses: 'lecture' (Lecture only) or 'lab' (with Laboratory). No row = lecture."""
+    __tablename__ = 'subject_grading_types'
+
+    curriculum_subject_id = db.Column(db.Integer, db.ForeignKey('curriculum_subjects.id', ondelete='CASCADE'), primary_key=True,
+                                      autoincrement=False)
+    grading_type = db.Column(db.String(10), nullable=False, default='lecture', server_default='lecture')
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.CheckConstraint("grading_type IN ('lecture', 'lab')", name='ck_subject_grading_type'), _INNODB)
+
+
+class GradeLabScore(db.Model):
+    """The laboratory scores of one class-record row (`grades` is not changed): Laboratory Exercises 1-3 and the Practical
+    Exam of each period. Their perfect scores are in class_term_settings.max_scores (p_max_lab1 ... f_max_prac)."""
+    __tablename__ = 'grade_lab_scores'
+
+    grade_id = db.Column(db.Integer, db.ForeignKey('grades.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    p_lab1 = db.Column(db.Float, default=0); p_lab2 = db.Column(db.Float, default=0); p_lab3 = db.Column(db.Float, default=0)
+    p_prac = db.Column(db.Float, default=0)
+    m_lab1 = db.Column(db.Float, default=0); m_lab2 = db.Column(db.Float, default=0); m_lab3 = db.Column(db.Float, default=0)
+    m_prac = db.Column(db.Float, default=0)
+    f_lab1 = db.Column(db.Float, default=0); f_lab2 = db.Column(db.Float, default=0); f_lab3 = db.Column(db.Float, default=0)
+    f_prac = db.Column(db.Float, default=0)
+
+    __table_args__ = (_INNODB,)
+
+
+class GradeExtraScore(db.Model):
+    """Scores of a class-record row that `grades` has no column for: the 6th Finals activity of GRADING SHEET LECTURE ONLY
+    (Book Review + Activity 1-5). Its perfect score is in class_term_settings.max_scores (f_max_act6; default 0)."""
+    __tablename__ = 'grade_extra_scores'
+
+    grade_id = db.Column(db.Integer, db.ForeignKey('grades.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    f_act6 = db.Column(db.Float)
+
+    __table_args__ = (_INNODB,)
+
+
+class SubmissionGradingType(db.Model):
+    """The grading sheet (lecture / lab) a class was submitted with: a later change of the subject does not re-type it."""
+    __tablename__ = 'submission_grading_types'
+
+    class_submission_id = db.Column(db.Integer, db.ForeignKey('class_submissions.id', ondelete='CASCADE'), primary_key=True,
+                                    autoincrement=False)
+    grading_type = db.Column(db.String(10), nullable=False)
+
+    __table_args__ = (_INNODB,)
+
+
 # --- round 2026-12-I -------------------------------------------------------------------------------------------------
 
 class GradeEditAudit(db.Model):

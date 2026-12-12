@@ -20,6 +20,7 @@ pandas==2.3.3
 numpy==2.3.5; python_version >= "3.11"
 numpy==2.2.6; python_version < "3.11"
 openpyxl==3.1.5
+Pillow==11.2.1                  # openpyxl keeps the logos of the school grading sheets only with Pillow
 python-docx==1.2.0
 python-dateutil==2.9.0.post0
 pytz==2025.2

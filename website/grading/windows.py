@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from website import db
 from website.admin_tools.common import audit
-from website.grading import classes as C, formula as F
+from website.grading import classes as C, formula as F, labs as L
 from website.models import ClassSubmission, GradeExtension, GradeWindow
 
 FLAG = 'h6_grade_submission'
@@ -155,18 +155,33 @@ def check_editable(cls):
 def summary(cls, students, recs):
     """What the teacher confirms: students without a score in a part that has a perfect score, and failing students."""
     irregular = getattr(students, 'irregular_ids', ())
-    wanted = [(f, C.field_label(f)) for f in C.SCORE_FIELDS if (cls.maxes.get(C.MAX_OF[f]) or 0) > 0]
+    definition = version_of(cls).definition
+    lab = F.has_lab(definition) and cls.is_lab
+    if F.is_sheet(definition):
+        # the school grading sheet: only its own columns (hidden Q4/Q5 and the like are not asked for)
+        from website.grading import school_sheet as X
+        fields = X.score_fields(X.kind_of(lab))
+        wanted = [(f, C.field_label(f)) for f in fields if f in C.MAX_OF and (cls.maxes.get(C.MAX_OF[f]) or 0) > 0]
+        lab_wanted = [(f, L.field_label(f)) for f in fields if f in L.ALL_MAX_OF and L.max_of(cls, L.ALL_MAX_OF[f]) > 0]
+        lab = True
+    else:
+        wanted = [(f, C.field_label(f)) for f in C.SCORE_FIELDS if (cls.maxes.get(C.MAX_OF[f]) or 0) > 0]
+        lab_wanted = [(f, L.field_label(f)) for f in L.LAB_FIELDS if L.max_of(cls, L.LAB_MAX_OF[f]) > 0] if lab else []
+    if lab:
+        L.load(recs.values())
     missing, failing = [], []
     for s in students:
         g = recs.get(s.applicant_id)
         gaps = [label for f, label in wanted if g is None or not (getattr(g, f) or 0)]
+        gaps += [label for f, label in lab_wanted if g is None or not (L.scores_of(g).get(f) or 0)]
+        wanted_all = len(wanted) + len(lab_wanted)
         if gaps:
-            missing.append({'student': s, 'fields': gaps, 'all': len(gaps) == len(wanted), 'irregular': s.applicant_id in irregular})
+            missing.append({'student': s, 'fields': gaps, 'all': len(gaps) == wanted_all, 'irregular': s.applicant_id in irregular})
         point = g.final_grade_point if g is not None else None
         if point is None or point > F.PASSING:
             failing.append({'student': s, 'point': point, 'score': g.final_grade if g is not None else None,
                             'irregular': s.applicant_id in irregular})
-    return {'missing': missing, 'failing': failing, 'total': len(students), 'parts': len(wanted)}
+    return {'missing': missing, 'failing': failing, 'total': len(students), 'parts': len(wanted) + len(lab_wanted)}
 
 
 # ---------------------------------------------------------------------------
@@ -203,11 +218,13 @@ def submit(actor, cls):
     before = sub.status
     sub.status, sub.submitted_at, sub.submitted_by, sub.formula_id = SUBMITTED, at, actor.name, version.id or F.for_term(cls.term).id
     _remember_override(sub, version)
+    L.remember_submitted(sub, cls.grading_type)          # the sheet (lecture / lab) it is submitted with
     sub.on_extension, sub.submit_count = d['extended'] and at > window(cls.term.id).deadline, (sub.submit_count or 0) + 1
     info = summary(cls, students, recs)
     audit('grades_submit', actor, {'class': cls.label, 'assignment_id': cls.assignment.id, 'before': before, 'after': SUBMITTED,
                                    'students': info['total'], 'missing': len(info['missing']), 'failing': len(info['failing']),
-                                   'formula_version': version.number, 'own_formula': bool(version.override_id), 'on_extension': bool(sub.on_extension)}, term_id=cls.term.id)
+                                   'formula_version': version.number, 'own_formula': bool(version.override_id), 'on_extension': bool(sub.on_extension),
+                                   'grading_sheet': cls.grading_type}, term_id=cls.term.id)
     db.session.flush()
     return sub
 
@@ -395,8 +412,11 @@ def formula_impact(term, definition, faculty_id=None):
     recs = C.records(cls, term)
     n_classes = n_students = 0
     for c in cls:
+        lab = F.has_lab(definition) and c.is_lab
+        if lab:
+            L.load(recs[c.key].values())
         n = sum(1 for g in recs[c.key].values()
-                if any(getattr(g, k) != v for k, v in F.compute(definition, F.parts_of(c, g)).items()))
+                if any(getattr(g, k) != v for k, v in F.compute(definition, F.parts_of(c, g, lab, definition), lab).items()))
         n_classes, n_students = n_classes + (1 if n else 0), n_students + n
     return n_classes, n_students
 

@@ -14,6 +14,11 @@
     .bg-orange-sub { background-color: #ffedd5; color: #7c2d12; font-weight: bold; }
     .col-blue { background-color: #dbeafe; font-weight: 600; }
     .col-green { background-color: #dcfce7; font-weight: 600; }
+    .bg-lab-head { background-color: #c4b5fd; color: #3b0764; }
+    .bg-lab-sub { background-color: #ede9fe; color: #3b0764; font-weight: bold; }
+    .col-lab { background-color: #ede9fe; font-weight: 600; }
+    .dark .grade-table th.bg-lab-head { background-color: #4c1d95; color: #ede9fe; }
+    .dark .grade-table th.bg-lab-sub, .dark .grade-table td.col-lab, .dark .grade-table th.col-lab { background-color: #3b0764; color: #ede9fe; }
     .vertical-text { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; height: 120px; padding: 6px 0; line-height: 1.2; font-weight: 600; text-transform: uppercase; }
     input[type="number"] { width: 100%; height: 100%; min-width: 35px; border: none; text-align: center; background: transparent; font-size: 12px; font-weight: 500; padding: 6px 0; -moz-appearance: textfield; }
     input[type="number"]:hover { background-color: #f3f4f6; }
@@ -71,7 +76,7 @@
         </div>
         
         <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
-            {% if selected_assignment %}
+            {% if selected_assignment and not school %}{# the school grading sheet has its own fixed columns #}
                 <div class="flex flex-wrap items-center gap-2">
                     <div class="inline-flex rounded-md shadow-sm" role="group">
                         <button type="button" onclick="addNextColumn('col-q')" class="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-3 py-2 text-xs font-bold hover:bg-indigo-100 rounded-l-md transition">+ Quiz</button>
@@ -149,29 +154,38 @@
         {% if unlinked %}<span class="text-amber-700 dark:text-amber-400">{{ unlinked }} older score row(s) of yours have no term yet, so they are not shown. Ask the administrator to assign the term (Grade Submission).</span>{% endif %}
     </div>
 
+    {# 2026-12: a class of a subject with Laboratory (GRADING_SHEET_TEMPLATE_LAB.xlsx) has 9 more columns in each period #}
+    {% macro lab_group_head(t) %}{% if lab_class %}<th colspan="9" class="bg-lab-head" data-lab-head="{{ t }}">LABORATORY</th>{% endif %}{% endmacro %}
+    {% macro lab_pct_head(period) %}{% if lab_class %}<th colspan="5" class="bg-lab-sub">{{ lab_pct(period, 'labex') }}</th><th colspan="2" class="bg-lab-sub">{{ lab_pct(period, 'practical') }}</th><th colspan="2" class="bg-lab-sub">LAB {{ '%g'|format(lab_pct(period, 'mix').lab or 0) }}% · LEC {{ '%g'|format(lab_pct(period, 'mix').lecture or 0) }}%</th>{% endif %}{% endmacro %}
+    {% macro lab_label_head(t) %}{% if lab_class %}<th><div class="vertical-text">LAB EX 1</div></th><th><div class="vertical-text">LAB EX 2</div></th><th><div class="vertical-text">LAB EX 3</div></th><th><div class="vertical-text">TOTAL</div></th><th><div class="vertical-text">Equiv</div></th><th><div class="vertical-text">PRACTICAL EXAM</div></th><th><div class="vertical-text">Equiv</div></th><th class="col-lab"><div class="vertical-text">LAB GRADE</div></th><th class="col-lab"><div class="vertical-text">LECTURE GRADE</div></th>{% endif %}{% endmacro %}
+    {% macro lab_perfect(t) %}{% if lab_class %}{% for i in (1, 2, 3) %}<td><input type="number" name="{{ t }}_max_lab{{ i }}" value="{{ selected_assignment.lab_maxes[t ~ '_max_lab' ~ i] }}" data-lab-max></td>{% endfor %}<td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.lab_maxes[t ~ '_max_lab1'] + selected_assignment.lab_maxes[t ~ '_max_lab2'] + selected_assignment.lab_maxes[t ~ '_max_lab3'] }}</td><td class="bg-gray-100 dark:bg-slate-700">100</td><td><input type="number" name="{{ t }}_max_prac" value="{{ selected_assignment.lab_maxes[t ~ '_max_prac'] }}" data-lab-max></td><td class="bg-gray-100 dark:bg-slate-700">100</td><td class="bg-gray-200 dark:bg-slate-600">100</td><td class="bg-gray-200 dark:bg-slate-600">100</td>{% endif %}{% endmacro %}
+    {% macro lab_cells(t, g, sid) %}{% if lab_class %}{% set v = labv(g, t) %}{% for i in (1, 2, 3) %}<td><input type="number" name="{{ t }}_lab{{ i }}_{{ sid }}" value="{{ lab_score(g, t ~ '_lab' ~ i) }}"></td>{% endfor %}<td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ (v.total or 0)|int }}</td><td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.equiv or 0 }}</td><td><input type="number" name="{{ t }}_prac_{{ sid }}" value="{{ lab_score(g, t ~ '_prac') }}"></td><td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.prac_equiv or 0 }}</td><td class="col-lab" data-lab-grade="{{ t }}">{{ v.lab if v.lab is not none else '' }}</td><td class="col-lab" data-lecture-grade="{{ t }}">{{ v.lecture if v.lecture is not none else '' }}</td>{% endif %}{% endmacro %}
+
     {% if selected_assignment %}
     <form method="POST" id="gradeForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="assignment_id" value="{{ selected_assignment.id }}">
         <fieldset {{ 'disabled' if locked }} class="min-w-0">
-        
+        {% if school %}
+        {% include 'grading/faculty/_school_sheet.html' %}
+        {% else %}
         <div class="bg-white dark:bg-slate-800 table-wrapper">
             <table class="grade-table">
                 <thead>
                     <!-- ROW 1: MAIN HEADERS -->
                     <tr>
                         <th rowspan="4" class="sticky-col">STUDENT NAME</th>
-                        <th id="th-prelim" colspan="13" class="bg-prelim-head">PRELIM ({{ pct('prelim','quiz') }} Q, {{ pct('prelim','recitation') }} R, {{ pct('prelim','activity') }} A, {{ pct('prelim','exam') }} E)</th>
+                        <th id="th-prelim" colspan="{{ 13 + (9 if lab_class else 0) }}" class="bg-prelim-head">PRELIM ({{ pct('prelim','quiz') }} Q, {{ pct('prelim','recitation') }} R, {{ pct('prelim','activity') }} A, {{ pct('prelim','exam') }} E)</th>
                         <th rowspan="4" class="col-blue">PG</th>
                         <th rowspan="4" class="col-blue">GRADE<br>POINT</th>
                         
-                        <th id="th-midterm" colspan="13" class="bg-mid-head">MIDTERM ({{ pct('midterm','quiz') }} Q, {{ pct('midterm','recitation') }} R, {{ pct('midterm','activity') }} A, {{ pct('midterm','exam') }} E)</th>
+                        <th id="th-midterm" colspan="{{ 13 + (9 if lab_class else 0) }}" class="bg-mid-head">MIDTERM ({{ pct('midterm','quiz') }} Q, {{ pct('midterm','recitation') }} R, {{ pct('midterm','activity') }} A, {{ pct('midterm','exam') }} E)</th>
                         <th rowspan="4" class="col-green">MG</th>
                         <th rowspan="4" class="col-green">GRADE<br>POINT</th>
                         <th rowspan="4" class="col-blue">M_STA<br>NDING</th>
                         <th rowspan="4" class="col-green">GRADING<br>POINT</th>
 
-                        <th id="th-final" colspan="13" class="bg-fin-head">FINALS ({{ pct('finals','quiz') }} Q, {{ pct('finals','recitation') }} R, {{ pct('finals','activity') }} A, {{ pct('finals','exam') }} E)</th>
+                        <th id="th-final" colspan="{{ 13 + (9 if lab_class else 0) }}" class="bg-fin-head">FINALS ({{ pct('finals','quiz') }} Q, {{ pct('finals','recitation') }} R, {{ pct('finals','activity') }} A, {{ pct('finals','exam') }} E)</th>
                         <th rowspan="4" class="col-blue">FG</th>
                         <th rowspan="4" class="col-blue">GRADE<br>POINT</th>
                         <th rowspan="4" class="col-blue">OVER<br>ALL</th>
@@ -180,15 +194,15 @@
                     </tr>
 
                     <tr>
-                        <th id="th-prelim-cs" colspan="10">CLASS STANDING</th> <th colspan="3">PRELIM EXAM</th>
-                        <th id="th-mid-cs" colspan="10">CLASS STANDING</th> <th colspan="3">MIDTERM EXAM</th>
-                        <th id="th-fin-cs" colspan="10">CLASS STANDING</th> <th colspan="3">FINAL EXAM</th>
+                        <th id="th-prelim-cs" colspan="10">CLASS STANDING</th> <th colspan="3">PRELIM EXAM</th> {{ lab_group_head('p') }}
+                        <th id="th-mid-cs" colspan="10">CLASS STANDING</th> <th colspan="3">MIDTERM EXAM</th> {{ lab_group_head('m') }}
+                        <th id="th-fin-cs" colspan="10">CLASS STANDING</th> <th colspan="3">FINAL EXAM</th> {{ lab_group_head('f') }}
                     </tr>
 
                     <tr>
-                        <th id="th-prelim-q" colspan="5" class="bg-orange-sub">{{ pct('prelim','quiz') }}</th> <th class="bg-orange-sub">{{ pct('prelim','recitation') }}</th> <th id="th-prelim-a" colspan="4" class="bg-orange-sub">{{ pct('prelim','activity') }}</th> <th colspan="3">points 100</th>
-                        <th id="th-mid-q" colspan="5" class="bg-orange-sub">{{ pct('midterm','quiz') }}</th> <th class="bg-orange-sub">{{ pct('midterm','recitation') }}</th> <th id="th-mid-a" colspan="4" class="bg-orange-sub">{{ pct('midterm','activity') }}</th> <th colspan="3">points 100</th>
-                        <th id="th-fin-q" colspan="5" class="bg-orange-sub">{{ pct('finals','quiz') }}</th> <th class="bg-orange-sub">{{ pct('finals','recitation') }}</th> <th id="th-fin-a" colspan="4" class="bg-orange-sub">{{ pct('finals','activity') }}</th> <th colspan="3">points 100</th>
+                        <th id="th-prelim-q" colspan="5" class="bg-orange-sub">{{ pct('prelim','quiz') }}</th> <th class="bg-orange-sub">{{ pct('prelim','recitation') }}</th> <th id="th-prelim-a" colspan="4" class="bg-orange-sub">{{ pct('prelim','activity') }}</th> <th colspan="3">points 100</th> {{ lab_pct_head('prelim') }}
+                        <th id="th-mid-q" colspan="5" class="bg-orange-sub">{{ pct('midterm','quiz') }}</th> <th class="bg-orange-sub">{{ pct('midterm','recitation') }}</th> <th id="th-mid-a" colspan="4" class="bg-orange-sub">{{ pct('midterm','activity') }}</th> <th colspan="3">points 100</th> {{ lab_pct_head('midterm') }}
+                        <th id="th-fin-q" colspan="5" class="bg-orange-sub">{{ pct('finals','quiz') }}</th> <th class="bg-orange-sub">{{ pct('finals','recitation') }}</th> <th id="th-fin-a" colspan="4" class="bg-orange-sub">{{ pct('finals','activity') }}</th> <th colspan="3">points 100</th> {{ lab_pct_head('finals') }}
                     </tr>
 
                     <!-- ROW 4: DATA COLUMNS -->
@@ -208,6 +222,7 @@
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM</div></th> 
                         <th><div class="vertical-text">Equiv</div></th>
+                        {{ lab_label_head('p') }}
 
                         <!-- MIDTERM -->
                         <th>Q1</th> <th>Q2</th> <th>Q3</th> 
@@ -224,6 +239,7 @@
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM SCORE</div></th> 
                         <th><div class="vertical-text">Equiv</div></th>
+                        {{ lab_label_head('m') }}
 
                         <!-- FINAL -->
                         <th>Q1</th> <th>Q2</th> <th>Q3</th> 
@@ -240,6 +256,7 @@
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM SCORE</div></th> 
                         <th><div class="vertical-text">Equiv</div></th>
+                        {{ lab_label_head('f') }}
                     </tr>
 
                     <!-- PERFECT SCORES -->
@@ -267,6 +284,7 @@
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
                         <td><input type="number" name="p_max_e" value="{{ selected_assignment.p_max_exam or 0 }}"></td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
+                        {{ lab_perfect('p') }}
                         <td class="bg-gray-200 dark:bg-slate-600">100</td> <td class="bg-gray-200 dark:bg-slate-600">5.0</td>
 
                         <!-- MIDTERM MAX -->
@@ -290,6 +308,7 @@
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
                         <td><input type="number" name="m_max_e" value="{{ selected_assignment.m_max_exam or 0 }}"></td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
+                        {{ lab_perfect('m') }}
                         <td class="bg-gray-200 dark:bg-slate-600">100</td> <td class="bg-gray-200 dark:bg-slate-600">5.0</td> <td class="bg-gray-200 dark:bg-slate-600">100</td> <td class="bg-gray-200 dark:bg-slate-600">5.0</td>
 
                         <!-- FINAL MAX -->
@@ -313,6 +332,7 @@
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
                         <td><input type="number" name="f_max_e" value="{{ selected_assignment.f_max_exam or 0 }}"></td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
+                        {{ lab_perfect('f') }}
                         <td class="bg-gray-200 dark:bg-slate-600">100</td> <td class="bg-gray-200 dark:bg-slate-600">5.0</td> <td class="bg-gray-200 dark:bg-slate-600">100</td> <td class="bg-gray-200 dark:bg-slate-600">5.0</td> <td class="bg-gray-200 dark:bg-slate-600">1</td>
                     </tr>
                 </thead>
@@ -326,20 +346,20 @@
                     {% set f_max_e_val = selected_assignment.f_max_exam or 0 %}
 
                     <!-- AVE CALCS -->
-                    {% set p_ave_q = ((g.p_quiz_total / selected_assignment.p_total_max_q * 100))|round|int if (g and selected_assignment.p_total_max_q > 0) else 0 %}
-                    {% set p_ave_a = ((g.p_act_total / selected_assignment.p_total_max_a * 100))|round|int if (g and selected_assignment.p_total_max_a > 0) else 0 %}
-                    {% set p_eq_e = (((g.p_exam or 0) / p_max_e_val * 100))|round|int if (g and p_max_e_val > 0) else 0 %}
+                    {% set p_ave_q = ave(g, 'p', 'quiz') %}
+                    {% set p_ave_a = ave(g, 'p', 'activity') %}
+                    {% set p_eq_e = ave(g, 'p', 'exam') %}
 
-                    {% set m_ave_q = ((g.m_quiz_total / selected_assignment.m_total_max_q * 100))|round|int if (g and selected_assignment.m_total_max_q > 0) else 0 %}
-                    {% set m_ave_a = ((g.m_act_total / selected_assignment.m_total_max_a * 100))|round|int if (g and selected_assignment.m_total_max_a > 0) else 0 %}
-                    {% set m_eq_e = (((g.m_exam or 0) / m_max_e_val * 100))|round|int if (g and m_max_e_val > 0) else 0 %}
+                    {% set m_ave_q = ave(g, 'm', 'quiz') %}
+                    {% set m_ave_a = ave(g, 'm', 'activity') %}
+                    {% set m_eq_e = ave(g, 'm', 'exam') %}
 
-                    {% set f_ave_q = ((g.f_quiz_total / selected_assignment.f_total_max_q * 100))|round|int if (g and selected_assignment.f_total_max_q > 0) else 0 %}
-                    {% set f_ave_a = ((g.f_act_total / selected_assignment.f_total_max_a * 100))|round|int if (g and selected_assignment.f_total_max_a > 0) else 0 %}
-                    {% set f_eq_e = (((g.f_exam or 0) / f_max_e_val * 100))|round|int if (g and f_max_e_val > 0) else 0 %}
+                    {% set f_ave_q = ave(g, 'f', 'quiz') %}
+                    {% set f_ave_a = ave(g, 'f', 'activity') %}
+                    {% set f_eq_e = ave(g, 'f', 'exam') %}
                     
 
-                    {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="64" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
+                    {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="{{ 64 + (27 if lab_class else 0) }}" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
                     <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
                         <input type="hidden" name="student_id" value="{{ student.id }}">
                         <td class="sticky-col">{{ student.name }}</td>
@@ -362,6 +382,7 @@
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_a }}</td>
                         <td><input type="number" name="p_exam_{{student.id}}" value="{{ score(g, 'p_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_eq_e }}</td>
+                        {{ lab_cells('p', g, student.id) }}
                         <td class="col-blue">{{ g.prelim_grade|int if g and g.prelim_grade else 0 }}</td>
                         <td class="col-blue">{{ point_of((g.prelim_grade or 0)|int if g else 0) }}</td>
 
@@ -383,6 +404,7 @@
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_a }}</td>
                         <td><input type="number" name="m_exam_{{student.id}}" value="{{ score(g, 'm_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_eq_e }}</td>
+                        {{ lab_cells('m', g, student.id) }}
                         <td class="col-green">{{ g.midterm_grade|int if g and g.midterm_grade else 0 }}</td>
                         <td class="col-green">{{ point_of((g.midterm_grade or 0)|int if g else 0) }}</td>
                         <td class="col-blue">{{ g.midterm_standing|int if g and g.midterm_standing else 0 }}</td>
@@ -406,6 +428,7 @@
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_a }}</td>
                         <td><input type="number" name="f_exam_{{student.id}}" value="{{ score(g, 'f_exam') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_eq_e }}</td>
+                        {{ lab_cells('f', g, student.id) }}
                         <td class="col-blue">{{ g.final_term_grade|int if g and g.final_term_grade else 0 }}</td>
                         <td class="col-blue">{{ point_of((g.final_term_grade or 0)|int if g else 0) }}</td>
                         <td class="col-blue">{{ g.final_grade|int if g and g.final_grade else 0 }}</td>
@@ -419,6 +442,7 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
         </fieldset>
         {% if not locked %}
         <div class="fixed bottom-6 right-6 flex flex-wrap justify-end gap-3 no-print">

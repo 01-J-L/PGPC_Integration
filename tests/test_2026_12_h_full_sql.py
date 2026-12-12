@@ -31,7 +31,8 @@ def test_full_sql_needs_no_migration_and_has_every_table():
         migrated = _schema(DB_NAME)
         for t in ('status_snapshots', 'academic_term_dates', 'grade_terms', 'class_term_settings', 'grading_formulas', 'grade_windows',
                   'grade_extensions', 'class_submissions', 'section_assignment_snapshots', 'grade_edit_audit', 'grading_formula_overrides',
-                  'submission_formula_overrides', 'faculty_duties', 'dean_programs'):
+                  'submission_formula_overrides', 'faculty_duties', 'dean_programs',
+                  'subject_grading_types', 'grade_lab_scores', 'submission_grading_types', 'grade_extra_scores'):
             assert fresh[t] == migrated[t], t
     finally:
         cur = conn.cursor()

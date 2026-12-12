@@ -23,7 +23,7 @@ from sqlalchemy.orm import joinedload
 
 from website import db
 from website.curriculum.service import normalize_code
-from website.grading import formula as F
+from website.grading import formula as F, labs
 from website.models import (AcademicTerm, Applicant, FacultyAssignment, Grade, GradeTerm, ClassTermSetting, Program, RegistrationForm, Section,
                             Subject, TeachingLoad)
 
@@ -99,14 +99,29 @@ def terms_with_records(faculty_id):
 class TermClass:
     """A FacultyAssignment in one term. Reads like the assignment; the perfect scores are the term's own."""
 
-    def __init__(self, assignment, term, maxes=None, saved=False):
+    def __init__(self, assignment, term, maxes=None, saved=False, lab_maxes=None):
         self.assignment, self.term = assignment, term
         self.maxes = maxes if maxes is not None else {f: getattr(assignment, f) or 0 for f in MAX_FIELDS}
+        self.lab_maxes = lab_maxes if lab_maxes is not None else labs.maxes_from(None)
         self.settings_saved = saved
+        self._grading_type = None
+
+    @property
+    def grading_type(self):
+        """'lecture' or 'lab' (website/grading/labs.py)."""
+        if self._grading_type is None:
+            self._grading_type = labs.type_of(self.assignment, self.term)
+        return self._grading_type
+
+    @property
+    def is_lab(self):
+        return self.grading_type == labs.LAB
 
     def __getattr__(self, name):
-        if name in ('maxes', 'assignment'):
+        if name in ('maxes', 'assignment', 'lab_maxes', '_grading_type'):
             raise AttributeError(name)
+        if name in self.__dict__.get('lab_maxes', {}):
+            return self.lab_maxes[name]
         if name in self.maxes:
             return self.maxes[name]
         if name[1:] in ('_total_max_q', '_total_max_a'):
@@ -136,7 +151,8 @@ def wrap(assignments, term):
         for r in ClassTermSetting.query.filter(ClassTermSetting.academic_term_id == term.id,
                                                ClassTermSetting.faculty_assignment_id.in_([a.id for a in assignments])):
             saved[r.faculty_assignment_id] = json.loads(r.max_scores)
-    return [TermClass(a, term, {f: int(saved[a.id].get(f) or 0) for f in MAX_FIELDS} if a.id in saved else None, a.id in saved)
+    return [TermClass(a, term, {f: int(saved[a.id].get(f) or 0) for f in MAX_FIELDS} if a.id in saved else None, a.id in saved,
+                      labs.maxes_from(saved.get(a.id)))
             for a in assignments]
 
 
@@ -338,7 +354,7 @@ def rosters(classes, term, recs=None, current=True):
 
 
 def has_score(grade):
-    return grade is not None and any((getattr(grade, f) or 0) > 0 for f in SCORE_FIELDS)
+    return grade is not None and (any((getattr(grade, f) or 0) > 0 for f in SCORE_FIELDS) or labs.has_score(grade))
 
 
 # ---------------------------------------------------------------------------
@@ -376,24 +392,31 @@ def reload_maxes(cls):
     if row is None:
         db.session.refresh(cls.assignment, attribute_names=MAX_FIELDS, with_for_update=True)
         cls.maxes = {f: getattr(cls.assignment, f) or 0 for f in MAX_FIELDS}
+        cls.lab_maxes = labs.maxes_from(None)
     else:
         saved = json.loads(row.max_scores)
         cls.maxes = {f: int(saved.get(f) or 0) for f in MAX_FIELDS}
+        cls.lab_maxes = labs.maxes_from(saved)
     cls.settings_saved = row is not None
 
 
-def save_maxes(cls, maxes, actor_name):
+def save_maxes(cls, maxes, actor_name, lab_maxes=None):
     """The term's perfect scores; the assignment row keeps the latest values too (it is the starting point of the
-    next term, and what the previous version of the program reads)."""
-    cls.maxes = dict(maxes)
-    for f, v in maxes.items():
+    next term, and what the previous version of the program reads). The lab perfect scores live in the term settings only."""
+    cls.maxes = {f: maxes[f] for f in MAX_FIELDS if f in maxes}
+    if lab_maxes is not None:
+        cls.lab_maxes = dict(cls.lab_maxes, **lab_maxes)
+    for f, v in cls.maxes.items():
         setattr(cls.assignment, f, v)
     if tied() and has_id(cls.term):
         row = db.session.get(ClassTermSetting, (cls.assignment.id, cls.term.id))
         if row is None:
             row = ClassTermSetting(faculty_assignment_id=cls.assignment.id, academic_term_id=cls.term.id, max_scores='{}')
             db.session.add(row)
-        row.max_scores, row.updated_by, row.updated_at = json.dumps(maxes), actor_name, datetime.now()
+        stored = dict(cls.maxes)
+        if lab_maxes is not None or any(json.loads(row.max_scores or '{}').get(f) is not None for f in labs.ALL_MAX_FIELDS):
+            stored.update(cls.lab_maxes)
+        row.max_scores, row.updated_by, row.updated_at = json.dumps(stored), actor_name, datetime.now()
         cls.settings_saved = True
 
 
@@ -442,6 +465,8 @@ def parse_maxes(form):
 
 
 def recalc(cls, grades, version):
+    if F.is_sheet(version.definition) or (F.has_lab(version.definition) and cls.is_lab):   # the 6th Finals activity / lab scores
+        labs.load(grades)
     return sum(1 for g in grades if F.apply(version.definition, cls, g))
 
 

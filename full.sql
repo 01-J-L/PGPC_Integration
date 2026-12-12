@@ -2213,6 +2213,51 @@ CREATE TABLE IF NOT EXISTS `dean_programs` (
   CONSTRAINT `dean_programs_ibfk_2` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Lecture / Laboratory grading sheets (0044): the sheet of a curriculum subject, the lab scores of a class-record row,
+-- and the sheet a class was submitted with
+CREATE TABLE IF NOT EXISTS `subject_grading_types` (
+  `curriculum_subject_id` int NOT NULL,
+  `grading_type` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'lecture',
+  `updated_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`curriculum_subject_id`),
+  CONSTRAINT `subject_grading_types_ibfk_1` FOREIGN KEY (`curriculum_subject_id`) REFERENCES `curriculum_subjects` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `ck_subject_grading_type` CHECK ((`grading_type` in ('lecture','lab')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `grade_lab_scores` (
+  `grade_id` int NOT NULL,
+  `p_lab1` float DEFAULT NULL,
+  `p_lab2` float DEFAULT NULL,
+  `p_lab3` float DEFAULT NULL,
+  `p_prac` float DEFAULT NULL,
+  `m_lab1` float DEFAULT NULL,
+  `m_lab2` float DEFAULT NULL,
+  `m_lab3` float DEFAULT NULL,
+  `m_prac` float DEFAULT NULL,
+  `f_lab1` float DEFAULT NULL,
+  `f_lab2` float DEFAULT NULL,
+  `f_lab3` float DEFAULT NULL,
+  `f_prac` float DEFAULT NULL,
+  PRIMARY KEY (`grade_id`),
+  CONSTRAINT `grade_lab_scores_ibfk_1` FOREIGN KEY (`grade_id`) REFERENCES `grades` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `submission_grading_types` (
+  `class_submission_id` int NOT NULL,
+  `grading_type` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`class_submission_id`),
+  CONSTRAINT `submission_grading_types_ibfk_1` FOREIGN KEY (`class_submission_id`) REFERENCES `class_submissions` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- the 6th Finals activity of the school's Lecture grading sheet (0045)
+CREATE TABLE IF NOT EXISTS `grade_extra_scores` (
+  `grade_id` int NOT NULL,
+  `f_act6` float DEFAULT NULL,
+  PRIMARY KEY (`grade_id`),
+  CONSTRAINT `grade_extra_scores_ibfk_1` FOREIGN KEY (`grade_id`) REFERENCES `grades` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2265,7 +2310,9 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0040_grading_formula_overrides', 'built into full.sql', NOW()),
   ('0041_faculty_duties', 'built into full.sql', NOW()),
   ('0042_dean_programs', 'built into full.sql', NOW()),
-  ('0043_program_codes', 'built into full.sql', NOW());
+  ('0043_program_codes', 'built into full.sql', NOW()),
+  ('0044_lab_grading', 'built into full.sql', NOW()),
+  ('0045_grade_extra_scores', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 

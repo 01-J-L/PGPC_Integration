@@ -16,7 +16,7 @@ from website import db
 from website.faculty import permissions
 from website.faculty.accounts import actor_from
 from website.faculty.main.routes import grading_faculty_id, main
-from website.grading import admin_edit as E, classes as C, formula as F, sheet as S, windows as W
+from website.grading import admin_edit as E, classes as C, formula as F, labs as L, school_sheet as X, sheet as S, windows as W
 from website.models import AcademicTerm, FacultyAssignment, User
 
 BUSY = 'Another change to this class was being saved at the same moment. Nothing was saved; please try again.'
@@ -134,7 +134,59 @@ def grading_grade_management():
         locked=past or submitted, use_window=use_window, may=may, left=W.time_left(may['until'], at) if may['ok'] else None,
         old_terms=[t for t in C.terms_with_records(grading_faculty_id()) if not C.has_id(term) or past or t.id != term.id],
         rank=S.ranks(recs, students), unlinked=unlinked, score=_score_text, point_of=lambda s: '%.2f' % F.grade_point(version.definition, s),
-        pct=lambda period, part: F.percent_label(version.definition['components'][period][part]))
+        pct=lambda period, part: F.percent_label(version.definition['components'][period][part]),
+        lab_class=bool(cls is not None and F.has_lab(version.definition) and cls.is_lab), lab_pct=_lab_pct(version.definition),
+        ave=_ave(cls, version.definition), labv=_lab_view(cls, version.definition, recs), lab_score=_lab_score_text,
+        school=X.screen(version.definition, cls, students, recs) if cls is not None and F.is_sheet(version.definition) else None)
+
+
+PERIOD_OF = {'p': 'prelim', 'm': 'midterm', 'f': 'finals'}
+
+
+def _ave(cls, definition):
+    """The AVE / Equiv cell of a part: the percentage, transmuted when the version does (the "Equiv" of the grading sheet).
+    Rounded for display only, as the cells always were; the grade is calculated from the unrounded value."""
+    def ave(g, t, part):
+        if g is None or cls is None:
+            return 0
+        total, perfect = {'quiz': (getattr(g, t + '_quiz_total'), getattr(cls, t + '_total_max_q')),
+                          'activity': (getattr(g, t + '_act_total'), getattr(cls, t + '_total_max_a')),
+                          'exam': (getattr(g, t + '_exam') or 0, getattr(cls, t + '_max_exam'))}[part]
+        if not perfect:
+            return 0
+        return int(round(F.transmuted(definition, part, F.equivalent(total, perfect))))
+    return ave
+
+
+def _lab_pct(definition):
+    lab = (definition.get('lab') or {})
+    return lambda period, part: F.percent_label((lab.get('components') or {}).get(period, {}).get(part, 0)) if part != 'mix' else lab.get('mix', {})
+
+
+def _lab_view(cls, definition, recs):
+    """Lab cells of one row and period: lab exercise total, its Equiv, the practical's Equiv, the LAB and LECTURE grade."""
+    if cls is None or F.is_sheet(definition) or not (F.has_lab(definition) and cls.is_lab):
+        return lambda g, t: {}
+    L.load(recs.values())
+
+    def view(g, t):
+        if g is None:
+            return {}
+        scores = L.scores_of(g)
+        total = sum(scores.get('%s_lab%d' % (t, i)) or 0 for i in (1, 2, 3))
+        labs_max = sum(L.max_of(cls, '%s_max_lab%d' % (t, i)) for i in (1, 2, 3))
+        part = F.parts_of(cls, g, True)[PERIOD_OF[t]]
+        detail = F.period_detail(definition, PERIOD_OF[t], part, lab=True)
+        return {'total': total, 'max': labs_max,
+                'equiv': int(round(F.transmuted(definition, 'labex', part[4]))) if labs_max else 0,
+                'prac_equiv': int(round(F.transmuted(definition, 'practical', part[5]))) if L.max_of(cls, t + '_max_prac') else 0,
+                'lab': detail['lab'], 'lecture': detail['lecture']}
+    return view
+
+
+def _lab_score_text(grade, field):
+    value = L.scores_of(grade).get(field) if grade is not None else None
+    return '' if value is None else '%g' % value
 
 
 def _score_text(grade, field):
@@ -156,17 +208,48 @@ def _save_scores():
         recs = C.records([cls], cls.term, lock=True)[cls.key]
         maxes = C.parse_maxes(request.form)
         errors = []
-        C.save_maxes(cls, maxes, current_user.full_name)
         version = W.version_of(cls)
+        lab = F.has_lab(version.definition) and cls.is_lab
+        sheet = X.kind_of(lab) if F.is_sheet(version.definition) else None       # the school sheet's columns only
+        if sheet:
+            fields = X.score_fields(sheet)
+            shown = {C.MAX_OF[f] for f in fields if f in C.MAX_OF}
+            maxes = {m: (v if m in shown else cls.maxes.get(m) or 0) for m, v in maxes.items()}   # the others are kept
+            lab_maxes = L.parse_maxes(request.form, cls, [L.ALL_MAX_OF[f] for f in fields if f in L.ALL_MAX_OF])
+        else:
+            fields = C.SCORE_FIELDS
+            lab_maxes = L.parse_maxes(request.form, cls, L.LAB_MAX_FIELDS) if lab else None
+        C.save_maxes(cls, maxes, current_user.full_name, lab_maxes)
+        if lab or sheet:
+            L.load(recs.values())
         posted = {_int(x) for x in request.form.getlist('student_id')}
         mine = sorted(posted & set(names))                   # an id that is not in the class list is ignored
         C.ensure_rows(cls, mine, recs)
         for sid in mine:
             g = recs[sid]
-            for field in C.SCORE_FIELDS:
-                blank, value = C.parse_score(request.form.get('%s_%d' % (field, sid)), maxes[C.MAX_OF[field]],
-                                             '%s — %s' % (names[sid], C.field_label(field)), errors)
-                setattr(g, field, None if blank else value)
+            outside = {}
+            for field in fields:
+                own = field in L.ALL_MAX_OF
+                blank, value = C.parse_score(request.form.get('%s_%d' % (field, sid)),
+                                             cls.lab_maxes[L.ALL_MAX_OF[field]] if own else maxes[C.MAX_OF[field]],
+                                             '%s — %s' % (names[sid], (L.field_label if own else C.field_label)(field)), errors)
+                if own:
+                    outside[field] = None if blank else value
+                else:
+                    setattr(g, field, None if blank else value)
+            if sheet:
+                if any(v is not None for f, v in outside.items() if f in L.EXTRA_FIELDS) and not L.extras_ready():
+                    errors.append('The Finals Book Review / 6th activity needs database migration 0045 first. Ask the administrator.')
+                if not errors:
+                    L.set_scores(g, outside)
+            elif lab:
+                values = {}
+                for field in L.LAB_FIELDS:
+                    blank, value = C.parse_score(request.form.get('%s_%d' % (field, sid)), cls.lab_maxes[L.LAB_MAX_OF[field]],
+                                                 '%s — %s' % (names[sid], L.field_label(field)), errors)
+                    values[field] = None if blank else value
+                if not errors:
+                    L.set_scores(g, values)
             if not errors:
                 F.apply(version.definition, cls, g)
         if errors:
@@ -236,12 +319,16 @@ for _term_key, _label in (('p', 'PRELIM'), ('m', 'MIDTERM'), ('f', 'FINALS')):
     GRADING_COLUMN_SPECS.append((f'{_label} RECITATION', f'{_term_key}_recit'))
     GRADING_COLUMN_SPECS += [(f'{_label} ACTIVITY {_i}', f'{_term_key}_act{_i}') for _i in range(1, 6)]
     GRADING_COLUMN_SPECS.append((f'{_label} EXAM', f'{_term_key}_exam'))
+LAB_COLUMN_SPECS = []                                    # 2026-12: the Laboratory sheet, read only for a Laboratory class
+for _term_key, _label in (('p', 'PRELIM'), ('m', 'MIDTERM'), ('f', 'FINALS')):
+    LAB_COLUMN_SPECS += [(f'{_label} LAB EXERCISE {_i}', f'{_term_key}_lab{_i}') for _i in (1, 2, 3)]
+    LAB_COLUMN_SPECS.append((f'{_label} PRACTICAL EXAM', f'{_term_key}_prac'))
 
 
-def _grading_header_map(ws, header_row):
+def _grading_header_map(ws, header_row, lab=False):
     """Build {column_index: grade_field} from a header row, plus id/name columns."""
     mapping, id_col, name_col = {}, None, None
-    specs = dict(GRADING_COLUMN_SPECS)
+    specs = dict(GRADING_COLUMN_SPECS + (LAB_COLUMN_SPECS if lab else []))
     for cell in ws[header_row]:
         label = str(cell.value or '').strip().upper()
         if label in ('STUDENT ID', 'ID', 'STUDENT NO', 'STUDENT NUMBER'):
@@ -263,7 +350,10 @@ def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
     ws['A3'] = f"Section: {cls.section.program.program_code if cls.section.program else ''} {cls.section.name}" + (
         f'   Term: {cls.term.semester} {cls.term.year_name}' if cls.term is not None else '')
 
-    headers = ['STUDENT ID', 'STUDENT NAME'] + [h for h, _ in GRADING_COLUMN_SPECS]
+    specs = GRADING_COLUMN_SPECS + (LAB_COLUMN_SPECS if S.is_lab_sheet(cls, W.version_of(cls, W.submission(cls)).definition) else [])
+    if len(specs) > len(GRADING_COLUMN_SPECS):
+        L.load(grades_dict.values())
+    headers = ['STUDENT ID', 'STUDENT NAME'] + [h for h, _ in specs]
     thin = Side(style='thin', color='B0B0B0')
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     header_fill = PatternFill('solid', fgColor='DBEAFE')
@@ -283,14 +373,15 @@ def _grading_write_sheet(ws, cls, students, grades_dict, include_scores):
         g = grades_dict.get(student.applicant_id)
         ws.cell(row=row, column=1, value=student.old_student_id or '').border = border
         ws.cell(row=row, column=2, value=student.name).border = border
-        for col, (_, field) in enumerate(GRADING_COLUMN_SPECS, start=3):
-            raw = getattr(g, field, None) if include_scores and g is not None else None
+        for col, (_, field) in enumerate(specs, start=3):
+            raw = ((L.scores_of(g).get(field) if field in L.LAB_MAX_OF else getattr(g, field, None))
+                   if include_scores and g is not None else None)
             cell = ws.cell(row=row, column=col, value='' if raw is None else raw)
             cell.alignment = Alignment(horizontal='center')
             cell.border = border
     ws.column_dimensions['A'].width = 16
     ws.column_dimensions['B'].width = 34
-    for col in range(3, 3 + len(GRADING_COLUMN_SPECS)):
+    for col in range(3, 3 + len(specs)):
         ws.column_dimensions[ws.cell(row=header_row, column=col).column_letter].width = 13
     ws.row_dimensions[header_row].height = 34
     ws.freeze_panes = ws.cell(row=header_row + 1, column=3)
@@ -304,10 +395,15 @@ def _send_sheet(assignment_id, include_scores, prefix):
     if cls is None:
         return _back()
     students, recs = _open_class(cls, past)
-    wb = Workbook()
-    if feature_flags.enabled(S.FLAG):
-        S.write(wb, cls, students, recs, W.version_of(cls, W.submission(cls)), include_scores)
+    version = W.version_of(cls, W.submission(cls))
+    if F.is_sheet(version.definition):
+        # the school's own grading sheet (Lecture only / with Laboratory), filled in
+        wb = X.write(cls, students, recs, version, include_scores, teacher_name=_teacher_name(cls))
+    elif feature_flags.enabled(S.FLAG):
+        wb = Workbook()
+        S.write(wb, cls, students, recs, version, include_scores)
     else:
+        wb = Workbook()
         wb.active.title = 'Grades'
         _grading_write_sheet(wb.active, cls, students, recs, include_scores)
     output = io.BytesIO()
@@ -316,6 +412,11 @@ def _send_sheet(assignment_id, include_scores, prefix):
     return send_file(output, as_attachment=True,
                      download_name=f'{prefix}_{cls.subject.subject_code}_{cls.section.name}.xlsx'.replace(' ', ''),
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+def _teacher_name(cls):
+    teacher = db.session.get(User, cls.key[0]) if cls.key[0] else None
+    return (teacher.full_name if teacher is not None else '') or ''
 
 
 @main.route("/grades/grade_management/export/<int:assignment_id>")
@@ -367,6 +468,13 @@ def grading_import_grades(assignment_id):
     except S.SheetError as e:
         flash(str(e), 'danger')
         return _back(cls)
+    sheet_layout = F.is_sheet(W.version_of(cls).definition)
+    if sheet_layout or X.is_school_file(wb):
+        if not (sheet_layout and X.is_school_file(wb)):
+            flash('This file is not the grading sheet this class uses now (%s). Nothing was imported. Download a fresh template.'
+                  % ('the school grading sheet' if sheet_layout else 'the system class record'), 'danger')
+            return _back(cls)
+        return _import_school_sheet(cls, wb, ws.parent)
     check = {'status': S.OK, 'meta': S.read_meta(wb) or None}
     if check['meta'] and (check['meta']['faculty'], check['meta']['subject'], check['meta']['section']) != cls.key:
         check['meta'] = None
@@ -378,7 +486,13 @@ def grading_import_grades(assignment_id):
     if header_row is None:
         flash('No header row found. Please use the downloaded template file.', 'danger')
         return _back(cls)
-    id_col, name_col, col_fields = _grading_header_map(ws, header_row)
+    lab = S.is_lab_sheet(cls, W.version_of(cls).definition)
+    id_col, name_col, col_fields = _grading_header_map(ws, header_row, lab)
+    has_lab_cols = bool(_grading_header_map(ws, header_row, True)[2].keys() - col_fields.keys()) if not lab else False
+    if lab != bool(set(col_fields.values()) & set(L.LAB_FIELDS)) and (lab or has_lab_cols):
+        flash('This file is the %s sheet, but this class uses the %s sheet. Nothing was imported. Download a fresh template.' % (
+            ('Lecture', 'Laboratory') if lab else ('Laboratory', 'Lecture')), 'danger')
+        return _back(cls)
 
     students = _open_class(cls)[0]
     by_id = {s.old_student_id: s for s in students if s.old_student_id}
@@ -396,8 +510,14 @@ def grading_import_grades(assignment_id):
         C.reload_maxes(cls)
         version = W.version_of(cls)
         new_maxes = S.changed_maxes(ws, check['meta'], cls)
+        if lab:
+            L.load(recs.values())
         if new_maxes is not None or not cls.settings_saved:
-            C.save_maxes(cls, new_maxes or cls.maxes, current_user.full_name)
+            all_maxes = new_maxes or dict(cls.maxes, **cls.lab_maxes)
+            C.save_maxes(cls, {f: all_maxes[f] for f in C.MAX_FIELDS}, current_user.full_name,
+                         {f: all_maxes[f] for f in L.LAB_MAX_FIELDS} if lab else None)
+        perfect = lambda field: (cls.lab_maxes[L.LAB_MAX_OF[field]] if field in L.LAB_MAX_OF else cls.maxes[C.MAX_OF[field]])
+        label_of = lambda field: L.field_label(field) if field in L.LAB_MAX_OF else C.field_label(field)
         for row in ws.iter_rows(min_row=header_row + 1, max_row=min(ws.max_row, header_row + S.MAX_ROWS)):
             value = lambda col: row[col - 1].value if col and col <= len(row) else None
             id_str = '' if value(id_col) is None else str(value(id_col)).strip()
@@ -421,19 +541,27 @@ def grading_import_grades(assignment_id):
             scores = {}
             for col, field in col_fields.items():
                 bad = []
-                blank, v = C.parse_score(value(col), cls.maxes[C.MAX_OF[field]], f'{names[sid]} — {C.field_label(field)}', bad)
+                blank, v = C.parse_score(value(col), perfect(field), f'{names[sid]} — {label_of(field)}', bad)
                 errors += bad
                 if not blank and not bad:
                     scores[field] = v
             if scores:
                 g = C.row_for(cls, sid, recs)
+                lab_scores = {f: v for f, v in scores.items() if f in L.LAB_MAX_OF}
                 for field, v in scores.items():
-                    setattr(g, field, v)
+                    if field not in lab_scores:
+                        setattr(g, field, v)
+                if lab_scores:
+                    L.set_scores(g, dict(L.scores_of(g), **lab_scores))
                 F.apply(version.definition, cls, g)
                 updated += 1
         if new_maxes is not None:
             over = ['%s — %s: %g exceeds max %g.' % (names.get(sid, 'A student'), C.field_label(f), getattr(g, f), new_maxes[m])
                     for sid, g in recs.items() for f, m in C.MAX_OF.items() if new_maxes[m] and (getattr(g, f) or 0) > new_maxes[m]]
+            if lab:
+                over += ['%s — %s: %g exceeds max %g.' % (names.get(sid, 'A student'), L.field_label(f), L.scores_of(g)[f], new_maxes[m])
+                         for sid, g in recs.items() for f, m in L.LAB_MAX_OF.items()
+                         if new_maxes[m] and (L.scores_of(g).get(f) or 0) > new_maxes[m]]
             if over:
                 raise C.ClassError('The perfect scores in the file are lower than scores already saved. Nothing was imported. ' + ' '.join(over[:10]))
             C.recalc(cls, recs.values(), version)
@@ -451,6 +579,133 @@ def grading_import_grades(assignment_id):
         return _back(cls)
     if updated or new_maxes is not None:
         flash(f'Successfully imported grades for {updated} student(s).' + (' The perfect scores were updated.' if new_maxes is not None else ''), 'success')
+    elif errors:
+        flash('No grades were imported. Please correct the file and try again.', 'warning')
+    else:
+        flash('No grade values were found in the uploaded file.', 'warning')
+    if skipped:
+        flash(f'{skipped} row(s) did not match a student in this class.', 'warning')
+    for msg in errors[:10]:
+        flash(msg, 'warning' if updated else 'danger')
+    if len(errors) > 10:
+        flash(f'...and {len(errors) - 10} more issues.', 'warning')
+    return _back(cls)
+
+
+def _whole(raw, label, bad):
+    try:
+        v = float(raw) if raw not in (None, '') else 0
+        if v != int(v) or not 0 <= v <= 1000:
+            raise ValueError
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        bad.append('%s perfect score: "%s" is not a whole number from 0 to 1000.' % (label, str(raw)[:20]))
+        return None
+
+
+def _import_school_sheet(cls, wb, wb_values):
+    """Import the school grading sheet (GRADING SHEET tab): perfect scores of row 8 (the Lecture exam: its "points" cell),
+    names in column B, scores in the columns of the sheet. A file the system made says which student each row is."""
+    from website import feature_flags
+    version = W.version_of(cls)
+    ws_f, ws_v = wb[X.SHEET_NAME], wb_values[X.SHEET_NAME]
+    check = X.inspect(ws_f, wb, cls, version)
+    if check['block'] or feature_flags.enabled(S.CHECK_FLAG):
+        if not _accept_file(cls, check):
+            return _back(cls)
+    kind, meta = check['kind'], check['meta']
+    if meta and (meta.get('faculty'), meta.get('subject'), meta.get('section')) != cls.key:
+        meta = None
+    perfect_raw, rows = X.read(ws_v, kind, meta)
+    students = _open_class(cls)[0]
+    names = {s.applicant_id: s.name for s in students}
+    by_name = {}
+    for s in students:
+        for key in ((s.name or '').strip().upper(), f"{(s.last_name or '').strip().upper()}, {(s.first_name or '').strip().upper()}"):
+            by_name[key] = None if key in by_name and by_name[key] is not s else s
+    planned = {r: next((s for s in students if s.applicant_id == who), None) for r, who in (meta or {}).get('plan', {}).get('rows', [])}
+    errors, updated, skipped, touched = [], 0, 0, set()
+    label = lambda f: L.field_label(f) if f in L.ALL_MAX_OF else C.field_label(f)
+    try:
+        db.session.rollback()
+        W.check_editable(cls)
+        recs = C.records([cls], cls.term, lock=True)[cls.key]
+        C.reload_maxes(cls)
+        L.load(recs.values())
+        bad, new = [], {}
+        for f, raw in perfect_raw.items():
+            v = _whole(raw, label(f), bad)
+            if v is not None:
+                new[f] = v
+        if bad:
+            raise C.ClassError(' '.join(bad[:5]))
+        if meta:      # a file of the system: only a perfect score changed in the file counts (an old file brings none back)
+            new = {f: v for f, v in new.items() if v != meta['maxes'].get(f)}
+        now = lambda f: L.max_of(cls, L.ALL_MAX_OF[f]) if f in L.ALL_MAX_OF else (cls.maxes.get(C.MAX_OF[f]) or 0)
+        new = {f: v for f, v in new.items() if v != now(f)}
+        if new or not cls.settings_saved:
+            maxes = dict(cls.maxes, **{C.MAX_OF[f]: v for f, v in new.items() if f in C.MAX_OF})
+            own = dict(cls.lab_maxes, **{L.ALL_MAX_OF[f]: v for f, v in new.items() if f in L.ALL_MAX_OF})
+            C.save_maxes(cls, {m: maxes.get(m) or 0 for m in C.MAX_FIELDS}, current_user.full_name, own)
+        for r, name, values in rows:
+            student = planned.get(r)
+            if student is not None and (student.name or '').strip().upper() != name.upper():
+                student = None
+            if student is None and name:
+                student = by_name.get(name.upper())
+            if student is None:
+                skipped += 1
+                errors.append(f"'{name or 'Row %d' % r}' is not in this class list — skipped.")
+                continue
+            sid = student.applicant_id
+            if sid in touched:
+                continue
+            touched.add(sid)
+            scores = {}
+            for f, raw in values.items():
+                problems = []
+                blank, v = C.parse_score(raw, now(f), f'{names[sid]} — {label(f)}', problems)
+                errors += problems
+                if not blank and not problems:
+                    scores[f] = v
+            if scores:
+                g = C.row_for(cls, sid, recs)
+                outside = {f: v for f, v in scores.items() if f in L.ALL_MAX_OF}
+                for f, v in scores.items():
+                    if f not in outside:
+                        setattr(g, f, v)
+                if outside:
+                    if any(f in L.EXTRA_FIELDS for f in outside) and not L.extras_ready():
+                        raise C.ClassError('The Finals Book Review / 6th activity needs database migration 0045 first. '
+                                           'Ask the administrator. Nothing was imported.')
+                    L.set_scores(g, dict(L.scores_of(g), **outside))
+                F.apply(version.definition, cls, g)
+                updated += 1
+        if new:
+            over = []
+            for sid, g in recs.items():
+                for f in X.score_fields(kind):
+                    v = (L.scores_of(g).get(f) if f in L.ALL_MAX_OF else getattr(g, f)) or 0
+                    if f in new and new[f] and v > new[f]:
+                        over.append('%s — %s: %g exceeds max %g.' % (names.get(sid, 'A student'), label(f), v, new[f]))
+            if over:
+                raise C.ClassError('The perfect scores in the file are lower than scores already saved. Nothing was imported. '
+                                   + ' '.join(over[:10]))
+            C.recalc(cls, recs.values(), version)
+        if not updated and not new:
+            db.session.rollback()
+        else:
+            db.session.commit()
+    except (C.ClassError, W.WindowError) as e:
+        db.session.rollback()
+        flash(str(e), 'danger')
+        return _back(cls)
+    except (IntegrityError, OperationalError):
+        db.session.rollback()
+        flash(BUSY, 'danger')
+        return _back(cls)
+    if updated or new:
+        flash(f'Successfully imported grades for {updated} student(s).' + (' The perfect scores were updated.' if new else ''), 'success')
     elif errors:
         flash('No grades were imported. Please correct the file and try again.', 'warning')
     else:
@@ -658,6 +913,7 @@ def grading_formula():
     return render_template('grading/admin/formula.html', title='Grading Formula', current=current, F=F, term=term,
                            versions=F.overrides().get(teacher.id, []) if teacher is not None and (manage or current.override_id) else F.versions(),
                            teacher=teacher, people=people, with_own=with_own, manage=manage,
+                           lab_subjects=L.lab_subject_count() if not F.has_lab(current.definition) else 0,
                            starts=starts, can_edit=permissions.can('formula.manage') and feature_flags.enabled('h8_grading_formula')
                            and migration_applied('0036_grading_formulas') and C.tied())
 
@@ -696,12 +952,14 @@ def grading_formula_preview():
     except (F.FormulaError, W.WindowError) as e:
         return jsonify({'ok': False, 'errors': getattr(e, 'messages', [str(e)])})
     ex = []
-    for k in ('quiz', 'recitation', 'activity', 'exam'):
+    for k in ('quiz', 'recitation', 'activity', 'exam', 'labex', 'practical'):
         try:
             ex.append(min(100.0, max(0.0, float(request.form.get('ex_' + k) or 0))))
         except ValueError:
             ex.append(0.0)
-    out = {'ok': True, 'example': F.compute(definition, {k: tuple(ex) for k in ('prelim', 'midterm', 'finals')})}
+    out = {'ok': True, 'example': F.compute(definition, {k: tuple(ex[:4]) for k in ('prelim', 'midterm', 'finals')})}
+    if F.has_lab(definition):
+        out['lab_example'] = F.compute(definition, {k: tuple(ex) for k in ('prelim', 'midterm', 'finals')}, lab=True)
     if request.args.get('impact') == '1':
         term = C.current_term()
         from website.terms import order_key

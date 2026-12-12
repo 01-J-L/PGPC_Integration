@@ -110,10 +110,13 @@ def version_detail(version_id):
     log = (CurriculumAuditLog.query.filter_by(curriculum_version_id=v.id)
            .order_by(CurriculumAuditLog.id.desc()).limit(50).all())
     edit_id = request.args.get('edit', type=int)
+    from website.grading import labs
     return render_template('curriculum/version_detail.html', v=v, terms=terms, all_subjects=all_subjects,
                            summary=service.version_summary(v), lock_reason=service.lock_reason(v),
                            report=service.completeness(v), log=log, edit_id=edit_id,
-                           semesters=SEMESTER_LABELS, years=YEAR_LABELS, active_page='curriculum')
+                           semesters=SEMESTER_LABELS, years=YEAR_LABELS, active_page='curriculum',
+                           grading_types=labs.subject_types([s.id for s in all_subjects]) if labs.ready() else None,
+                           can_set_grading=_may_set_grading())
 
 
 @curriculum.route('/versions/<int:version_id>/update', methods=['POST'])
@@ -159,6 +162,45 @@ def update_subject(subject_id):
     except CurriculumError as e:
         _fail(e)
         return redirect(url_for('curriculum.version_detail', version_id=version_id, edit=subject_id) + f'#subject-{subject_id}')
+
+
+GRADING_ROLES = ('admin',)                 # 2026-12: the Lecture / Laboratory sheet of a subject is the administrator's
+
+
+def _may_set_grading():
+    return session.get('user_role') in GRADING_ROLES or bool(session.get('is_superadmin'))
+
+
+@curriculum.route('/subjects/<int:subject_id>/grading-type', methods=['POST'])
+@registrar_required
+def set_grading_type(subject_id):
+    """2026-12: Lecture only, or with Laboratory (the LAB grading sheet). Allowed in an active curriculum too: it changes no
+    subject of the plan of study, only how its classes are graded. Draft classes of the current term are recalculated;
+    submitted classes keep the sheet they were submitted with."""
+    from website.grading import labs
+    s = db.session.get(CurriculumSubject, subject_id) or abort(404)
+    back = redirect(url_for('curriculum.version_detail', version_id=s.curriculum_version_id) + f'#subject-{subject_id}')
+    if not _may_set_grading():
+        flash('Only an administrator can choose the grading sheet of a subject.', 'danger')
+        return back
+    kind = request.form.get('grading_type')
+    try:
+        before, after = labs.set_subject_type(subject_id, kind, session.get('user_name'))
+        if before == after:
+            db.session.rollback()
+            flash('Nothing changed.', 'info')
+            return back
+        db.session.flush()
+        changed = labs.recalc_subject(s)
+        service.audit(s.curriculum_version_id, 'subject', s.id, 'grading_type',
+                      {'subject_code': s.subject_code, 'before': before, 'after': after, 'drafts_recalculated': changed}, _actor())
+        db.session.commit()
+        flash('%s now uses the %s sheet. %d draft record(s) were recalculated; submitted grades were not touched.'
+              % (s.subject_code, labs.label(after), changed), 'success')
+    except ValueError as e:
+        db.session.rollback()
+        flash(str(e), 'danger')
+    return back
 
 
 @curriculum.route('/subjects/<int:subject_id>/delete', methods=['POST'])
