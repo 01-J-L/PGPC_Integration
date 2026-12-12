@@ -479,6 +479,51 @@ class Offerings:
     def teachers(self, code_key, section_id):
         return ', '.join(sorted({l.teacher.full_name for l in self.loads(code_key, section_id) if l.teacher is not None}))
 
+    # --- same subject, not only the same code -----------------------------------------------------
+    # The curricula reuse codes for different subjects ("CS 324" Graphics in one BSCS curriculum, "CS324"
+    # Programming Languages in another). A class of another section or program is refused for a student's subject
+    # only when it is POSITIVELY another subject: its title is the title of a different curriculum subject with
+    # that code. The class's title: the subject of its scheduled curriculum (teaching_load_terms.curriculum_version_id),
+    # else the description typed on the class. An unknown, abbreviated or code-only title: the code decides.
+    def _subject_titles(self):
+        if hasattr(self, '_titles'):
+            return self._titles
+        from sqlalchemy import bindparam
+        loads = [l for secs in self.by_key.values() for ls in secs.values() for l in ls]
+        self._titles, self._curriculum_titles = {}, {}
+        if not loads:
+            return self._titles
+        for k, d in db.session.execute(text("SELECT code_key, description FROM curriculum_subjects WHERE code_key IN :k")
+                                       .bindparams(bindparam('k', expanding=True)), {'k': list(self.by_key)}).fetchall():
+            if subject_title_key(d):
+                self._curriculum_titles.setdefault(k, set()).add(subject_title_key(d))
+        versions = dict(db.session.execute(text(
+            "SELECT teaching_load_id, curriculum_version_id FROM teaching_load_terms WHERE curriculum_version_id IS NOT NULL "
+            "AND teaching_load_id IN :ids").bindparams(bindparam('ids', expanding=True)), {'ids': [l.id for l in loads]}).fetchall())
+        names = {}
+        if versions:
+            for v, k, d in db.session.execute(text(
+                    "SELECT curriculum_version_id, code_key, description FROM curriculum_subjects WHERE curriculum_version_id IN :v")
+                    .bindparams(bindparam('v', expanding=True)), {'v': list(set(versions.values()))}).fetchall():
+                names.setdefault((v, k), d)
+        for l in loads:
+            key = normalize_code(l.course_code)
+            self._titles[l.id] = subject_title_key(names.get((versions.get(l.id), key)) or l.course_description)
+        return self._titles
+
+    def same_subject(self, cs, section_id):
+        titles = self._subject_titles()
+        mine = subject_title_key(cs.description)
+        others = self._curriculum_titles.get(cs.code_key, set()) - {mine}
+        seen = {titles.get(l.id) for l in self.loads(cs.code_key, section_id)}
+        # refused only when every class of that section is a known OTHER subject of this code
+        return not (seen and all(t in others for t in seen))
+
+    def offered_for(self, cs):
+        """is_offered() for one curriculum subject: a class with its code that is also the same subject."""
+        return any((self.sections[sid].is_active or not self.any_program) and self.same_subject(cs, sid)
+                   for sid in self.by_key.get(cs.code_key, {}))
+
 
 def find_conflicts(lines, offerings):
     """[(code_a, code_b, day)] for lines whose assigned sections meet at the same time."""
@@ -507,9 +552,15 @@ def _section_usage(term_id, section_id, code_key, exclude_form_id=None):
     return db.session.execute(text(q), params).scalar() or 0
 
 
+def subject_title_key(title):
+    """'Graphics and Visual Computing' == 'graphics & visual  computing.': letters and digits only, any case."""
+    return ' '.join(re.sub(r'[^0-9a-z]+', ' ', (title or '').lower().replace('&', ' and ')).split()) or None
+
+
 def valid_sections(ctx, offerings, cs):
-    """Sections a curriculum subject can be taken in this term."""
-    offered = offerings.sections_for(cs.code_key)
+    """Sections a curriculum subject can be taken in this term: any section of any program whose class has the
+    same code AND is the same subject (Offerings.same_subject)."""
+    offered = [s for s in offerings.sections_for(cs.code_key) if offerings.same_subject(cs, s.id)]
     if offered:
         own = lambda s: (s.program_id != ctx.program.program_id, section_label(s))      # the student's own program first
         return sorted((s for s in offered if s.is_active), key=own)
@@ -575,7 +626,7 @@ def evaluate_subject(ctx, cs, form=None, offerings=None):
         info.append(f"From {YEAR_LABELS.get(cs.year_level)} of the curriculum (student is {YEAR_LABELS.get(ctx.year_level)}).")
     if cs.semester != ctx.semester:
         info.append(f"Scheduled in the curriculum for {SEMESTER_LABELS.get(cs.semester)}, not this term's semester.")
-    if offerings is not None and not offerings.is_offered(cs.code_key):
+    if offerings is not None and not offerings.offered_for(cs):
         info.append('No class schedule for this subject in this term yet.')
     return {'errors': errors, 'acks': acks, 'info': info}
 
@@ -632,7 +683,7 @@ def _default_section(ctx, offerings, cs, block_section):
     options = valid_sections(ctx, offerings, cs)
     if block_section is not None and any(s.id == block_section.id for s in options):
         return block_section
-    if block_section is not None and not offerings.is_offered(cs.code_key) and block_section.program_id == ctx.program.program_id:
+    if block_section is not None and not offerings.offered_for(cs) and block_section.program_id == ctx.program.program_id:
         return block_section
     return options[0] if len(options) == 1 else None
 
@@ -1221,9 +1272,13 @@ def available_subjects(ctx, form):
         ev = evaluate_subject(ctx, cs, form, offerings)
         status = 'blocked' if ev['errors'] else ('confirm' if ev['acks'] else 'eligible')
         h = ctx.history.get(cs.code_key)
+        options = valid_sections(ctx, offerings, cs)
         rows.append({'subject': cs, 'eval': ev, 'status': status, 'history': h,
-                     'sections': [section_choice(offerings, s, cs.code_key, taken) for s in valid_sections(ctx, offerings, cs)],
-                     'offered': offerings.is_offered(cs.code_key),
+                     'sections': [section_choice(offerings, s, cs.code_key, taken) for s in options],
+                     'offered': offerings.offered_for(cs),
+                     # classes of the same subject and code in OTHER programs (an irregular student may take them)
+                     'other_programs': sorted({section_label(sec) for sec in options
+                                               if sec.program_id != ctx.program.program_id and offerings.loads(cs.code_key, sec.id)}),
                      'back': term_order(cs.year_level, cs.semester) < term_order(form.year_level, form.semester)})
     # 2026-12-H (CR-2): what can be taken this term comes first
     rows.sort(key=lambda r: (r['status'] == 'blocked', offerings.any_program and not r['offered'], not r['back'], term_order(r['subject'].year_level, r['subject'].semester),

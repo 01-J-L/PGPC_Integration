@@ -182,7 +182,8 @@
             <tr class="avail-row align-top {{ 'bg-gray-50 text-gray-400' if r.status == 'blocked' }}" data-status="{{ r.status }}" data-back="{{ '1' if r.back else '0' }}" data-offered="{{ '1' if r.offered else '0' }}" data-search="{{ (s.subject_code ~ ' ' ~ s.description)|lower }}">
                 <td class="px-5 py-2 font-medium whitespace-nowrap">{{ s.subject_code }}
                     {% if r.offered %}<span class="block w-max mt-1 px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-semibold">Offered this semester</span>
-                    {% else %}<span class="block w-max mt-1 text-[11px] font-normal text-gray-500">Not offered this semester</span>{% endif %}</td>
+                    {% else %}<span class="block w-max mt-1 text-[11px] font-normal text-gray-500">Not offered this semester</span>{% endif %}
+                    {% if r.other_programs %}<span class="block mt-1 text-[11px] font-normal text-indigo-700 whitespace-normal max-w-[12rem]" data-other-programs>Also in other programs: {{ r.other_programs|join(', ') }}</span>{% endif %}</td>
                 <td class="px-3 py-2">{{ s.description }}</td>
                 <td class="px-3 py-2 text-right">{{ s.units|fmt_units }}</td>
                 <td class="px-3 py-2 whitespace-nowrap">{{ years.get(s.year_level) }}, {{ semesters.get(s.semester) }}{% if r.back %}<span class="block text-[11px] text-orange-700">back subject</span>{% endif %}</td>

@@ -6,7 +6,7 @@ import pytest
 
 from conftest import login_as, login_student
 from h_helpers import faculty_login, flashes, make_load, make_program, make_section, make_user, set_setting, uniq, use_term
-from test_phase3_regform import create, grade, student_in, world          # noqa: F401
+from test_phase3_regform import _actor, create, grade, student_in, world          # noqa: F401
 
 
 @pytest.fixture()
@@ -156,7 +156,7 @@ def test_schedule_conflict_is_refused(client, dbx, w):
 
 def test_other_semester_inactive_section_and_wrong_code_are_not_offered(client, dbx, w):
     fid = open_form(client, w)
-    offered = lambda: re.search(r'data-offered="(\d)">\s*<td[^>]*>%s A 101' % w['code'], page(client, fid)).group(1) == '1'
+    offered = lambda: re.search(r'data-offered="(\d)"[^>]*>\s*<td[^>]*>%s A 101' % w['code'], page(client, fid)).group(1) == '1'
     assert offered()
     dbx.x("UPDATE teaching_load_terms SET semester=1 WHERE teaching_load_id=%s", (w['load'],))
     assert not offered()
@@ -184,3 +184,40 @@ def test_title_check_lists_candidates_only():
     got = groups([('BSCS', 'GE 101', 'Understanding the Self', 3), ('BPA', 'GED1', 'Understanding the  self.', 3),
                   ('BPA', 'GE102', 'Ethics', 3), ('BSCS', 'GE 102', 'ETHICS', 3)])
     assert list(got) == ['UNDERSTANDING THE SELF'] and set(got['UNDERSTANDING THE SELF']) == {'GE101', 'GED1'}
+
+
+def _row(client, w, fid):
+    html = page(client, fid)
+    return re.search(r'<tr class="avail-row[^>]*>(?:(?!</tr>).)*%s A 101(?:(?!</tr>).)*</tr>' % w['code'], html, re.S).group(0)
+
+
+def test_other_program_class_is_listed_on_the_back_subject(client, w):
+    fid = open_form(client, w)
+    assert 'Also in other programs: %s 1B' % w['other']['code'] in _row(client, w, fid)
+
+
+def test_same_code_but_another_subject_is_not_offered(app, client, dbx, w):
+    """The curricula reuse codes ("CS 324" Graphics vs "CS324" Programming Languages): same code is not enough."""
+    with app.app_context():
+        from website import db
+        from website.curriculum import service
+        v = service.create_version(w['other']['id'], 'Other ' + w['code'], '2025-2026', _actor(), max_year_level=2)
+        service.add_subject(v.id, _actor(), w['code'] + 'A101', 'Totally Different Subject', '3', 1, 1)
+        db.session.commit()
+        vid = v.id
+        db.session.remove()
+    fid = open_form(client, w)
+    offered = lambda: 'data-offered="1"' in _row(client, w, fid)
+    assert offered()
+    # the class is scheduled for the other curriculum, where this code is another subject
+    dbx.x("UPDATE teaching_load_terms SET curriculum_version_id=%s WHERE teaching_load_id=%s", (vid, w['load']))
+    assert not offered() and 'Also in other programs' not in _row(client, w, fid)
+    assert 'does not offer' in add(client, w, fid, w['bpa'])
+    # no curriculum on the class: the typed title decides only when it is a KNOWN other subject of this code
+    dbx.x("UPDATE teaching_load_terms SET curriculum_version_id=NULL WHERE teaching_load_id=%s", (w['load'],))
+    dbx.x("UPDATE teaching_loads SET course_description='Totally different subject.' WHERE id=%s", (w['load'],))
+    assert not offered()
+    dbx.x("UPDATE teaching_loads SET course_description='Subj A101 (abbrev.)' WHERE id=%s", (w['load'],))
+    assert offered()
+    assert 'cannot' not in add(client, w, fid, w['bpa'])
+    assert line(dbx, w, fid)['section_id'] == w['bpa']
