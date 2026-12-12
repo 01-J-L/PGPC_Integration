@@ -1,5 +1,13 @@
 {# 2026-12: the class record as the school's grading sheet (website/grading/school_sheet.py): the same columns, headings and
    calculations as GRADING_SHEET_LECTURE_ONLY.xlsx / GRADING_SHEET_TEMPLATE_WITH_LAB.xlsx. #}
+{# long headings of the school sheet (TOTAL ACTIVITIES/ASS, LABORATORY EXERCISES ...) wrap instead of running out #}
+<style>
+    [data-school-sheet] .vertical-text { height: auto; max-height: 130px; white-space: normal; overflow-wrap: normal;
+        word-break: keep-all; line-height: 1.15; margin: 0 auto; text-align: center; }
+    [data-school-sheet] th { overflow: hidden; }
+    [data-school-sheet] th:not(:has(.vertical-text)) { white-space: normal; line-height: 1.2; }
+    [data-school-sheet] td input { min-width: 2.75rem; }
+</style>
 <p class="text-xs text-gray-500 dark:text-slate-400 mb-2 no-print" data-school-sheet-note>
     Grading sheet: <strong>{{ school.title }}</strong>. The columns and the calculations are those of the school's grading sheet;
     Excel ▾ gives you the same file, filled in.

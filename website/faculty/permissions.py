@@ -79,7 +79,8 @@ _BY_CAPABILITY = {
     'programs.manage': ('edit_program', 'delete_program', 'manage_program_courses', 'delete_course',
                         'grading_add_subject', 'grading_delete_subject'),
     'records.view': ('grading_admin_dashboard', 'grading_student_records', 'grading_view_student_grades',
-                     'grading_print_student_grades', 'grading_print_student_records', 'grade_class_record'),
+                     'grading_print_student_grades', 'grading_print_student_records', 'grade_class_record',
+                     'grading_gwa', 'grading_gwa_export'),
     'grades.admin_edit': ('grade_admin_edit',),
     'window.view': ('grade_submission',),            # every manager sees the own programs, a teacher the own classes
     'window.manage': ('grade_window_switch', 'grade_window_deadline', 'grade_window_extend', 'grade_return',

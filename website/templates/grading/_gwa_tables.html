@@ -1,0 +1,116 @@
+{#- 2026-12: the GWA consolidation of a term (website/grading/gwa.py), one table a program and year level.
+    Needs: sheets, term, programs (codes the user may pick), f (filters), export_url, page_url. -#}
+<style>
+    .gwa-table { border-collapse: collapse; font-size: 12px; }
+    .gwa-table th, .gwa-table td { border: 1px solid #d1d5db; padding: 4px 6px; text-align: center; white-space: nowrap; }
+    .gwa-table th { background: #f3f4f6; font-weight: 700; }
+    .gwa-table td.gwa-name { text-align: left; min-width: 220px; }
+    .gwa-table td.gwa-fail { background: #ffc7ce; color: #9c0006; font-weight: 700; }
+    .gwa-table td.gwa-drp { color: #6b7280; }
+    .gwa-table tr.gwa-units td { font-style: italic; color: #6b7280; }
+    .dark .gwa-table th { background: #1e293b; color: #e2e8f0; }
+    .dark .gwa-table th, .dark .gwa-table td { border-color: #475569; color: #e2e8f0; }
+    /* light on both portals; dark only when Teachers Load's own dark toggle is on (html.dark) */
+    .gwa-filters select { background: #fff; color: #111827; }
+    .gwa-sheet { background: #fff; color: #111827; }
+    .dark .gwa-filters select { background: #1e293b; color: #e2e8f0; border-color: #475569; }
+    .dark .gwa-sheet, .dark [data-gwa-empty] { background: #1e293b; color: #e2e8f0; border-color: #334155; }
+    .dark .gwa-filters, .dark .gwa-note, .dark .gwa-actions button { color: #cbd5e1; }
+    .gwa-print-head { display: none; }
+    /* Print: only the sheets, landscape, one sheet a page (a long sheet goes on with its headings repeated) */
+    @media print {
+        @page { size: legal landscape; margin: 10mm; }
+        html, body { background: #fff !important; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        aside, header, nav, #sidebar, #sidebarBackdrop, #mainPageTitle, .breadcrumb, .no-print, .fixed,
+        main [role="alert"], .gwa-filters, .gwa-actions, .gwa-note, [x-show="isSidebarOpen"] { display: none !important; }
+        #mainContentArea, .md\:pl-72, .sm\:ml-64 { margin-left: 0 !important; padding-left: 0 !important; }
+        main { padding: 0 !important; max-width: none !important; margin: 0 !important; }
+        .gwa-print-head { display: block; font-size: 10px; color: #000; margin-bottom: 4px; }
+        .gwa-sheet { border: 0 !important; border-radius: 0 !important; padding: 0 !important; margin: 0 !important;
+                     box-shadow: none !important; background: #fff !important; break-after: page; page-break-after: always; }
+        .gwa-sheet:last-of-type { break-after: auto; page-break-after: auto; }
+        .gwa-sheet .text-center { margin-bottom: 6px !important; color: #000 !important; }
+        .gwa-sheet .overflow-x-auto { overflow: visible !important; }
+        .gwa-table { width: 100%; font-size: 9px; color: #000; }
+        .gwa-table th, .gwa-table td { padding: 2px 3px; border-color: #555 !important; color: #000 !important; }
+        .gwa-table td.gwa-name { min-width: 0; }
+        .gwa-table thead { display: table-header-group; }
+        .gwa-table tr { break-inside: avoid; page-break-inside: avoid; }
+        .gwa-table th { background: #e5e7eb !important; }
+    }
+</style>
+<form method="GET" action="{{ page_url }}" class="gwa-filters flex flex-wrap items-end gap-3 mb-4" aria-label="GWA filters">
+    <label class="text-sm">Academic term<br>
+        <select name="term_id" class="border border-gray-300 rounded-md px-3 py-2 bg-white min-h-[40px]" onchange="this.form.submit()">
+            {% for t in terms %}<option value="{{ t.id }}" {{ 'selected' if term and t.id == term.id }}>{{ t.semester }} {{ t.year_name }}{{ ' (current)' if t.is_active }}</option>{% endfor %}
+        </select></label>
+    <label class="text-sm">Program<br>
+        <select name="program" class="border border-gray-300 rounded-md px-3 py-2 bg-white min-h-[40px]" onchange="this.form.submit()">
+            {% if programs|length != 1 %}<option value="">All{{ ' my' if limited }} programs</option>{% endif %}
+            {% for p in programs %}<option value="{{ p }}" {{ 'selected' if f.program == p }}>{{ p }}</option>{% endfor %}
+        </select></label>
+    <label class="text-sm">Year<br>
+        <select name="year" class="border border-gray-300 rounded-md px-3 py-2 bg-white min-h-[40px]" onchange="this.form.submit()">
+            <option value="">All years</option>
+            {% for y in years %}<option value="{{ y }}" {{ 'selected' if f.year == y }}>{{ y|title }}</option>{% endfor %}
+        </select></label>
+    <label class="text-sm">Section<br>
+        <select name="section" class="border border-gray-300 rounded-md px-3 py-2 bg-white min-h-[40px]" onchange="this.form.submit()">
+            <option value="">All sections</option>
+            {% for sid, label in sections %}<option value="{{ sid }}" {{ 'selected' if f.section == sid }}>{{ label }}</option>{% endfor %}
+        </select></label>
+    <label class="text-sm">Students<br>
+        <select name="kind" class="border border-gray-300 rounded-md px-3 py-2 bg-white min-h-[40px]" onchange="this.form.submit()">
+            <option value="">Regular and irregular</option>
+            <option value="regular" {{ 'selected' if f.kind == 'regular' }}>Regular only</option>
+            <option value="irregular" {{ 'selected' if f.kind == 'irregular' }}>Irregular only</option>
+        </select></label>
+    <label class="text-sm flex items-center gap-2 min-h-[40px]"><input type="checkbox" name="drafts" value="1" {{ 'checked' if f.drafts }} onchange="this.form.submit()" class="h-5 w-5">
+        Include draft grades (classes not yet submitted)</label>
+    <noscript><button type="submit" class="px-4 py-2 border rounded-md">Show</button></noscript>
+</form>
+<div class="gwa-actions flex flex-wrap gap-3 mb-4">
+    <a href="{{ export_url }}" class="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold" data-gwa-export>📥 Export to Excel</a>
+    <button type="button" onclick="window.print()" class="min-h-[40px] px-4 py-2 rounded-md border border-gray-300 text-sm">Print</button>
+</div>
+<p class="gwa-note text-xs text-gray-500 mb-4">
+    GWA = Σ (grade × units) ÷ Σ units of the student's subjects of the term, shown when every subject has a grade{{ '' if f.drafts else ' from a submitted class' }}.
+    STATUS = rank in the whole sheet (1 = the best GWA), also when only a section is shown. DRP = dropped. A 5.00 is shown in red.
+</p>
+{% if summary %}<p class="gwa-note text-sm mb-4" data-gwa-summary>Showing: {{ summary }}</p>{% endif %}
+{% if not sheets %}
+<div class="p-6 bg-white border border-gray-200 rounded-lg text-sm" data-gwa-empty>
+    No grades {{ 'were saved' if f.drafts else 'were submitted' }} for {{ (term.semester ~ ' ' ~ term.year_name) if term else 'this term' }}{{ ' in ' ~ f.program if f.program }}.
+    {% if not f.drafts %}Tick "Include draft grades" to see the grades of classes not yet submitted.{% endif %}
+</div>
+{% endif %}
+{% for s in sheets %}
+<section class="gwa-sheet mb-8 bg-white border border-gray-200 rounded-lg p-4" data-gwa-sheet="{{ s.title }}">
+    <div class="gwa-print-head">GWA Consolidation{{ (' · ' ~ summary) if summary }}</div>
+    <div class="text-center mb-3">
+        <div class="font-bold">{{ s.college }}</div>
+        <div class="font-semibold">{{ s.program }}</div>
+        <div class="font-semibold">{{ s.term }}</div>
+        <div class="text-sm text-gray-500 mt-1">{{ s.title }}{{ ' — irregular students' if s.irregular }}</div>
+    </div>
+    <div class="overflow-x-auto">
+    <table class="gwa-table">
+        <thead><tr><th>No.</th><th>Name</th><th>Section</th>{% for sub in s.subjects %}<th>{{ sub.code }}</th>{% endfor %}<th>GWA</th><th>STATUS</th></tr></thead>
+        <tbody>
+            <tr class="gwa-units"><td></td><td></td><td>units</td>{% for sub in s.subjects %}<td>{{ '%g'|format(sub.units) }}</td>{% endfor %}<td></td><td></td></tr>
+            {% for r in s.rows %}
+            <tr>
+                <td>{{ r.no }}</td><td class="gwa-name">{{ r.name }}</td><td>{{ r.section }}</td>
+                {% for sub in s.subjects %}{% set v = r.grades.get(sub.id, '') %}
+                <td class="{{ 'gwa-drp' if v == 'DRP' else ('gwa-fail' if v is number and v >= 5 else '') }}">{{ ('%.2f'|format(v)) if v is number else (v if v is not none else '') }}</td>
+                {% endfor %}
+                <td class="font-semibold {{ 'gwa-fail' if r.gwa is not none and r.gwa >= 5 }}" data-gwa>{{ '%.2f'|format(r.gwa) if r.gwa is not none else '' }}</td>
+                <td data-rank>{{ r.rank if r.rank is not none else '' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
+{% endfor %}

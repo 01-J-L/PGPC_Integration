@@ -64,6 +64,34 @@
     .dark .dropdown-content a { color: #e2e8f0; }
     .dark .dropdown-content a:hover { background-color: #334155; }
     .dark .import-modal { background: #1e293b; }
+
+    /* Print > Class Record (Full): the whole record on landscape pages, no scrollbars, no screen controls */
+    .print-only { display: none; }
+    @media print {
+        @page { size: legal landscape; margin: 8mm; }
+        html, body { background: #fff !important; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        aside, header, .no-print, .fixed, [x-show="isSidebarOpen"], main [role="alert"], .sm\:hidden { display: none !important; }
+        .md\:pl-72 { padding-left: 0 !important; }
+        main { padding: 0 !important; }
+        .grade-management-container > * + * { margin-top: 4px !important; }
+        .print-only { display: block; }
+        .print-head { font-family: 'Inter', sans-serif; font-size: 10px; color: #000; margin-bottom: 4px; }
+        .print-head h2 { font-size: 13px; font-weight: 700; margin: 0; }
+        .table-wrapper { overflow: visible !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+        .grade-table { min-width: 0 !important; width: 100% !important; font-size: 7px !important; }
+        .grade-table th, .grade-table td { padding: 1px 1px !important; height: auto !important; border-color: #6b7280 !important; color: #000 !important; }
+        .grade-table thead { display: table-header-group; }
+        .grade-table tr { break-inside: avoid; page-break-inside: avoid; }
+        .sticky-col { position: static !important; width: auto !important; min-width: 0 !important; box-shadow: none !important;
+                      padding-left: 3px !important; white-space: nowrap; }
+        .vertical-text { height: auto !important; max-height: 70px; white-space: normal !important; line-height: 1.05; padding: 1px 0 !important; }
+        .grade-table input { border: 0 !important; background: transparent !important; width: 100% !important; min-width: 0 !important;
+                             padding: 0 !important; font-size: 7px !important; text-align: center; color: #000 !important;
+                             -moz-appearance: textfield; appearance: textfield; box-shadow: none !important; }
+        .grade-table input::-webkit-outer-spin-button, .grade-table input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        [data-school-sheet-note] { display: none !important; }
+    }
 </style>
 
 <div class="grade-management-container space-y-6">
@@ -162,6 +190,12 @@
     {% macro lab_cells(t, g, sid) %}{% if lab_class %}{% set v = labv(g, t) %}{% for i in (1, 2, 3) %}<td><input type="number" name="{{ t }}_lab{{ i }}_{{ sid }}" value="{{ lab_score(g, t ~ '_lab' ~ i) }}"></td>{% endfor %}<td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ (v.total or 0)|int }}</td><td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.equiv or 0 }}</td><td><input type="number" name="{{ t }}_prac_{{ sid }}" value="{{ lab_score(g, t ~ '_prac') }}"></td><td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ v.prac_equiv or 0 }}</td><td class="col-lab" data-lab-grade="{{ t }}">{{ v.lab if v.lab is not none else '' }}</td><td class="col-lab" data-lecture-grade="{{ t }}">{{ v.lecture if v.lecture is not none else '' }}</td>{% endif %}{% endmacro %}
 
     {% if selected_assignment %}
+    <div class="print-only print-head">
+        <h2>CLASS RECORD — {{ selected_assignment.subject.subject_code }} {{ selected_assignment.subject.subject_title }}</h2>
+        <div>Section: {{ (selected_assignment.section.program.program_code ~ ' ') if selected_assignment.section and selected_assignment.section.program }}{{ selected_assignment.section.name if selected_assignment.section }}
+            &nbsp;·&nbsp; {{ term.semester ~ ' ' ~ term.year_name if term }} &nbsp;·&nbsp; Instructor: {{ current_user.full_name }}
+            {% if school %}&nbsp;·&nbsp; Grading sheet: {{ school.title }}{% endif %}</div>
+    </div>
     <form method="POST" id="gradeForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="assignment_id" value="{{ selected_assignment.id }}">

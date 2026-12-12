@@ -203,6 +203,39 @@ def irregular_masterlist():
 
 
 # ---------------------------------------------------------------------------
+# GWA consolidation of a term (registrar and administrator: every program)
+# ---------------------------------------------------------------------------
+
+GWA_ROLES = ('admin', 'registrar')
+
+
+def _gwa(export):
+    from website.grading import classes as C, gwa
+    if not role_ok(GWA_ROLES):
+        return _deny()
+    ctx, programs = gwa.page_data(request.args, None, C.current_term())
+    if export:
+        if ctx['term'] is None:
+            flash('There is no academic term.', 'danger')
+            return redirect(url_for('admin_tools.gwa_consolidation'))
+        return gwa.export_response(ctx['sheets'], ctx['term'], programs, ctx['summary'])
+    args = {k: v for k, v in request.args.items() if k in ('term_id', 'program', 'drafts', 'year', 'section', 'kind')}
+    return render_template('admin_tools/gwa.html', page_url=url_for('admin_tools.gwa_consolidation'),
+                           export_url=url_for('admin_tools.gwa_consolidation_export', **args),
+                           stats=_stats(), active_page='gwa_consolidation', **ctx)
+
+
+@admin_tools.route('/gwa')
+def gwa_consolidation():
+    return _gwa(False)
+
+
+@admin_tools.route('/gwa/export')
+def gwa_consolidation_export():
+    return _gwa(True)
+
+
+# ---------------------------------------------------------------------------
 # F3 Edit student information and Student ID
 # ---------------------------------------------------------------------------
 

@@ -719,6 +719,36 @@ def _import_school_sheet(cls, wb, wb_values):
     return _back(cls)
 
 
+# ---------------------------------------------------------------------------
+# GWA consolidation (administrator: every program; dean / program chair: own programs)
+# ---------------------------------------------------------------------------
+
+def _gwa(export):
+    from website.grading import gwa
+    ctx, programs = gwa.page_data(request.args, permissions.program_scope(), C.current_term())
+    if export:
+        if ctx['term'] is None:
+            flash('There is no academic term.', 'danger')
+            return redirect(url_for('faculty_main.grading_gwa'))
+        return gwa.export_response(ctx['sheets'], ctx['term'], programs, ctx['summary'])
+    args = {k: v for k, v in request.args.items() if k in ('term_id', 'program', 'drafts', 'year', 'section', 'kind')}
+    return render_template('grading/admin/gwa.html', title='GWA Consolidation', active_nav='gwa',
+                           page_url=url_for('faculty_main.grading_gwa'),
+                           export_url=url_for('faculty_main.grading_gwa_export', **args), **ctx)
+
+
+@main.route('/grades/gwa')
+@login_required
+def grading_gwa():
+    return _gwa(False)
+
+
+@main.route('/grades/gwa/export')
+@login_required
+def grading_gwa_export():
+    return _gwa(True)
+
+
 @main.route("/grades/print_report/<int:assignment_id>/<report_type>")
 @login_required
 def grading_print_faculty_report(assignment_id, report_type):

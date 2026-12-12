@@ -520,6 +520,11 @@
                 </div>
                 Export Grade Sheet
             </a>
+            <a href="{{ url_for('admin_tools.gwa_consolidation') }}" id="gwaConsolidationMenu"
+                class="sidebar-link flex items-center px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 rounded {% if active_page == 'gwa_consolidation' %}active{% endif %}">
+                <div class="w-5 h-5 flex items-center justify-center mr-3"><i class="ri-medal-line text-amber-600"></i></div>
+                GWA Consolidation
+            </a>
             {% endif %} <!-- Added closing endif here -->
             {% if session.user_role in ['admin', 'registrar', 'guidance', 'osa'] or session.get('is_superadmin') %}
             <a href="{{ url_for('auth.admin_messenger_list') }}" id="messagesMenu"

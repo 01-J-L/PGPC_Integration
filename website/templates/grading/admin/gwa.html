@@ -1,0 +1,10 @@
+{% extends "faculty/base.html" %}
+{% block content %}
+<div class="space-y-4">
+    <div class="no-print bg-white dark:bg-slate-800 p-4 rounded-lg shadow-sm border border-gray-200 dark:border-slate-700">
+        <h1 class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">GWA Consolidation</h1>
+        <p class="text-xs sm:text-sm text-gray-500 dark:text-slate-400">The GWA of every student of the term, a sheet per program and year level{{ ' (your programs)' if limited }}.</p>
+    </div>
+    {% include 'grading/_gwa_tables.html' %}
+</div>
+{% endblock %}
