@@ -7,7 +7,7 @@ from test_2026_12_h_cr6_cr8_grading import g, rows, save          # noqa: F401
 from website.faculty import permissions as P
 
 # a GET that changes something, sends a file from the disk, or signs out
-SKIP_GET = {'grading_logout', 'reset_time_slots', 'accept_substitution_request', 'download_template'}
+SKIP_GET = {'grading_logout', 'reset_time_slots', 'download_template'}
 WATCHED = ('grades', 'grade_terms', 'class_term_settings', 'class_submissions', 'grading_formulas', 'grading_formula_overrides', 'grade_edit_audit',
            'applicants', 'student_users', 'teaching_loads', 'sections', 'subjects', 'programs', 'academic_terms', 'system_settings', 'users', 'room',
            'grade_windows', 'grade_extensions', 'faculty_assignments', 'courses', 'notifications')

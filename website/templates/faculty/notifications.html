@@ -42,22 +42,12 @@
                             <!-- Text Content -->
                             <div class="min-w-0 flex-1 pr-12">
                                 <p class="text-sm font-medium">
-                                    {% if notification.substitution_request %}Substitution Request{% else %}Notification{% endif %}
+                                    Notification
                                 </p>
                                 <p class="text-sm mt-1 {% if notification.is_read %} text-slate-500 dark:text-slate-500 {% else %} text-slate-600 dark:text-slate-300 {% endif %}">
                                     {{ notification.message }}
                                 </p>
 
-                                <!-- Action Buttons for Faculty Substitution (Only if Pending) -->
-                                {% if faculty_can('schedule.own') and notification.substitution_request and notification.substitution_request.status == 'pending' %}
-                                <div class="mt-3">
-                                    <form action="{{ url_for('faculty_main.accept_substitution', notification_id=notification.id) }}" method="post">
-                                        <button type="submit" class="px-4 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 transition-colors shadow-md">
-                                            Accept Request
-                                        </button>
-                                    </form>
-                                </div>
-                                {% endif %}
                             </div>
                         </div>
 

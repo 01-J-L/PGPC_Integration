@@ -16,7 +16,7 @@ from conftest import make_student
 # GET routes that change data or end the session; never crawl them.
 SKIP_ENDPOINTS = {
     'auth.logout', 'faculty_auth.logout', 'faculty_main.grading_logout',
-    'faculty_main.accept_substitution_request', 'faculty_main.reset_time_slots',
+    'faculty_main.reset_time_slots',
     'auth.clear_filters', 'static',
 }
 

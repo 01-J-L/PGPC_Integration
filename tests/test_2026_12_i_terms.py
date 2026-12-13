@@ -100,7 +100,7 @@ def test_year_rollover_through_all_semesters(app, dbx, w):
         assert 'x-show="activeTab === %s"' % number in page(tc, '/faculty/my-schedule')
         for url in ('analytics', 'school-year-analytics', 'dashboard', 'room-schedule', 'scheduling', 'schedule-for/%d' % w['teacher']['id'],
                     'schedule-grid/%d/sem/%s' % (w['teacher']['id'], number), 'schedule/print/%d' % w['teacher']['id'], 'scheduling/print-all',
-                    'grade-submission', 'grading-formula', 'absence-reports', 'grading-admin/dashboard',
+                    'grade-submission', 'grading-formula', 'grading-admin/dashboard',
                     'grading-admin/student/%d/grades?semester=%s' % (sid, number)):
             r = ac.get('/faculty/' + url, follow_redirects=True)
             assert r.status_code == 200, url

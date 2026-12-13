@@ -40,11 +40,6 @@ class AddTimeSlotForm(FlaskForm):
     submit = SubmitField('Add Time Slot')
 
 
-class SubstitutionRequestForm(FlaskForm):
-    date_of_absence = DateField('Date of Absence', validators=[DataRequired()], format='%Y-%m-%d')
-    reason = TextAreaField('Reason (Optional)')
-    submit = SubmitField('Notify Qualified Faculty')
-
 class SystemSettingsForm(FlaskForm):
     # 1. Active term
     current_semester = SelectField('Active Semester', choices=[('1', '1st Semester'), ('2', '2nd Semester'), ('3', 'Summer')], validators=[DataRequired()])

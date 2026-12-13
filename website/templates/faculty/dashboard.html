@@ -119,18 +119,11 @@
                         <h3 class="text-3xl font-bold text-slate-800 dark:text-white mt-1">{{ active_schedules }}</h3>
                     </div>
                     <!-- Pending Approvals -->
-                    <div class="relative bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 p-5 rounded-xl shadow-lg transition-all duration-300 hover:border-amber-500/50 hover:-translate-y-1">
+                    <div class="col-span-2 relative bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 p-5 rounded-xl shadow-lg transition-all duration-300 hover:border-amber-500/50 hover:-translate-y-1">
                          <div class="absolute -top-3 -right-3 w-16 h-16 bg-amber-400/30 blur-2xl"></div>
                         <div class="flex items-center justify-center w-12 h-12 rounded-lg bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300 mb-4"><i class="ri-user-add-line text-2xl"></i></div>
                         <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Pending</p>
                         <h3 class="text-3xl font-bold text-amber-500 dark:text-amber-400 mt-1">{{ pending_approvals }}</h3>
-                    </div>
-                    <!-- Absence Reports -->
-                    <div class="relative bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 p-5 rounded-xl shadow-lg transition-all duration-300 hover:border-rose-500/50 hover:-translate-y-1">
-                         <div class="absolute -top-3 -right-3 w-16 h-16 bg-rose-400/30 blur-2xl"></div>
-                        <div class="flex items-center justify-center w-12 h-12 rounded-lg bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 mb-4"><i class="ri-user-unfollow-line text-2xl"></i></div>
-                        <p class="text-sm font-medium text-slate-500 dark:text-slate-400">Absences</p>
-                        <h3 class="text-3xl font-bold text-rose-500 dark:text-rose-400 mt-1">{{ absence_reports }}</h3>
                     </div>
                 </div>
 
@@ -162,8 +155,8 @@
                     </div>
                 </div>
 
-                <!-- Available Faculty & Recent Absences -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 flex-grow">
+                <!-- Available Faculty -->
+                <div class="grid grid-cols-1 gap-6 flex-grow">
                     <div class="bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg">
                         <div class="p-4 border-b border-slate-200/80 dark:border-white/10">
                             <h3 class="text-lg font-semibold text-slate-800 dark:text-white">Available Faculty Now</h3>
@@ -176,16 +169,6 @@
                                 <span class="font-medium text-slate-700 dark:text-slate-300">{{ faculty.full_name }}</span>
                             </li>
                             {% else %}<li class="p-6 text-center text-slate-500 dark:text-slate-400">No faculty available.</li>{% endfor %}
-                        </ul>
-                    </div>
-                    <div class="bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg">
-                        <div class="p-4 border-b border-slate-200/80 dark:border-white/10"><h3 class="text-lg font-semibold text-slate-800 dark:text-white">Recent Absence Reports</h3></div>
-                        <ul class="divide-y divide-slate-200/80 dark:divide-white/10 px-2 max-h-60 overflow-y-auto">
-                             {% for sub in recent_sub_requests %}
-                            <li class="p-3 transition-colors duration-200 hover:bg-slate-500/10 rounded-lg">
-                                <p class="font-medium text-slate-700 dark:text-slate-300">{{ sub.teaching_load.course_code }}</p>
-                            </li>
-                             {% else %}<li class="p-6 text-center text-slate-500 dark:text-slate-400">No active absence reports.</li>{% endfor %}
                         </ul>
                     </div>
                 </div>
@@ -316,7 +299,7 @@
     {# --- FACULTY VIEW (UNCHANGED) --- #}
     {% else %}
         <!-- (The entire faculty 'else' block remains exactly as it was) -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div class="bg-white dark:bg-slate-800 p-6 rounded-lg shadow-sm transition-all duration-300 hover:shadow-xl hover:-translate-y-1">
                 <div class="flex justify-between items-start">
                     <div>
@@ -334,16 +317,6 @@
                     </div>
                     <div class="w-12 h-12 rounded-full bg-green-100 dark:bg-green-500/20 flex items-center justify-center text-green-600 dark:text-green-400"><i class="ri-time-line text-2xl"></i></div>
                 </div>
-            </div>
-            <div class="bg-white dark:bg-slate-800 p-6 rounded-lg shadow-sm transition-all duration-300 hover:shadow-xl hover:-translate-y-1">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Substitution Requests</p>
-                        <h3 class="text-3xl font-bold text-yellow-500 mt-2">{{ pending_sub_requests }}</h3>
-                    </div>
-                    <div class="w-12 h-12 rounded-full bg-yellow-100 dark:bg-yellow-500/20 flex items-center justify-center text-yellow-600 dark:text-yellow-400"><i class="ri-notification-3-line text-2xl"></i></div>
-                </div>
-                <a href="{{  url_for('faculty_main.view_notifications') }}" class="text-sm text-primary dark:text-indigo-400 hover:underline mt-4 inline-block">View Notifications</a>
             </div>
         </div>
         <div class="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -379,7 +352,6 @@
                 <div class="bg-white dark:bg-slate-800 p-6 rounded-lg shadow-sm">
                     <h3 class="text-lg font-semibold text-gray-800 dark:text-white mb-4">Quick Actions</h3>
                     <div class="space-y-3">
-                    <a href="{{  url_for('faculty_main.request_substitution') }}" class="w-full flex items-center p-3 bg-primary/10 dark:bg-primary/20 text-primary dark:text-indigo-300 rounded-lg hover:bg-primary hover:text-white dark:hover:bg-primary dark:hover:text-white transition-colors duration-200"><i class="ri-swap-line w-5 h-5 mr-3"></i><span>Request a Substitution</span></a>
                     <a href="{{  url_for('faculty_main.my_schedule') }}" class="w-full flex items-center p-3 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-slate-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200"><i class="ri-calendar-line w-5 h-5 mr-3"></i><span>View Full Schedule</span></a>
                 </div>
                 </div>

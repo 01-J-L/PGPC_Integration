@@ -4,12 +4,12 @@ from flask import Blueprint, render_template, flash, redirect, url_for, jsonify,
 from flask_login import login_required, logout_user, current_user
 from website import db
 from website.mailer import send_message
-from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, SubstitutionRequest, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
+from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.models import DeanProgram
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
 from website.faculty import accounts, load_notices, permissions, term as faculty_term
 
-from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SubstitutionRequestForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
+from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
 
 from website.curriculum.service import normalize_code
 from website.faculty.scheduling import (
@@ -202,49 +202,6 @@ def send_schedule_update_email(faculty, schedule_details, action):
         flash(f"Warning: The schedule was saved, but the notification email to {faculty.email} could not be sent. Error: {e}", 'warning')
 
 
-def send_substitution_notification_emails(substitution_request):
-    """Emails AND creates in-app notifications for all deans and other faculty."""
-    load = substitution_request.teaching_load
-    
-    # --- START: MODIFIED DEAN NOTIFICATION LOGIC ---
-    deans = User.query.filter_by(role='dean').all()
-    for dean in deans:
-        # Create in-app notification for the dean
-        dean_message = (f"{load.teacher.full_name} has requested a substitute for their "
-                        f"{load.course_code} class on {substitution_request.date_of_absence.strftime('%B %d, %Y')}.")
-        dean_notification = Notification(user_id=dean.id, message=dean_message, substitution_request_id=substitution_request.id)
-        db.session.add(dean_notification)
-
-        # Send email to the dean
-        try:
-            msg = Message('Faculty Substitution Request', recipients=[dean.email])
-            msg.html = render_template('faculty/email/substitution_notice_dean.html', request=substitution_request, load=load)
-            send_message(msg)
-        except Exception as e:
-            print(f"Failed to send email to dean {dean.email}: {e}")
-    # --- END: MODIFIED DEAN NOTIFICATION LOGIC ---
-
-    # --- START: MODIFIED FACULTY NOTIFICATION LOGIC ---
-    other_faculty = User.query.filter(User.id != load.user_id, User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').all()
-    for faculty in other_faculty:
-        # Create in-app notification for other faculty
-        faculty_message = (f"An opportunity to substitute for {load.teacher.full_name}'s "
-                           f"{load.course_code} class is available on {substitution_request.date_of_absence.strftime('%B %d, %Y')}.")
-        faculty_notification = Notification(user_id=faculty.id, message=faculty_message, substitution_request_id=substitution_request.id)
-        db.session.add(faculty_notification)
-
-        # Send email to other faculty
-        try:
-            msg = Message('Opportunity to Substitute a Class', recipients=[faculty.email])
-            msg.html = render_template('faculty/email/substitution_opportunity.html', request=substitution_request, load=load)
-            send_message(msg)
-        except Exception as e:
-            print(f"Failed to send email to faculty {faculty.email}: {e}")
-    # --- END: MODIFIED FACULTY NOTIFICATION LOGIC ---
-    
-    # Commit all the new Notification objects to the database at once
-    db.session.commit()
-
 @main.route('/')
 @main.route('/dashboard')
 @login_required
@@ -338,14 +295,6 @@ def dashboard():
         pending_approvals_count = User.query.filter_by(status='pending').count()
         pending_approvals_list = User.query.filter_by(status='pending').order_by(User.full_name).limit(5).all()
         
-        absence_reports = 0
-        recent_sub_requests = []
-        if active_school_year:
-            absence_reports = SubstitutionRequest.query.join(TeachingLoad, SubstitutionRequest.teaching_load_id == TeachingLoad.id)\
-                                                    .filter(TeachingLoad.school_year == active_school_year, SubstitutionRequest.status != 'completed').count()
-            recent_sub_requests = SubstitutionRequest.query.join(TeachingLoad, SubstitutionRequest.teaching_load_id == TeachingLoad.id)\
-                                                    .filter(TeachingLoad.school_year == active_school_year).order_by(SubstitutionRequest.timestamp.desc()).limit(5).all()
-        
         course_codes_in_sem = db.session.query(Course.course_code).filter(Course.semester == current_semester).distinct().scalar_subquery()
         
         base_schedule_query = TeachingLoad.query.filter(
@@ -412,9 +361,7 @@ def dashboard():
                                total_faculty=total_faculty, 
                                pending_approvals=pending_approvals_count, 
                                active_schedules=active_schedules, 
-                               absence_reports=absence_reports, 
                                pending_approvals_list=pending_approvals_list, 
-                               recent_sub_requests=recent_sub_requests, 
                                available_faculty=available_faculty, 
                                current_time_str=now.strftime('%I:%M %p'), 
                                chart_data=chart_data, 
@@ -453,12 +400,6 @@ def dashboard():
         extra_subjects = [s for s in assigned_subjects if s.subject_code not in scheduled_course_codes]
         total_classes += len(extra_subjects)
         total_units += sum(float(s.units or 0) for s in extra_subjects)
-        pending_sub_requests = 0
-        if active_school_year:
-            pending_sub_requests = Notification.query.join(SubstitutionRequest, Notification.substitution_request_id == SubstitutionRequest.id)\
-                                                    .join(TeachingLoad, SubstitutionRequest.teaching_load_id == TeachingLoad.id)\
-                                                    .filter(Notification.user_id == current_user.id, Notification.is_read == False, 
-                                                            TeachingLoad.school_year == active_school_year).count()
         today_schedule_data = []
         now = datetime.now()
         current_day = now.strftime('%A') 
@@ -477,7 +418,6 @@ def dashboard():
                                expiration_alert=expiration_alert, 
                                total_classes=total_classes, 
                                total_units=int(total_units), 
-                               pending_sub_requests=pending_sub_requests, 
                                today_schedule=today_schedule_data)
     
 @main.route('/users', methods=['GET', 'POST'])
@@ -1000,10 +940,9 @@ def schedule_grid(faculty_id, semester):
                 TeachingLoad.school_year == active_school_year
             ).all()
 
-    pending_lookup = {req.teaching_load_id: req for req in SubstitutionRequest.query.filter_by(original_teacher_id=faculty_id, status='pending').all()}
     schedules_by_day = defaultdict(list)
     for s in schedules: 
-        schedules_by_day[s.day].append({'schedule': s, 'has_pending_request': s.id in pending_lookup})
+        schedules_by_day[s.day].append({'schedule': s})
 
     schedule_grid_data = []
     today_date = datetime.now().date()
@@ -1642,7 +1581,6 @@ def delete_time_slot(slot_id):
 @login_required
 def my_schedule():
 
-    request_mode = request.args.get('request_sub', 'false').lower() == 'true'
 
     school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value if school_year_setting else "N/A"
@@ -1757,8 +1695,7 @@ def my_schedule():
     return render_template('faculty/my_schedule.html', title='My Schedule', 
                            days=DAYS_OF_WEEK, 
                            semesters=semesters, current_semester=semester_number(now_semester.value) or 1 if now_semester else 1,
-                           active_school_year=active_school_year,
-                           request_mode=request_mode)
+                           active_school_year=active_school_year)
 
 
 @main.route('/section-schedule-hub', methods=['GET', 'POST'])
@@ -2030,111 +1967,6 @@ def faculty_profile(user_id):
     # 3. Default: Show the View-Only Page
     return render_template('faculty/profile.html', title='Faculty Profile', faculty=faculty, may_edit=may_edit)
 
-@main.route('/substitute/new/<int:teaching_load_id>', methods=['GET', 'POST'])
-@login_required
-def create_substitution_request(teaching_load_id):
-    load = TeachingLoad.query.get_or_404(teaching_load_id)
-    
-    # the teacher of the class, or a manager of its program
-    if load.user_id != current_user.id and not (permissions.can('schedule.manage') and permissions.label_in_scope(load.section)):
-        flash('You do not have permission to request a substitute for this class.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
-
-    # Check for existing pending request
-    existing_request = SubstitutionRequest.query.filter_by(
-        teaching_load_id=load.id,
-        status='pending'
-    ).first()
-
-    if existing_request:
-        return render_template('faculty/view_substitution_status.html', title='Request Status', sub_request=existing_request, load=load)
-
-    course = Course.query.filter_by(course_code=load.course_code).first()
-    if not course:
-        flash('Error: The course for this schedule could not be found.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
-
-    form = SubstitutionRequestForm()
-    if form.validate_on_submit():
-        # Double check for duplicates
-        if SubstitutionRequest.query.filter_by(teaching_load_id=load.id, date_of_absence=form.date_of_absence.data).first():
-             flash('A request for this date already exists.', 'warning')
-             return redirect(request.referrer or url_for('faculty_main.dashboard'))
-
-        sub_request = SubstitutionRequest(
-            teaching_load_id=load.id, 
-            original_teacher_id=load.user_id, # Use the load's teacher, not necessarily current_user
-            date_of_absence=form.date_of_absence.data, 
-            reason=form.reason.data, 
-            status='pending'
-        )
-        db.session.add(sub_request)
-        db.session.commit()
-        
-        send_substitution_notification_emails(sub_request)
-
-        flash('Substitution request has been submitted.', 'success')
-        
-        # Redirect based on role
-        if can_manage_faculty_system():
-            # If Dean/Admin created it, go to the selection page immediately
-            return redirect(url_for('faculty_main.select_substitutes', sub_request_id=sub_request.id))
-        else:
-            return redirect(url_for('faculty_main.my_schedule'))
-
-    return render_template('faculty/create_substitution_request.html', title='Request a Substitute', form=form, load=load, course=course)
-
-
-@main.route('/substitute/select/<int:sub_request_id>', methods=['GET'])
-@login_required
-def select_substitutes(sub_request_id):
-    sub_request = SubstitutionRequest.query.get_or_404(sub_request_id)
-    load = sub_request.teaching_load
-    permissions.require_label(load.section)
-    course = Course.query.filter_by(course_code=load.course_code).first()
-    description = course.course_description if course else (load.course_description or '')
-    load_sem = load_semester(load)
-    semester_ids = load_ids_for_semester(load_sem)
-    all_potential_substitutes = User.query.filter(User.id != load.user_id, User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').all()
-    available_faculty = []
-    conflicted_faculty = []
-    for faculty in all_potential_substitutes:
-        is_qualified = description in (faculty.subjects_taught or "")
-        conflict = TeachingLoad.query.filter(
-            TeachingLoad.user_id == faculty.id,
-            TeachingLoad.id.in_(semester_ids),
-            TeachingLoad.school_year == load.school_year,
-            TeachingLoad.day == load.day,
-            TeachingLoad.time_start < load.time_end,
-            TeachingLoad.time_end > load.time_start,
-        ).first()
-        if conflict:
-            conflicted_faculty.append({'faculty': faculty, 'is_qualified': is_qualified})
-        else:
-            available_faculty.append({'faculty': faculty, 'is_qualified': is_qualified})
-    return render_template('faculty/select_substitutes.html', title='Select Substitutes to Notify', sub_request=sub_request, available_faculty=available_faculty, conflicted_faculty=conflicted_faculty)
-
-@main.route('/substitute/notify/<int:sub_request_id>', methods=['POST'])
-@login_required
-def send_notifications(sub_request_id):
-    sub_request = SubstitutionRequest.query.get_or_404(sub_request_id)
-    load = sub_request.teaching_load
-    permissions.require_label(load.section)
-    faculty_ids_to_notify = request.form.getlist('faculty_ids')
-    if not faculty_ids_to_notify:
-        flash('You did not select any faculty to notify.', 'warning')
-        return redirect(url_for('faculty_main.select_substitutes', sub_request_id=sub_request.id))
-    for faculty_id in faculty_ids_to_notify:
-        message = (f"A substitute is needed for {load.course_code} ({load.course_description}) "
-                   f"on {sub_request.date_of_absence.strftime('%B %d, %Y')}. "
-                   f"This class is taught by {load.teacher.full_name}.")
-        notification = Notification(user_id=faculty_id, substitution_request_id=sub_request.id, message=message)
-        db.session.add(notification)
-    sub_request.status = 'pending'
-    db.session.commit()
-    flash(f'Successfully notified {len(faculty_ids_to_notify)} faculty members.', 'success')
-    return redirect(url_for('faculty_main.schedule_grid', faculty_id=load.user_id, semester=load_semester(load)))
-
 @main.route('/notifications')
 @login_required
 def view_notifications():
@@ -2177,36 +2009,6 @@ def clear_all_notifications():
     db.session.commit()
     flash('All notifications deleted.', 'success')
     return redirect(url_for('faculty_main.view_notifications'))
-
-@main.route('/substitute/accept/<int:notification_id>', methods=['POST'])
-@login_required
-def accept_substitution(notification_id):
-    notification = Notification.query.get_or_404(notification_id)
-    if notification.user_id != current_user.id:
-        return redirect(url_for('faculty_main.view_notifications'))
-    sub_request = notification.substitution_request
-    if sub_request.status != 'pending':
-        flash('This substitution request is no longer active.', 'warning')
-        notification.is_read = True
-        db.session.commit()
-        return redirect(url_for('faculty_main.view_notifications'))
-    sub_request.status = 'accepted'
-    sub_request.substitute_teacher_id = current_user.id
-    deans = User.query.filter_by(role='dean').all()
-    for dean in deans:
-        message = (f"{current_user.full_name} has accepted the request to substitute for "
-                   f"{sub_request.original_teacher.full_name}'s {sub_request.teaching_load.course_code} class "
-                   f"on {sub_request.date_of_absence.strftime('%B %d, %Y')}.")
-        dean_notification = Notification(user_id=dean.id, message=message)
-        db.session.add(dean_notification)
-    other_notifications = Notification.query.filter(Notification.substitution_request_id == sub_request.id, Notification.id != notification.id).all()
-    for notif in other_notifications:
-        notif.is_read = True
-    notification.is_read = True
-    db.session.commit()
-    flash('You have successfully accepted the substitution. The dean has been notified.', 'success')
-    return redirect(url_for('faculty_main.view_notifications'))
-
 
 def _setting_value(key):
     row = faculty_term.setting(key) if key in faculty_term.KEYS else SystemSetting.query.filter_by(key=key).first()
@@ -2507,102 +2309,6 @@ def analytics():
                            room_utilization=room_utilization, chart_data=chart_data, 
                            filter_form=filter_form, selected_department=selected_department,
                            overloaded_faculty=overloaded_faculty, underloaded_faculty=underloaded_faculty)
-
-@main.route('/absence-reports')
-@login_required
-def absence_reports_list():
-    
-    # 1. Get Active School Year
-    sy_setting = faculty_term.setting('school_year')
-    active_sy = sy_setting.value if sy_setting else None
-
-    # 2. Base Query (Filter by School Year)
-    query = SubstitutionRequest.query.join(TeachingLoad).filter(
-        TeachingLoad.school_year == active_sy
-    )
-    
-    # Get all records for processing
-    all_reports = [r for r in query.options(joinedload(SubstitutionRequest.teaching_load))
-                   .order_by(SubstitutionRequest.timestamp.desc()).all()
-                   if permissions.label_in_scope(r.teaching_load.section)]
-
-    # --- 3. CALCULATE KPIS ---
-    total_requests = len(all_reports)
-    
-    # Count Successful (Accepted or Completed)
-    covered_count = sum(1 for r in all_reports if r.status in ['accepted', 'completed'])
-    sub_rate = round((covered_count / total_requests * 100), 1) if total_requests > 0 else 0
-    
-    pending_count = sum(1 for r in all_reports if r.status == 'pending')
-
-    # Calculate Peak Day (e.g., "Monday")
-    day_counts = defaultdict(int)
-    for r in all_reports:
-        day_name = r.date_of_absence.strftime('%A')
-        day_counts[day_name] += 1
-    peak_day = max(day_counts, key=day_counts.get) if day_counts else "N/A"
-
-
-    # --- 4. LEADERBOARDS ---
-    
-    # Top Substitutes (The Heroes)
-    sub_counts = defaultdict(int)
-    for r in all_reports:
-        if r.substitute_teacher:
-            sub_counts[r.substitute_teacher.full_name] += 1
-    
-    # Sort and take Top 5
-    top_substitutes = sorted(sub_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-
-    # Top Requesters (Neutral renaming)
-    req_counts = defaultdict(int)
-    for r in all_reports:
-        req_counts[r.original_teacher.full_name] += 1
-    
-    top_requesters = sorted(req_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-
-
-    # --- 5. CHART DATA (Monthly Trend) ---
-    # Initialize current academic months (approximate)
-    month_data = defaultdict(int)
-    for r in all_reports:
-        month_key = r.date_of_absence.strftime('%b') # e.g., "Jan", "Feb"
-        month_data[month_key] += 1
-    
-    # Prepare data for Chart.js
-    chart_labels = list(month_data.keys())
-    chart_values = list(month_data.values())
-
-    chart_payload = {
-        'labels': chart_labels,
-        'data': chart_values,
-        'top_subs_labels': [x[0] for x in top_substitutes],
-        'top_subs_data': [x[1] for x in top_substitutes],
-        'top_req_labels': [x[0] for x in top_requesters],
-        'top_req_data': [x[1] for x in top_requesters]
-    }
-
-    return render_template('faculty/absence_reports.html', 
-                           title='Absence & Substitution Reports', 
-                           reports=all_reports,
-                           total_requests=total_requests,
-                           sub_rate=sub_rate,
-                           pending_count=pending_count,
-                           peak_day=peak_day,
-                           chart_data=chart_payload)
-
-
-@main.route('/absence-report/complete/<int:report_id>', methods=['POST'])
-@login_required
-def mark_report_completed(report_id):
-        
-    report = SubstitutionRequest.query.get_or_404(report_id)
-    permissions.require_label(report.teaching_load.section)
-    report.status = 'completed'
-    db.session.commit()
-    
-    flash('Report has been marked as completed.', 'success')
-    return redirect(url_for('faculty_main.absence_reports_list'))
 
 @main.route('/schedule-for/<int:faculty_id>')
 @login_required
@@ -3009,36 +2715,6 @@ def my_analytics():
 
     return render_template('faculty/my_analytics.html', title='My Analytics', workload_by_sy=workload_by_sy,
                            labels=SEMESTER_LABELS)
-
-@main.route('/request-substitution')
-@login_required
-def request_substitution():
-    
-    # This route now simply redirects to the schedule page in "request mode"
-    return redirect(url_for('faculty_main.my_schedule', request_sub='true'))
-
-@main.route('/substitution/accept/<int:request_id>')
-@login_required
-def accept_substitution_request(request_id):
-
-    sub_request = SubstitutionRequest.query.get_or_404(request_id)
-
-    if sub_request.status != 'pending':
-        flash('This substitution request is no longer available.', 'warning')
-        return redirect(url_for('faculty_main.dashboard'))
-    
-    if sub_request.original_teacher_id == current_user.id:
-        flash('You cannot accept your own substitution request.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
-
-    # Update the request
-    sub_request.status = 'accepted'
-    sub_request.substitute_teacher_id = current_user.id
-    db.session.commit()
-
-
-    flash(f'You have successfully accepted the request to substitute for {sub_request.original_teacher.full_name}. Thank you!', 'success')
-    return redirect(url_for('faculty_main.my_schedule'))
 
 @main.route('/section-schedule/delete/<int:schedule_id>', methods=['POST'])
 @login_required
@@ -3582,57 +3258,9 @@ def my_salary():
                 total_scheduled_hours += dur
         curr += delta
 
-    # 4. CALCULATE DEDUCTIONS (Absences)
-    absences = SubstitutionRequest.query.filter(
-        SubstitutionRequest.original_teacher_id == current_user.id,
-        SubstitutionRequest.date_of_absence >= start_date,
-        SubstitutionRequest.date_of_absence <= end_date,
-        SubstitutionRequest.status.in_(['pending', 'accepted', 'completed'])
-    ).all()
-
-    total_deduction_hours = 0
-    deduction_details = []
-    
-    for abs_req in absences:
-        load = abs_req.teaching_load
-        # Use Helper
-        dur = calc_duration(load.time_start, load.time_end)
-        total_deduction_hours += dur
-        deduction_details.append({
-            'date': abs_req.date_of_absence,
-            'course': load.course_code,
-            'hours': round(dur, 2),
-            'status': abs_req.status
-        })
-
-    # 5. CALCULATE ADDITIONS (Substitutions)
-    substitutions = SubstitutionRequest.query.filter(
-        SubstitutionRequest.substitute_teacher_id == current_user.id,
-        SubstitutionRequest.date_of_absence >= start_date,
-        SubstitutionRequest.date_of_absence <= end_date,
-        SubstitutionRequest.status == 'completed'
-    ).all()
-
-    total_sub_hours = 0
-    sub_details = []
-    
-    for sub in substitutions:
-        load = sub.teaching_load
-        # Use Helper
-        dur = calc_duration(load.time_start, load.time_end)
-        total_sub_hours += dur
-        sub_details.append({
-            'id': sub.id,          # <--- Add ID
-            'status': sub.status,  # <--- Add Status
-            'date': sub.date_of_absence,
-            'course': load.course_code,
-            'original_teacher': sub.original_teacher.full_name,
-            'hours': round(dur, 2)
-        })
-
     # 6. FINAL MATH
     rate = current_user.hourly_rate or 0
-    net_hours = total_scheduled_hours - total_deduction_hours + total_sub_hours
+    net_hours = total_scheduled_hours
     gross_pay = net_hours * rate
 
     return render_template('faculty/my_salary.html', title='My Salary',
@@ -3640,46 +3268,8 @@ def my_salary():
                            start_date=start_date, end_date=end_date,
                            rate=rate,
                            total_scheduled_hours=round(total_scheduled_hours, 2),
-                           total_deduction_hours=round(total_deduction_hours, 2),
-                           total_sub_hours=round(total_sub_hours, 2),
                            net_hours=round(net_hours, 2),
-                           gross_pay=round(gross_pay, 2),
-                           deduction_details=deduction_details,
-                           sub_details=sub_details)
-
-@main.route('/substitution/upload-proof/<int:request_id>', methods=['GET', 'POST'])
-@login_required
-def upload_proof(request_id):
-    sub_request = SubstitutionRequest.query.get_or_404(request_id)
-    
-    # Security: Only the substitute OR the original teacher (if makeup/online) can upload
-    if sub_request.substitute_teacher_id != current_user.id and sub_request.original_teacher_id != current_user.id:
-        flash('You are not authorized to upload proof for this class.', 'error')
-        return redirect(url_for('faculty_main.dashboard'))
-
-    form = UploadProofForm()
-    
-    if form.validate_on_submit():
-        if form.proof.data:
-            file = form.proof.data
-            filename = secure_filename(f"proof_{sub_request.id}_{current_user.id}_{file.filename}")
-            
-            # Ensure directory exists
-            upload_dir = current_app.config['UPLOAD_FOLDER']
-            if not os.path.exists(upload_dir):
-                os.makedirs(upload_dir)
-                
-            file.save(os.path.join(upload_dir, filename))
-            
-            # Save to DB
-            sub_request.proof_file = filename
-            sub_request.status = 'completed' # Auto-mark as completed when proof is sent
-            db.session.commit()
-            
-            flash('Proof uploaded successfully. The request is now marked as Completed.', 'success')
-            return redirect(url_for('faculty_main.view_notifications')) # Or redirect to My Schedule
-
-    return render_template('faculty/upload_proof.html', title='Upload Proof', form=form, sub_request=sub_request)
+                           gross_pay=round(gross_pay, 2))
 
 def _account_action(back, action, user_id, *args, done='%s'):
     """Run one account change of website/faculty/accounts.py: commit, or change nothing."""

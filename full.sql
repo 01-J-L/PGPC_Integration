@@ -2258,6 +2258,44 @@ CREATE TABLE IF NOT EXISTS `grade_extra_scores` (
   CONSTRAINT `grade_extra_scores_ibfk_1` FOREIGN KEY (`grade_id`) REFERENCES `grades` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Automatic Assign on the section schedule (0046): the day a subject is fixed to in a program
+CREATE TABLE IF NOT EXISTS `auto_schedule_fixed_days` (
+  `program_id` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `code_key` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `day` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `updated_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`program_id`,`code_key`),
+  CONSTRAINT `auto_schedule_fixed_days_ibfk_1` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Automatic Assign phase 2 (0047): each saved run (settings, undo) and the classes it created
+CREATE TABLE IF NOT EXISTS `auto_schedule_runs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `program_id` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `section` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `school_year` varchar(9) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `semester` int NOT NULL,
+  `settings` text COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime NOT NULL,
+  `undone_at` datetime DEFAULT NULL,
+  `undone_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `program_id` (`program_id`),
+  KEY `ix_auto_schedule_runs_section` (`section`,`school_year`,`semester`),
+  CONSTRAINT `auto_schedule_runs_ibfk_1` FOREIGN KEY (`program_id`) REFERENCES `programs` (`program_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `auto_schedule_run_loads` (
+  `run_id` int NOT NULL,
+  `teaching_load_id` int NOT NULL,
+  PRIMARY KEY (`run_id`,`teaching_load_id`),
+  KEY `ix_auto_schedule_run_loads_teaching_load_id` (`teaching_load_id`),
+  CONSTRAINT `auto_schedule_run_loads_ibfk_1` FOREIGN KEY (`run_id`) REFERENCES `auto_schedule_runs` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `auto_schedule_run_loads_ibfk_2` FOREIGN KEY (`teaching_load_id`) REFERENCES `teaching_loads` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2312,7 +2350,9 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0042_dean_programs', 'built into full.sql', NOW()),
   ('0043_program_codes', 'built into full.sql', NOW()),
   ('0044_lab_grading', 'built into full.sql', NOW()),
-  ('0045_grade_extra_scores', 'built into full.sql', NOW());
+  ('0045_grade_extra_scores', 'built into full.sql', NOW()),
+  ('0046_auto_schedule_fixed_days', 'built into full.sql', NOW()),
+  ('0047_auto_schedule_runs', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 
