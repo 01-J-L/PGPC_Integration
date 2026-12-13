@@ -74,7 +74,7 @@ _BY_CAPABILITY = {
                         'grading_remove_faculty_load', 'grading_admin_add_irregular_student',
                         'import_faculty_loads', 'export_faculty_loads', 'export_faculty_loads_page',
                         'auto_schedule_setup', 'auto_schedule_preview', 'auto_schedule_apply',
-                        'auto_schedule_undo'),
+                        'auto_schedule_undo', 'clear_section_schedule'),
     'rooms.manage': ('delete_room',),
     'programs.view': ('manage_programs', 'view_program_curriculum', 'grading_manage_programs', 'grading_add_program',
                       'grading_view_program_subjects', 'download_template'),

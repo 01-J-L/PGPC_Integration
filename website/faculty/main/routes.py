@@ -4470,3 +4470,5 @@ from website.faculty.main import grading_routes  # noqa: E402,F401
 
 # Automatic Assign on the section schedule grid (same blueprint; the manual grid above is unchanged)
 from website.faculty.main import auto_schedule_routes  # noqa: E402,F401
+# Clear section: delete all classes of a section's term at once (the one-by-one delete above is unchanged)
+from website.faculty.main import section_clear_routes  # noqa: E402,F401
