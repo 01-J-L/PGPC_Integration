@@ -193,6 +193,7 @@
                                         data-course-code="{{ schedule.course_code }}"
                                         data-room="{{ schedule.room }}"
                                         data-teacher-id="{{ schedule.teacher.id if schedule.teacher else '' }}"
+                                        data-teacher-name="{{ schedule.teacher.full_name if schedule.teacher else '' }}"
                                         data-day="{{ schedule.day }}"
                                         data-time-start="{{ schedule.time_start.strftime('%H:%M') }}"
                                         data-time-end="{{ schedule.time_end.strftime('%H:%M') }}"
@@ -532,6 +533,7 @@
                 this.editData = {
                     id: d.scheduleId,
                     user_id: d.teacherId,
+                    teacher_name: d.teacherName || '',
                     course_id: COURSE_MAP[normalizeCourseCode(d.courseCode)] || normalizeCourseCode(d.courseCode),
                     room: d.room,
                     // Native time inputs want 24h "HH:MM".
@@ -721,6 +723,10 @@
                 });
 
                 if (currentFac) {
+                    // a class may keep a teacher who is not in this list (given before the program rule)
+                    if (![...facSelect.options].some(o => o.value === String(currentFac)) && facElId === 'edit_faculty') {
+                        facSelect.add(new Option((this.editData.teacher_name || 'Current teacher') + ' (current)', String(currentFac)));
+                    }
                     facSelect.value = String(currentFac);
                 }
             }

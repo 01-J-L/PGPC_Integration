@@ -125,6 +125,29 @@ EXPERTISE_LABELS = {
 EXPERTISE_CHOICES = [('PROFED', EXPERTISE_LABELS['PROFED']), ('GENED', EXPERTISE_LABELS['GENED'])]
 
 
+GENED_CODES = ('GENED', 'MINOR')
+PROFED_CODES = ('PROFED', 'MAJOR')
+
+
+def is_gened(user):
+    return (getattr(user, 'expertise_type', None) or '').strip().upper() in GENED_CODES
+
+
+def schedulable_teachers(program, user=None):
+    """Active teachers that may be given a class of a section of `program`, by name.
+
+    A program chair gets the PROFED teachers of that program and every GENED teacher; a teacher with no
+    expertise set is left out for them. Admins and deans keep every teacher."""
+    from website.models import User
+    teachers = (User.query.filter(User.role.in_(TEACHING_ROLES), User.status == 'active')
+                .order_by(User.full_name).all())
+    if role_of(user) != CHAIR:
+        return teachers
+    program_id = getattr(program, 'program_id', program)
+    return [t for t in teachers if is_gened(t) or (
+        (t.expertise_type or '').strip().upper() in PROFED_CODES and t.program_id == program_id)]
+
+
 def expertise_label(code):
     return EXPERTISE_LABELS.get((code or '').strip().upper(), code or '')
 

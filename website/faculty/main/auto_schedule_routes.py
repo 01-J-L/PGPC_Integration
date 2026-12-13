@@ -91,8 +91,7 @@ def _context(program_id, section_name, semester, curriculum_id=None):
         if not scheduled[key]:
             offered[key] = row
 
-    teachers = (User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.status == 'active')
-                .order_by(User.full_name).all())
+    teachers = permissions.schedulable_teachers(program)     # a chair: the program's PROFED + every GENED
     rooms = [r.room_name for r in Room.query.order_by(Room.room_name).all()]
     return {'program': program, 'section_name': section_name, 'label': label, 'school_year': school_year,
             'semester': semester, 'section': section, 'version': version, 'year': year, 'rows': rows,

@@ -1186,7 +1186,8 @@ def section_schedule_grid(program_id, section_name, semester):
     delete_form = DeleteScheduleForm()
 
     # --- 2. POPULATE DROPDOWNS ---
-    relevant_faculty = User.query.filter(User.role.in_(permissions.TEACHING_ROLES), User.status == 'active').order_by(User.full_name).all()
+    # A program chair gets the program's PROFED teachers + every GENED teacher (permissions.schedulable_teachers)
+    relevant_faculty = permissions.schedulable_teachers(program)
     faculty_choices = [(str(f.id), f.full_name) for f in relevant_faculty]
 
     # Subjects come from the chosen curriculum version. Loads that are already
@@ -1255,6 +1256,8 @@ def section_schedule_grid(program_id, section_name, semester):
                         raise ValueError('unknown subject')
                     faculty_member = next((u for u in relevant_faculty if str(u.id) == str(add_form.faculty.data)), None)
                     if faculty_member is None:
+                        flash('Choose a teacher from the list: a program chair can assign the program\'s teachers '
+                              'and the GenEd teachers.', 'error')
                         raise ValueError('choose a teacher from the list')
 
                     # Overlap checks are scoped to this semester as well as the
@@ -1336,7 +1339,11 @@ def section_schedule_grid(program_id, section_name, semester):
                     flash('That subject is not part of the selected curriculum.', 'error')
                     raise ValueError('unknown subject')
                 faculty_member = next((u for u in relevant_faculty if str(u.id) == str(edit_form.faculty.data)), None)
+                if faculty_member is None and str(schedule_to_edit.user_id) == str(edit_form.faculty.data):
+                    faculty_member = schedule_to_edit.teacher          # keeps a teacher given before the program rule
                 if faculty_member is None:
+                    flash('Choose a teacher from the list: a program chair can assign the program\'s teachers '
+                          'and the GenEd teachers.', 'error')
                     raise ValueError('choose a teacher from the list')
                 new_room = edit_form.room.data
                 new_day = edit_form.day.data or schedule_to_edit.day
