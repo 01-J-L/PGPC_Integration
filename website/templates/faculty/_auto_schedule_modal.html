@@ -130,6 +130,25 @@
                                class="w-32 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
                         <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">counts the classes already on the grid</span>
                     </div>
+                    <div>
+                        <label class="block font-medium mb-1">Most hours a week for a teacher the system picks</label>
+                        <input type="number" min="1" max="60" step="0.5" x-model="settings.teacher_max_hours" placeholder="No limit"
+                               class="w-32 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                        <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">counts their classes already saved this term</span>
+                    </div>
+                </div>
+                <div x-show="setup.other_sections && setup.other_sections.length" class="rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-900/20 px-3 py-2">
+                    <p class="font-medium">Also schedule these sections of year <span x-text="setup.year"></span></p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-1.5">They get the same subjects and settings and are placed together with <span x-text="setup.section"></span>, so no two of them clash. A subject a section already has is left out there.</p>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="o in setup.other_sections" :key="o.name">
+                            <label class="flex items-center gap-1.5 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-slate-800 text-xs cursor-pointer">
+                                <input type="checkbox" :value="o.name" x-model="settings.sections" class="rounded text-indigo-600">
+                                <span class="font-semibold" x-text="o.name"></span>
+                                <span class="text-gray-500 dark:text-gray-400" x-text="o.scheduled ? '(' + o.scheduled + ' subject' + (o.scheduled === 1 ? '' : 's') + ' already scheduled)' : '(empty)'"></span>
+                            </label>
+                        </template>
+                    </div>
                 </div>
                 <div class="grid md:grid-cols-2 gap-5">
                     <div>
@@ -160,7 +179,7 @@
             <div x-show="!loading && step === 2">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <p class="text-xs text-gray-500 dark:text-gray-400">
-                        Set each subject's teacher and its meetings a week. For example 2 lecture meetings of 1.5 hours and 1 laboratory meeting of 3 hours.
+                        Set each subject's teacher and its meetings a week. For example 2 lecture meetings of 1.5 hours and 1 laboratory meeting of 3 hours. "Let the system pick" chooses, for each section, a teacher who taught the subject before, keeping the same one across sections while they have room.
                     </p>
                     <label class="flex items-center gap-1.5 text-xs">
                         <input type="checkbox" x-model="rememberFixed" class="rounded text-indigo-600">
@@ -196,10 +215,14 @@
                                     <select x-model="s.teacher_id" :disabled="!s.include"
                                             class="w-44 px-2 py-1.5 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
                                         <option value="">Choose&hellip;</option>
+                                        <option value="auto" :disabled="!s.pickable">Let the system pick</option>
                                         <template x-for="t in setup.teachers" :key="t.id">
                                             <option :value="String(t.id)" x-text="t.name" :selected="String(t.id) === s.teacher_id"></option>
                                         </template>
                                     </select>
+                                    <p x-show="s.include && s.teacher_id === 'auto'" class="mt-0.5 text-[10px] text-indigo-600 dark:text-indigo-300"
+                                       x-text="'from the ' + s.pickable + ' teacher' + (s.pickable === 1 ? '' : 's') + ' who taught it'"></p>
+                                    <p x-show="s.include && !s.pickable && !s.teacher_id" class="mt-0.5 text-[10px] text-gray-400">no one taught it yet: choose</p>
                                 </td>
                                 <td class="px-2 py-2 whitespace-nowrap">
                                     <input type="number" min="0" max="6" x-model="s.lec_meetings" :disabled="!s.include" class="w-12 px-1.5 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded dark:text-white">
@@ -258,9 +281,24 @@
                     <p x-show="result.unplaced.length" class="text-xs mt-0.5">The ones below could not be placed. Change a setting and run again, or save these and add the rest by hand.</p>
                     <p x-show="!result.unplaced.length" class="text-xs mt-0.5">Nothing is saved yet. Saving adds them as drafts; faculty are notified only when you click "Save &amp; Notify Faculty".</p>
                 </div>
+                <ul x-show="result.skipped && result.skipped.length" class="mb-3 space-y-0.5">
+                    <template x-for="k in result.skipped" :key="k.section">
+                        <li class="text-xs text-gray-500 dark:text-gray-400"><span class="font-semibold" x-text="k.section"></span> already has <span x-text="k.subjects.join(', ')"></span>, so those were left out there.</li>
+                    </template>
+                </ul>
+                <div x-show="result.sections && result.sections.length > 1" class="flex flex-wrap gap-1.5 mb-3">
+                    <template x-for="name in result.sections" :key="name">
+                        <button type="button" @click="viewSection = name"
+                                :class="viewSection === name ? 'bg-indigo-600 text-white border-indigo-600' : 'border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-slate-700'"
+                                class="px-3 py-1 rounded-full border text-xs font-semibold">
+                            <span x-text="name"></span>
+                            <span class="font-normal" x-text="'(' + result.placed.filter(p => p.section === name).length + ')'"></span>
+                        </button>
+                    </template>
+                </div>
                 <ul x-show="result.unplaced.length" class="mb-4 space-y-1">
                     <template x-for="u in result.unplaced" :key="u.key">
-                        <li class="text-xs"><span class="font-semibold" x-text="u.subject_code + ' ' + u.kind.toLowerCase() + ' (' + u.hours + ' h)'"></span>:
+                        <li class="text-xs"><span class="font-semibold" x-text="(result.sections && result.sections.length > 1 ? u.section + ': ' : '') + u.subject_code + ' ' + u.kind.toLowerCase() + ' (' + u.hours + ' h)'"></span>:
                             <span x-text="u.reason"></span></li>
                     </template>
                 </ul>
@@ -269,16 +307,17 @@
                         <div>
                             <p class="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400 mb-1 text-center" x-text="d"></p>
                             <div class="space-y-1.5">
-                                <template x-for="p in result.placed.filter(x => x.day === d)" :key="p.key">
+                                <template x-for="p in shown().filter(x => x.day === d)" :key="p.key">
                                     <div class="p-2 rounded-md text-xs bg-yellow-100 dark:bg-yellow-900/40 border border-yellow-300 dark:border-yellow-700">
                                         <p class="font-bold text-yellow-900 dark:text-yellow-200"><span x-text="p.subject_code"></span>
                                             <span class="font-normal" x-text="'(' + p.kind + ')'"></span></p>
                                         <p x-text="p.time"></p>
                                         <p class="font-mono text-[10px]">Rm: <span x-text="p.room"></span></p>
-                                        <p class="font-semibold" x-text="p.teacher"></p>
+                                        <p class="font-semibold"><span x-text="p.teacher"></span>
+                                            <span x-show="p.picked" class="ml-0.5 text-[9px] uppercase bg-indigo-600 text-white px-1 rounded" title="Picked by the system">picked</span></p>
                                     </div>
                                 </template>
-                                <p x-show="!result.placed.some(x => x.day === d)" class="text-center text-xs text-gray-400">&mdash;</p>
+                                <p x-show="!shown().some(x => x.day === d)" class="text-center text-xs text-gray-400">&mdash;</p>
                             </div>
                         </div>
                     </template>
@@ -322,11 +361,13 @@ document.addEventListener('alpine:init', () => {
         curriculumId: {{ (selected_curriculum.id|string if selected_curriculum else '')|tojson }},
         setup: { section: '', curricula: [], subjects: [], teachers: [], rooms: [], days: [], locked: null, curriculum: null },
         settings: { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], start: '07:30', end: '19:00',
-                    lunch_start: '', lunch_end: '', max_hours: 8, lecture_rooms: [], lab_rooms: [] },
+                    lunch_start: '', lunch_end: '', max_hours: 8, lecture_rooms: [], lab_rooms: [],
+                    teacher_max_hours: 24, sections: [] },
         subjects: [],
         rememberFixed: true,
         usedLast: false,
-        result: { placed: [], unplaced: [], meetings: 0 },
+        result: { placed: [], unplaced: [], meetings: 0, sections: [], skipped: [] },
+        viewSection: '',
 
         open() {
             this.show = true; this.step = 1; this.error = '';
@@ -352,6 +393,7 @@ document.addEventListener('alpine:init', () => {
                 if (data.curriculum) this.curriculumId = String(data.curriculum.id);
                 this.settings.lecture_rooms = [...data.lecture_rooms];
                 this.settings.lab_rooms = [...data.lab_rooms];
+                this.settings.sections = [];
                 this.subjects = data.subjects.map(s => {
                     const units = Number(s.units) || 3;
                     return {
@@ -375,9 +417,11 @@ document.addEventListener('alpine:init', () => {
             const roomsOf = list => (Array.isArray(list) ? list : []).filter(r => rooms.has(r));
             const st = this.settings;
             if (Array.isArray(last.days) && last.days.length) st.days = last.days.filter(d => this.setup.days.includes(d));
-            ['start', 'end', 'lunch_start', 'lunch_end', 'max_hours'].forEach(k => { if (last[k] !== undefined && last[k] !== null) st[k] = last[k]; });
+            ['start', 'end', 'lunch_start', 'lunch_end', 'max_hours', 'teacher_max_hours'].forEach(k => { if (last[k] !== undefined && last[k] !== null) st[k] = last[k]; });
             if (Array.isArray(last.lecture_rooms)) st.lecture_rooms = roomsOf(last.lecture_rooms);
             if (Array.isArray(last.lab_rooms)) st.lab_rooms = roomsOf(last.lab_rooms);
+            const others = new Set((this.setup.other_sections || []).map(o => o.name));
+            if (Array.isArray(last.sections)) st.sections = last.sections.filter(n => others.has(n));
             if (last.remember_fixed_days !== undefined) this.rememberFixed = !!last.remember_fixed_days;
             const byCode = Object.fromEntries((last.subjects || []).map(r => [r.code, r]));
             this.subjects.forEach(s => {
@@ -385,6 +429,7 @@ document.addEventListener('alpine:init', () => {
                 if (!r || s.scheduled) return;
                 s.include = !!r.include;
                 if (r.teacher_id && teachers.has(String(r.teacher_id))) s.teacher_id = String(r.teacher_id);
+                else if (r.teacher_id === 'auto' && s.pickable) s.teacher_id = 'auto';
                 ['lec_meetings', 'lec_hours', 'lab_meetings', 'lab_hours'].forEach(k => { if (r[k] !== undefined && r[k] !== null && r[k] !== '') s[k] = r[k]; });
                 if (r.fixed_day !== undefined) s.fixed_day = r.fixed_day || '';
                 if (r.custom_rooms) { s.custom_rooms = true; s.lec_rooms = roomsOf(r.lec_rooms); s.lab_rooms = roomsOf(r.lab_rooms); }
@@ -429,6 +474,7 @@ document.addEventListener('alpine:init', () => {
                 curriculum_id: this.curriculumId,
                 days: this.settings.days, start: this.settings.start, end: this.settings.end,
                 lunch_start: this.settings.lunch_start, lunch_end: this.settings.lunch_end, max_hours: this.settings.max_hours,
+                teacher_max_hours: this.settings.teacher_max_hours, sections: this.settings.sections,
                 remember_fixed_days: this.rememberFixed,
                 lecture_rooms: this.settings.lecture_rooms, lab_rooms: this.settings.lab_rooms,
                 subjects: this.subjects.filter(s => !s.scheduled).map(s => ({
@@ -444,9 +490,14 @@ document.addEventListener('alpine:init', () => {
             this.loading = true; this.loadingText = 'Finding free times, rooms and teachers...'; this.error = '';
             try {
                 this.result = await this.request(this.urls.preview, this.payload());
+                this.viewSection = (this.result.sections || [])[0] || '';
                 this.step = 3;
             } catch (e) { this.error = e.message; }
             this.loading = false;
+        },
+        shown() {
+            if (!this.result.sections || this.result.sections.length < 2) return this.result.placed;
+            return this.result.placed.filter(p => p.section === this.viewSection);
         },
         previewDays() {
             const used = new Set(this.result.placed.map(p => p.day));
@@ -456,7 +507,7 @@ document.addEventListener('alpine:init', () => {
             this.loading = true; this.loadingText = 'Checking again and saving...'; this.error = '';
             try {
                 const body = this.payload();
-                body.placements = this.result.placed.map(p => ({ key: p.key, day: p.day, start: p.start, end: p.end, room: p.room }));
+                body.placements = this.result.placed.map(p => ({ key: p.key, day: p.day, start: p.start, end: p.end, room: p.room, teacher_id: p.teacher_id }));
                 const data = await this.request(this.urls.apply, body);
                 window.location.href = data.redirect;
                 return;

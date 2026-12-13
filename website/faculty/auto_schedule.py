@@ -74,21 +74,35 @@ def label_time(minutes):
 # ---------------------------------------------------------------------------
 
 class Meeting(object):
-    """One class meeting to place: e.g. the 2nd lecture of CC 104."""
-    __slots__ = ('key', 'code', 'kind', 'minutes', 'teacher_id', 'rooms', 'fixed_day')
+    """One class meeting to place: e.g. the 2nd lecture of CC 104 in BSCS 1A.
 
-    def __init__(self, key, code, kind, minutes, teacher_id, rooms, fixed_day=None):
+    `section` is the schedule label ('' when one section is scheduled alone, as in the unit tests)."""
+    __slots__ = ('key', 'code', 'kind', 'minutes', 'teacher_id', 'rooms', 'fixed_day', 'section')
+
+    def __init__(self, key, code, kind, minutes, teacher_id, rooms, fixed_day=None, section=''):
         self.key, self.code, self.kind, self.minutes = key, code, kind, int(minutes)
         self.teacher_id, self.rooms, self.fixed_day = teacher_id, list(rooms), fixed_day or None
+        self.section = (section or '').strip().upper()
+
+    def copy(self, key, section, teacher_id):
+        return Meeting(key, self.code, self.kind, self.minutes, teacher_id, self.rooms, self.fixed_day, section)
 
 
 class Busy(object):
-    """A saved class: what it occupies. `own` = it is a class of the section being scheduled."""
-    __slots__ = ('day', 'start', 'end', 'room', 'teacher_id', 'own')
+    """A saved class: what it occupies. `section` is its schedule label; True / False are kept for the single-section
+    callers: True = the section being scheduled (label ''), False = another section."""
+    __slots__ = ('day', 'start', 'end', 'room', 'teacher_id', 'section')
 
-    def __init__(self, day, start, end, room, teacher_id, own):
+    def __init__(self, day, start, end, room, teacher_id, section):
         self.day, self.start, self.end = day, start, end
-        self.room, self.teacher_id, self.own = (room or '').strip().upper(), teacher_id, own
+        self.room, self.teacher_id = (room or '').strip().upper(), teacher_id
+        if section is True:
+            section = ''
+        elif section is False or section is None:
+            section = None
+        else:
+            section = section.strip().upper()
+        self.section = section
 
 
 def _overlaps(a_start, a_end, b_start, b_end):
@@ -111,7 +125,7 @@ def _domain(meeting, busy_by_day, settings):
                 blocked['lunch'] += 1
             else:
                 here = [b for b in busy if _overlaps(start, end, b.start, b.end)]
-                if any(b.own for b in here):
+                if any(b.section == meeting.section for b in here):
                     blocked['section'] += 1
                 elif meeting.teacher_id and any(b.teacher_id == meeting.teacher_id for b in here):
                     blocked['teacher'] += 1
@@ -145,12 +159,12 @@ def _why(meeting, blocked, settings):
 
 
 def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT):
-    """Place every meeting without a conflict.
+    """Place every meeting without a conflict. The meetings may belong to several sections.
 
     meetings  [Meeting]
     busy      [Busy]: every saved class of the term
     settings  {'days': [...], 'start': min, 'end': min, 'lunch': (min, min) | None, 'step': min,
-               'max_minutes': per day for the section | None}
+               'max_minutes': per day for each section | None}
 
     Returns {'placed': {key: (day, start, end, room)}, 'unplaced': {key: reason}, 'complete': bool, 'steps': n}.
     """
@@ -166,20 +180,24 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
         if not values:
             reasons[m.key] = _why(m, blocked, settings)
 
-    # the section's own classes, per day (saved ones + the ones placed in this run)
-    section_day = {d: [(b.start, b.end) for b in busy_by_day.get(d, ()) if b.own] for d in set(DAYS) | set(busy_by_day)}
+    # each section's classes per day: the saved ones + the ones placed in this run
+    sections = {m.section for m in meetings}
+    section_day = {}
+    for b in busy:
+        if b.section in sections:
+            section_day.setdefault((b.section, b.day), []).append((b.start, b.end))
     max_minutes = settings.get('max_minutes')
-    day_minutes = Counter({d: sum(e - s for s, e in iv) for d, iv in section_day.items()})
+    day_minutes = Counter({k: sum(e - s for s, e in iv) for k, iv in section_day.items()})
     subject_days = {}
     order = {d: i for i, d in enumerate(DAYS)}
 
     def score(m, v):
         day, start, end, room = v
         s = 0.0
-        if subject_days.get(m.code, Counter())[day]:
+        if subject_days.get((m.section, m.code), Counter())[day]:
             s += 1000                                    # spread a subject over different days
-        s += day_minutes[day] / 60.0 * 6                 # balance the days
-        intervals = section_day.get(day) or []
+        s += day_minutes[(m.section, day)] / 60.0 * 6    # balance the days
+        intervals = section_day.get((m.section, day)) or []
         if intervals:
             gap = min(max(0, start - e, s_ - end) for s_, e in intervals)
             s += gap / 30.0 * 3                          # no long waits between classes
@@ -189,7 +207,7 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
         return s
 
     def fits(m, v):
-        return not max_minutes or day_minutes[v[0]] + m.minutes <= max_minutes
+        return not max_minutes or day_minutes[(m.section, v[0])] + m.minutes <= max_minutes
 
     started, steps = _time.time(), [0]
     placed = {}
@@ -199,24 +217,32 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
 
     def place(m, v):
         placed[m.key] = v
-        section_day.setdefault(v[0], []).append((v[1], v[2]))
-        day_minutes[v[0]] += m.minutes
-        subject_days.setdefault(m.code, Counter())[v[0]] += 1
+        section_day.setdefault((m.section, v[0]), []).append((v[1], v[2]))
+        day_minutes[(m.section, v[0])] += m.minutes
+        subject_days.setdefault((m.section, m.code), Counter())[v[0]] += 1
 
     def unplace(m, v):
         del placed[m.key]
-        section_day[v[0]].remove((v[1], v[2]))
-        day_minutes[v[0]] -= m.minutes
-        subject_days[m.code][v[0]] -= 1
+        section_day[(m.section, v[0])].remove((v[1], v[2]))
+        day_minutes[(m.section, v[0])] -= m.minutes
+        subject_days[(m.section, m.code)][v[0]] -= 1
 
-    def prune(open_keys, v, live):
+    def still_free(m, v, n, x):
+        """Can open meeting `n` still use slot `x` once `m` sits in slot `v`?"""
+        if x[0] != v[0]:
+            return True
+        if _overlaps(v[1], v[2], x[1], x[2]) and (
+                n.section == m.section or (n.teacher_id and n.teacher_id == m.teacher_id) or
+                x[3].strip().upper() == v[3].strip().upper()):
+            return False
+        return n.section != m.section or fits(n, x)
+
+    def prune(m, open_keys, v, live):
         """Forward checking: the slots of the open meetings that are still possible after `v` is placed."""
-        day, start, end = v[0], v[1], v[2]
         out = {}
         for k in open_keys:
             n = by_key[k]
-            kept = [x for x in live[k] if not (x[0] == day and _overlaps(start, end, x[1], x[2])) and
-                    (x[0] != day or fits(n, x))]
+            kept = [x for x in live[k] if still_free(m, v, n, x)]
             if not kept:
                 return None
             out[k] = kept
@@ -236,7 +262,7 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
         rest = [x for x in open_keys if x != k]
         for v in sorted((v for v in live[k] if fits(m, v)), key=lambda v: (score(m, v), v)):
             place(m, v)
-            narrowed = prune(rest, v, live)
+            narrowed = prune(m, rest, v, live)
             if narrowed is not None and search(rest, narrowed):
                 return True
             unplace(m, v)
@@ -248,7 +274,7 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
         complete = search(open_keys, {k: domains[k] for k in open_keys}) and not reasons
     except Stop:
         complete = False
-    except RecursionError:                               # never with a section's subjects; be safe anyway
+    except RecursionError:                               # never with a year level's subjects; be safe anyway
         complete = False
 
     if len(placed) != len(open_keys):
@@ -264,15 +290,13 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
             remaining.remove(k)
             options = sorted((v for v in live[k] if fits(m, v)), key=lambda v: (score(m, v), v))
             if not options:
-                reasons[k] = ('Its free times are all used by the other subjects placed for this section. '
+                reasons[k] = ('Its free times are all used by the other subjects placed in this run. '
                               'Allow more class days or hours, or choose more rooms.')
                 continue
             place(m, options[0])
             for other in remaining:
                 n = by_key[other]
-                live[other] = [x for x in live[other] if not (x[0] == options[0][0] and
-                                                              _overlaps(options[0][1], options[0][2], x[1], x[2]))
-                               and (x[0] != options[0][0] or fits(n, x))]
+                live[other] = [x for x in live[other] if still_free(m, options[0], n, x)]
         complete = False
 
     return {'placed': dict(placed), 'unplaced': reasons, 'complete': complete and not reasons, 'steps': steps[0]}
@@ -281,25 +305,160 @@ def solve(meetings, busy, settings, step_limit=STEP_LIMIT, time_limit=TIME_LIMIT
 def plan_conflicts(placements, busy):
     """Hard-rule check of finished placements: [(key, other, what)] for every overlap (empty = safe).
 
-    placements  [(key, day, start, end, room, teacher_id)]
-    busy        [Busy] (saved classes of the term; `own` = this section)
+    placements  [(key, day, start, end, room, teacher_id[, section label])]
+    busy        [Busy] (saved classes of the term)
     """
+    rows = [tuple(p) + ('',) * (7 - len(p)) for p in placements]
     found = []
-    for i, (key, day, start, end, room, teacher) in enumerate(placements):
+    for i, (key, day, start, end, room, teacher, section) in enumerate(rows):
         room_key = (room or '').strip().upper()
+        section = (section or '').strip().upper()
         for b in busy:
             if b.day != day or not _overlaps(start, end, b.start, b.end):
                 continue
-            if b.own:
+            if b.section == section:
                 found.append((key, b, 'section'))
             elif teacher and b.teacher_id == teacher:
                 found.append((key, b, 'teacher'))
             elif room_key and b.room == room_key:
                 found.append((key, b, 'room'))
-        for other in placements[i + 1:]:
-            if other[1] == day and _overlaps(start, end, other[2], other[3]):
+        for other in rows[i + 1:]:
+            if other[1] != day or not _overlaps(start, end, other[2], other[3]):
+                continue
+            if (other[6] or '').strip().upper() == section:
                 found.append((key, other[0], 'section'))
+            elif teacher and other[5] == teacher:
+                found.append((key, other[0], 'teacher'))
+            elif room_key and (other[4] or '').strip().upper() == room_key:
+                found.append((key, other[0], 'room'))
     return found
+
+
+# ---------------------------------------------------------------------------
+# picking the teacher (phase 3)
+# ---------------------------------------------------------------------------
+
+AUTO = 'auto'
+
+
+def pick_teachers(requests, history, loads, cap, exclude=None):
+    """Choose a teacher for every (section, subject) the system should staff. No database.
+
+    requests  [(section, code, minutes)]: minutes = the subject's weekly hours in that section
+    history   {code: Counter({teacher id: times taught})}: only teachers who taught the subject before may be picked
+    loads     Counter({teacher id: minutes}) already taught this term (updated as teachers are picked)
+    cap       most minutes a week for a picked teacher (None = no cap)
+    exclude   {(section, code): {teacher ids}} not to use again (they could not be fitted in an earlier try)
+
+    The same teacher is kept for a subject across sections when they still have room; otherwise the one with the
+    lightest week. Returns ({(section, code): teacher id}, {(section, code): reason}).
+    """
+    exclude = exclude or {}
+    loads = Counter(loads)
+    chosen, missing, by_code = {}, {}, {}
+    order = sorted(requests, key=lambda r: (len(history.get(r[1]) or ()), r[1], r[0]))
+    for section, code, minutes in order:
+        taught = history.get(code) or Counter()
+        pool = [t for t in taught if t not in exclude.get((section, code), ())]
+        if not taught:
+            missing[(section, code)] = 'No teacher has taught it before, so the system cannot pick one. Choose the teacher.'
+            continue
+        fitting = [t for t in pool if cap is None or loads[t] + minutes <= cap]
+        if not fitting:
+            missing[(section, code)] = ('Every teacher who taught it before is full (%d h a week) or busy at the free times. '
+                                        'Choose the teacher, or raise the weekly limit.' % ((cap or 0) // 60))
+            continue
+        same = by_code.get(code, Counter())
+        best = min(fitting, key=lambda t: (-same[t], loads[t], -taught[t], t))
+        chosen[(section, code)] = best
+        loads[best] += minutes
+        by_code.setdefault(code, Counter())[best] += 1
+    return chosen, missing
+
+
+def schedule(sections, busy, settings, history=None, rounds=4, **limits):
+    """Schedule several sections in one run, picking teachers where asked. No database.
+
+    sections  [(label, [(subject row, [Meeting])])]: the meetings of the wizard's subject table (teacher_id None =
+              the system picks), placed once for every section
+    history   {code: Counter({teacher id: classes})} for the picked teachers (see teacher_history)
+
+    A picked teacher whose subject could not be fully placed is swapped for the next one and the run is tried again
+    (at most `rounds` times); the run with the most placed meetings is kept.
+    Returns solve()'s result plus 'meetings' [Meeting] (teachers filled in) and 'picked' {(LABEL, code): teacher id}.
+    """
+    history = history or {}
+    base, requests = [], []
+    for i, (label, subjects) in enumerate(sections):
+        for subject, templates in subjects:
+            for m in templates:
+                base.append(m.copy(section_key(i, label, m.key), label, m.teacher_id))
+            if any(m.teacher_id is None for m in templates):
+                requests.append((label.strip().upper(), subject['key'], sum(m.minutes for m in templates)))
+    exclude, best = {}, None
+    for _ in range(max(1, rounds)):
+        chosen, missing = pick_teachers(requests, history, term_minutes(busy), settings.get('teacher_cap'), exclude)
+        meetings, waiting = [], {}
+        for m in base:
+            n = m.copy(m.key, m.section, m.teacher_id)
+            pair = (label_of(m), m.code)
+            if m.teacher_id is None:
+                if pair in missing:
+                    waiting[n.key] = missing[pair]
+                    meetings.append(n)
+                    continue
+                n.teacher_id = chosen[pair]
+            meetings.append(n)
+        result = solve([m for m in meetings if m.key not in waiting], busy, settings, **limits)
+        result['unplaced'].update(waiting)
+        result['complete'] = result['complete'] and not waiting
+        result['meetings'], result['picked'] = meetings, chosen
+        if best is None or len(result['placed']) > len(best['placed']):
+            best = result
+        retry = False
+        for m in meetings:
+            pair = (label_of(m), m.code)
+            if m.key in result['unplaced'] and m.key not in waiting and pair in chosen:
+                exclude.setdefault(pair, set()).add(chosen[pair])
+                retry = True
+        if not retry:
+            break
+    return best
+
+
+def section_key(index, label, key):
+    """A meeting's key in a run: the first section (the page's) keeps the plain key, the others get "<label>|"."""
+    return key if index == 0 else '%s|%s' % (label, key)
+
+
+def label_of(meeting):
+    """The (upper-case) section label of a meeting."""
+    return meeting.section
+
+
+def teacher_history(codes, teacher_ids):
+    """{code: Counter({teacher id: classes})} of every saved class of these subjects, any term."""
+    from website.models import TeachingLoad
+    codes, allowed = set(codes), set(teacher_ids)
+    out = {}
+    if not codes:
+        return out
+    key = db.func.upper(db.func.replace(TeachingLoad.course_code, ' ', ''))
+    for code, user_id, n in (db.session.query(key, TeachingLoad.user_id, db.func.count())
+                             .filter(key.in_(list(codes))).group_by(key, TeachingLoad.user_id)):
+        code = normalize_code(code)
+        if user_id in allowed and code in codes:
+            out.setdefault(code, Counter())[user_id] += n
+    return out
+
+
+def term_minutes(busy):
+    """Counter({teacher id: minutes}) of the saved classes of the term."""
+    out = Counter()
+    for b in busy:
+        if b.teacher_id:
+            out[b.teacher_id] += b.end - b.start
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +517,16 @@ def read_settings(data):
             raise Invalid('Most hours a day: enter a number.')
         if max_minutes <= 0:
             max_minutes = None
-    return {'days': days, 'start': start, 'end': end, 'lunch': lunch, 'step': 30, 'max_minutes': max_minutes}
+    teacher_cap = None
+    if data.get('teacher_max_hours') not in (None, ''):
+        try:
+            teacher_cap = int(round(float(data['teacher_max_hours']) * 60))
+        except (TypeError, ValueError):
+            raise Invalid('Most hours a week per teacher: enter a number.')
+        if teacher_cap <= 0:
+            teacher_cap = None
+    return {'days': days, 'start': start, 'end': end, 'lunch': lunch, 'step': 30, 'max_minutes': max_minutes,
+            'teacher_cap': teacher_cap}
 
 
 def read_subjects(data, offered, teacher_ids, room_names):
@@ -378,12 +546,15 @@ def read_subjects(data, offered, teacher_ids, room_names):
         if subject is None:
             raise Invalid('%s is not an unscheduled subject of this curriculum and term.' % (row.get('code') or 'A subject'))
         name = subject['subject_code']
-        try:
-            teacher = int(row.get('teacher_id'))
-        except (TypeError, ValueError):
-            raise Invalid('%s: choose the teacher.' % name)
-        if teacher not in teacher_ids:
-            raise Invalid('%s: choose a teacher from the list.' % name)
+        if row.get('teacher_id') == AUTO:
+            teacher = None                               # the system picks one per section (pick_teachers)
+        else:
+            try:
+                teacher = int(row.get('teacher_id'))
+            except (TypeError, ValueError):
+                raise Invalid('%s: choose the teacher, or "Let the system pick".' % name)
+            if teacher not in teacher_ids:
+                raise Invalid('%s: choose a teacher from the list.' % name)
         fixed = row.get('fixed_day') or None
         if fixed is not None and fixed not in DAYS:
             raise Invalid('%s: the fixed day is not a school day.' % name)
@@ -419,21 +590,20 @@ def read_subjects(data, offered, teacher_ids, room_names):
 # the database side
 # ---------------------------------------------------------------------------
 
-def term_busy(school_year, semester, section_label):
-    """Every saved class of the term, drafts included (same scope as the manual conflict checks)."""
+def term_busy(school_year, semester, section_label=None):
+    """Every saved class of the term, drafts included (same scope as the manual conflict checks), with its section label."""
     from website.faculty.scheduling import load_ids_for_semester
     from website.models import TeachingLoad
     if not school_year:
         return []
     ids = load_ids_for_semester(semester)
-    label = (section_label or '').strip().upper()
     out = []
     for load in TeachingLoad.query.filter(TeachingLoad.school_year == school_year,
                                           TeachingLoad.id.in_(ids or [0])).all():
         if not (load.day and load.time_start and load.time_end):
             continue
         out.append(Busy(load.day, to_minutes(load.time_start), to_minutes(load.time_end), load.room, load.user_id,
-                        (load.section or '').strip().upper() == label))
+                        load.section or ''))
     return out
 
 
@@ -498,7 +668,7 @@ def guess_room_pools(room_names):
 # ---------------------------------------------------------------------------
 
 SETTING_KEYS = ('curriculum_id', 'days', 'start', 'end', 'lunch_start', 'lunch_end', 'max_hours', 'remember_fixed_days',
-                'lecture_rooms', 'lab_rooms')
+                'lecture_rooms', 'lab_rooms', 'teacher_max_hours', 'sections')
 SUBJECT_KEYS = ('code', 'include', 'teacher_id', 'fixed_day', 'lec_meetings', 'lec_hours', 'lab_meetings', 'lab_hours',
                 'lec_rooms', 'lab_rooms', 'custom_rooms')
 

@@ -253,3 +253,105 @@ def test_undo_is_for_managers_of_the_program_only(app, world, dbx):
     teacher = faculty_login(app, w['teachers'][0])
     assert teacher.post(w['base'] + '/undo', json={'run_id': run['id']}).status_code in (302, 403)
     assert len(section_loads(dbx, w)) == 1
+
+
+# ---------------------------------------------------------------------------
+# phase 3: a whole year level in one run, and "Let the system pick" the teacher
+# ---------------------------------------------------------------------------
+
+def add_section(dbx, w, name, year_level='1st Year'):
+    dbx.x("INSERT INTO sections (program_id, year_level, section_name, section_letter, max_students, is_active, semester, school_year) "
+          "VALUES (%s,%s,%s,%s,40,1,2,%s)", (w['pid'], year_level, name, name[-1], YEAR))
+
+
+def taught_before(dbx, w, teacher, code, times=1):
+    for _ in range(times):
+        dbx.x("INSERT INTO teaching_loads (user_id, course_code, course_description, section, day, time_start, time_end, room, "
+              "school_year, is_published) VALUES (%s,%s,'x','OLD 1A','Monday','07:30','10:30','R','2024-2025',1)",
+              (teacher['id'], code))
+
+
+def auto(w, code, lec=(1, 3)):
+    return dict(subject(w, code, w['teachers'][0], lec=lec), teacher_id='auto')
+
+
+def own_subject(dbx, w, n):
+    """A curriculum subject only this test uses: (code key, official code)."""
+    key = 'P%s%d' % (w['code'], n)
+    dbx.x("INSERT INTO curriculum_subjects (curriculum_version_id, subject_code, code_key, description, units, year_level, semester) "
+          "VALUES (%s,%s,%s,'Picked subject',3,1,2)", (w['cv'], key, key))
+    return key
+
+
+def save(w, body):
+    preview = w['client'].post(w['base'] + '/preview', json=body).get_json()
+    assert preview['ok'], preview
+    body['placements'] = [{k: p[k] for k in ('key', 'day', 'start', 'end', 'room', 'teacher_id')} for p in preview['placed']]
+    return preview, w['client'].post(w['base'] + '/apply', json=body)
+
+
+def test_setup_offers_the_other_sections_of_the_year_and_who_can_be_picked(world, dbx):
+    w = world
+    add_section(dbx, w, '1C'), add_section(dbx, w, '1B'), add_section(dbx, w, '2A', '2nd Year')
+    p1, p2 = own_subject(dbx, w, 1), own_subject(dbx, w, 2)
+    taught_before(dbx, w, w['teachers'][0], p1)
+    manual_load(dbx, w, w['teachers'][1], p2, 'Friday', '07:30', '10:30', 'X' + w['code'], label='%s 1B' % w['code'])
+    data = w['client'].get(w['base'] + '/setup').get_json()
+    assert [o['name'] for o in data['other_sections']] == ['1B', '1C']
+    assert {o['name']: o['scheduled'] for o in data['other_sections']} == {'1B': 1, '1C': 0}
+    rows = {s['key']: s for s in data['subjects']}
+    assert rows[p1]['pickable'] == 1                                         # Ana taught it in an earlier year
+    assert rows[p2]['pickable'] == 1                                         # Ben teaches it in 1B this term
+
+
+def test_a_year_level_in_one_run_with_picked_teachers(app, world, dbx):
+    w = world
+    ana, ben = w['teachers']
+    add_section(dbx, w, '1B'), add_section(dbx, w, '1C')
+    p1 = own_subject(dbx, w, 1)
+    taught_before(dbx, w, ana, p1, times=3)
+    taught_before(dbx, w, ben, p1)
+    kept = manual_load(dbx, w, ben, 'GE 107', 'Friday', '07:30', '10:30', 'X' + w['code'], label='%s 1B' % w['code'])
+    body = wizard(w, [auto(w, p1), subject(w, 'GE107', ben)], sections=['1B', '1C'], teacher_max_hours=6)
+    preview, r = save(w, body)
+    assert preview['complete'] and preview['sections'] == ['1A', '1B', '1C']
+    assert preview['skipped'] == [{'section': '1B', 'subjects': ['GE 107']}]
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()['sections'] == {'1A': 2, '1B': 1, '1C': 2}
+    loads = dbx.q("SELECT section, course_code, user_id, is_published FROM teaching_loads WHERE school_year=%s AND section LIKE %s "
+                  "AND id <> %s", (YEAR, w['code'] + ' 1%', kept))
+    assert len(loads) == 5 and not any(x['is_published'] for x in loads)
+    cc = {x['section']: x['user_id'] for x in loads if x['course_code'] == p1}
+    # Ana taught it most: she keeps it while she has room (6 h a week = 2 sections); Ben takes the third
+    assert sorted(cc.values()) == sorted([ana['id'], ana['id'], ben['id']])
+    with app.app_context():
+        assert not [(c['a'].section, c['b'].section, c['reasons'], c['a'].room, c['b'].room) for c in scheduling.find_conflicts(YEAR, 2)
+                    if c['a'].section.startswith(w['code'] + ' ') or c['b'].section.startswith(w['code'] + ' ')]
+    runs = dbx.q("SELECT section FROM auto_schedule_runs WHERE program_id=%s ORDER BY section", (w['pid'],))
+    assert [x['section'] for x in runs] == ['%s 1A' % w['code'], '%s 1B' % w['code'], '%s 1C' % w['code']]
+
+
+def test_no_one_to_pick_is_explained_and_a_changed_teacher_is_refused(world, dbx):
+    w = world
+    ana, ben = w['teachers']
+    p1, p2 = own_subject(dbx, w, 1), own_subject(dbx, w, 2)
+    taught_before(dbx, w, ana, p1)
+    body = wizard(w, [auto(w, p1), auto(w, p2)])
+    preview = w['client'].post(w['base'] + '/preview', json=body).get_json()
+    assert [u['subject_code'] for u in preview['unplaced']] == [p2]
+    assert 'No teacher has taught it before' in preview['unplaced'][0]['reason']
+    picked = [p for p in preview['placed'] if p['code'] == p1]
+    assert picked and all(p['teacher_id'] == ana['id'] and p['picked'] for p in picked)
+    body['placements'] = [dict({k: p[k] for k in ('key', 'day', 'start', 'end', 'room')}, teacher_id=ben['id'])
+                          for p in preview['placed']]
+    r = w['client'].post(w['base'] + '/apply', json=body)
+    assert r.status_code == 400 and 'teachers' in r.get_json()['error']
+    assert section_loads(dbx, w) == []
+
+
+def test_only_sections_of_the_same_year(world, dbx):
+    w = world
+    add_section(dbx, w, '2A', '2nd Year')
+    body = wizard(w, [subject(w, 'CC104', w['teachers'][0])], sections=['2A'])
+    r = w['client'].post(w['base'] + '/preview', json=body)
+    assert r.status_code == 400 and 'not a section of' in r.get_json()['error']

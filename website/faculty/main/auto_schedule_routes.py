@@ -2,9 +2,14 @@
 
 Three JSON endpoints used by the wizard on section_schedule_grid_final.html:
 
-    GET  .../setup    curricula, subjects not yet scheduled, teachers, rooms and remembered fixed days
+    GET  .../setup    curricula, subjects not yet scheduled, teachers, rooms, remembered fixed days and the other
+                      sections of the same year level
     POST .../preview  run the scheduler; nothing is saved
     POST .../apply    check the previewed classes again and save them as drafts
+
+Phase 3: one run may schedule several sections of the year level (`sections`: the other sections' names; the
+section of the page is always included), and a subject's teacher may be "auto" (the system picks one of the
+teachers who taught the subject before, within `teacher_max_hours` a week).
 
 The manual add / edit / delete of the grid (routes.section_schedule_grid) is not used or changed here.
 """
@@ -23,7 +28,7 @@ from website.faculty import permissions, term as faculty_term
 from website.faculty.main.routes import DAYS_OF_WEEK, academic_term_status, main
 from website.faculty.scheduling import (find_section, get_section_version, load_ids_for_semester, program_versions,
                                         resolve_subject, save_section_version, set_load_term, subjects_for)
-from website.models import Program, Room, TeachingLoad, User
+from website.models import Program, Room, Section, TeachingLoad, User
 
 _URL = '/section-grid/auto/prog<program_id>/sec<section_name>/sem<int:semester>'
 _LOCK = 'pgpc_auto_schedule'
@@ -118,6 +123,67 @@ def _plan(ctx, data):
     return settings, subjects
 
 
+def _display_name(program, section):
+    name = section.name or ''
+    code = program.program_code or ''
+    if code and name.lower().startswith(code.lower()):
+        name = name[len(code):].strip()
+    return name
+
+
+def _year_of(name, year_level):
+    if name[:1].isdigit():
+        return int(name[0])
+    found = re.search(r'\d+', year_level or '')
+    return int(found.group()) if found else None
+
+
+def _siblings(ctx):
+    """[name] of the program's other sections of the same year level that can be scheduled this term."""
+    if ctx['year'] is None:
+        return []
+    from website.sections.protection import archived_ids
+    archived = archived_ids()
+    out = []
+    for sec in Section.query.filter_by(program_id=ctx['program'].program_id).all():
+        name = _display_name(ctx['program'], sec)
+        if (sec.id in archived or not name or name.upper() == ctx['section_name'].upper() or
+                _year_of(name, sec.year_level) != ctx['year']):
+            continue
+        if not (sec.is_active or sec.school_year in (None, ctx['school_year'])):
+            continue
+        if name not in out:
+            out.append(name)
+    return sorted(out, key=lambda n: [int(t) if t.isdigit() else t.lower() for t in re.split('([0-9]+)', n)])
+
+
+def _plan_all(ctx, data):
+    """(settings, [(ctx, [(subject, [Meeting])])]) for the page's section and the other sections asked for.
+
+    A subject already scheduled in another section is left out there (its classes stay as they are)."""
+    settings, subjects = _plan(ctx, data)
+    asked = data.get('sections') or []
+    if not isinstance(asked, list):
+        raise _Refused('The sections could not be read.')
+    allowed = {n.upper(): n for n in _siblings(ctx)}
+    out, seen = [(ctx, subjects)], {ctx['section_name'].upper()}
+    for name in asked:
+        real = allowed.get(str(name or '').strip().upper())
+        if real is None:
+            raise _Refused('%s is not a section of %s year %s.' % (name, ctx['program'].program_code, ctx['year']))
+        if real.upper() in seen:
+            continue
+        seen.add(real.upper())
+        other = _context(ctx['program'].program_id, real, ctx['semester'], ctx['version'].id if ctx['version'] else None)
+        out.append((other, [(sub, ms) for sub, ms in subjects if sub['key'] in other['offered']]))
+    return settings, out
+
+
+def _history(ctx, plans):
+    codes = {sub['key'] for _, subjects in plans for sub, ms in subjects if any(m.teacher_id is None for m in ms)}
+    return A.teacher_history(codes, [t.id for t in ctx['teachers']])
+
+
 def _teacher_names(ctx):
     return {t.id: t.full_name for t in ctx['teachers']}
 
@@ -142,7 +208,19 @@ def auto_schedule_setup(program_id, section_name, semester):
         row['teacher_id'] = suggested.get(row['key'])
         row['fixed_day'] = fixed.get(row['key'], '')
     last_settings, last_run = A.run_summary(A.last_run(ctx['label'], ctx['school_year'], semester))
+    history = A.teacher_history({r['key'] for r in ctx['rows']}, [t.id for t in ctx['teachers']])
+    for row in ctx['rows']:
+        row['pickable'] = len(history.get(row['key']) or ())
+    others = []
+    if ctx['school_year'] and version is not None:
+        for name in _siblings(ctx):
+            other = _context(ctx['program'].program_id, name, semester, version.id)
+            others.append({'name': name, 'label': other['label'],
+                           'scheduled': sum(1 for r in other['rows'] if r['scheduled']),
+                           'open': len(other['offered'])})
     return jsonify({
+        'year': ctx['year'],
+        'other_sections': others,
         'ok': True,
         'section': ctx['label'],
         'school_year': ctx['school_year'],
@@ -168,36 +246,40 @@ def auto_schedule_preview(program_id, section_name, semester):
     try:
         ctx = _context(program_id, section_name, semester, data.get('curriculum_id'))
         _refuse_closed()
-        settings, subjects = _plan(ctx, data)
+        settings, plans = _plan_all(ctx, data)
     except _Refused as e:
         return _json_error(e)
 
-    meetings = [m for _, ms in subjects for m in ms]
-    busy = A.term_busy(ctx['school_year'], semester, ctx['label'])
-    result = A.solve(meetings, busy, settings)
+    busy = A.term_busy(ctx['school_year'], semester)
+    result = A.schedule([(c['label'], subjects) for c, subjects in plans], busy, settings, _history(ctx, plans))
 
-    names, info = _teacher_names(ctx), {s['key']: s for s, _ in subjects}
-    placed = []
-    for m in meetings:
-        v = result['placed'].get(m.key)
-        if v is None:
-            continue
-        day, start, end, room = v
-        placed.append({'key': m.key, 'code': m.code, 'subject_code': info[m.code]['subject_code'],
-                       'description': info[m.code]['description'], 'kind': A.KIND_LABEL[m.kind],
-                       'teacher_id': m.teacher_id, 'teacher': names.get(m.teacher_id, ''),
-                       'day': day, 'start': A.hhmm(start), 'end': A.hhmm(end), 'room': room,
-                       'time': '%s - %s' % (A.label_time(start), A.label_time(end))})
+    names = _teacher_names(ctx)
+    info = {s['key']: s for _, subjects in plans for s, _ in subjects}
+    short = {c['label'].strip().upper(): c['section_name'] for c, _ in plans}
     order = {d: i for i, d in enumerate(DAYS_OF_WEEK)}
-    placed.sort(key=lambda p: (order.get(p['day'], 9), p['start']))
-    unplaced = []
-    for m in meetings:
-        if m.key in result['unplaced']:
+    placed, unplaced = [], []
+    for m in result['meetings']:
+        label = A.label_of(m)
+        v = result['placed'].get(m.key)
+        if v is not None:
+            day, start, end, room = v
+            placed.append({'key': m.key, 'section': short[label], 'code': m.code,
+                           'subject_code': info[m.code]['subject_code'], 'description': info[m.code]['description'],
+                           'kind': A.KIND_LABEL[m.kind], 'teacher_id': m.teacher_id,
+                           'teacher': names.get(m.teacher_id, ''), 'picked': (label, m.code) in result['picked'],
+                           'day': day, 'start': A.hhmm(start), 'end': A.hhmm(end), 'room': room,
+                           'time': '%s - %s' % (A.label_time(start), A.label_time(end))})
+        elif m.key in result['unplaced']:
             reason = result['unplaced'][m.key].replace('the teacher', names.get(m.teacher_id, 'the teacher'))
-            unplaced.append({'key': m.key, 'subject_code': info[m.code]['subject_code'], 'kind': A.KIND_LABEL[m.kind],
-                             'hours': m.minutes / 60.0, 'reason': reason})
+            unplaced.append({'key': m.key, 'section': short[label], 'subject_code': info[m.code]['subject_code'],
+                             'kind': A.KIND_LABEL[m.kind], 'hours': m.minutes / 60.0, 'reason': reason})
+    placed.sort(key=lambda p: (order.get(p['day'], 9), p['start'], p['section']))
+    skipped = [{'section': c['section_name'], 'subjects': [s['subject_code'] for s, _ in plans[0][1]
+                                                          if s['key'] not in {x['key'] for x, _ in subjects}]}
+               for c, subjects in plans[1:]]
     return jsonify({'ok': True, 'complete': result['complete'], 'placed': placed, 'unplaced': unplaced,
-                    'meetings': len(meetings)})
+                    'meetings': len(result['meetings']), 'sections': [c['section_name'] for c, _ in plans],
+                    'skipped': [x for x in skipped if x['subjects']]})
 
 
 @main.route(_URL + '/apply', methods=['POST'])
@@ -215,12 +297,12 @@ def auto_schedule_apply(program_id, section_name, semester):
             raise _Refused('Another Automatic Assign is being saved. Try again in a moment.', 409)
         # read again under the lock: a subject scheduled meanwhile is no longer offered
         ctx = _context(program_id, section_name, semester, data.get('curriculum_id'))
-        settings, subjects = _plan(ctx, data)
-        rows = _checked_placements(data.get('placements'), subjects, settings)
+        settings, plans = _plan_all(ctx, data)
+        busy = A.term_busy(ctx['school_year'], semester)
+        rows = _checked_placements(data.get('placements'), plans, settings, _history(ctx, plans), busy)
 
-        busy = A.term_busy(ctx['school_year'], semester, ctx['label'])
-        clashes = A.plan_conflicts([(r['meeting'].key, r['day'], r['start'], r['end'], r['room'], r['meeting'].teacher_id)
-                                    for r in rows], busy)
+        clashes = A.plan_conflicts([(r['meeting'].key, r['day'], r['start'], r['end'], r['room'], r['teacher_id'],
+                                     r['label']) for r in rows], busy)
         if clashes:
             raise _Refused('Some classes were saved by someone else since the preview, so %s no longer fit%s. '
                            'Nothing was saved. Run the preview again.'
@@ -228,24 +310,26 @@ def auto_schedule_apply(program_id, section_name, semester):
 
         teachers = {t.id: t for t in ctx['teachers']}
         version = ctx['version']
-        created = []
+        created = {c['label']: [] for c, _ in plans}
         for r in rows:
             m = r['meeting']
             resolved = resolve_subject(version, m.code, ctx['program'].program_id)
             if resolved is None:
                 raise _Refused('%s is not part of the selected curriculum.' % m.code)
-            load = TeachingLoad(teacher=teachers[m.teacher_id], section=ctx['label'], course_code=resolved['code'],
+            load = TeachingLoad(teacher=teachers[r['teacher_id']], section=r['label'], course_code=resolved['code'],
                                 course_description=resolved['description'], day=r['day'],
                                 time_start=A.to_time(r['start']), time_end=A.to_time(r['end']), room=r['room'],
                                 school_year=ctx['school_year'], is_published=False)
             db.session.add(load)
             db.session.flush()
             set_load_term(load, semester, version)
-            created.append(load.id)
-        A.record_run(ctx['program'].program_id, ctx['label'], ctx['school_year'], semester, data, created,
-                     current_user.full_name)
+            created[r['label']].append(load.id)
+        for c, _ in plans:
+            if created[c['label']]:
+                A.record_run(ctx['program'].program_id, c['label'], ctx['school_year'], semester, data,
+                             created[c['label']], current_user.full_name)
         if data.get('remember_fixed_days'):
-            A.remember_fixed_days(ctx['program'].program_id, [(s['key'], s['fixed_day']) for s, _ in subjects],
+            A.remember_fixed_days(ctx['program'].program_id, [(s['key'], s['fixed_day']) for s, _ in plans[0][1]],
                                   current_user.full_name)
         db.session.commit()
     except _Refused as e:
@@ -261,24 +345,37 @@ def auto_schedule_apply(program_id, section_name, semester):
             finally:
                 lock_conn.close()
 
-    save_section_version(ctx['section'], ctx['version'], current_user.full_name)
-    flash('Automatic Assign added %d class%s as DRAFTS. Check them, then click "Save & Notify Faculty".'
-          % (len(rows), '' if len(rows) == 1 else 'es'), 'info')
-    return jsonify({'ok': True, 'saved': len(rows),
+    for c, _ in plans:
+        if created[c['label']] or c is ctx:
+            save_section_version(c['section'], ctx['version'], current_user.full_name)
+    done = [(c['section_name'], len(created[c['label']])) for c, _ in plans if created[c['label']]]
+    where = '' if len(plans) == 1 else ' (%s)' % ', '.join('%s: %d' % d for d in done)
+    flash('Automatic Assign added %d class%s as DRAFTS%s. Check them, then click "Save & Notify Faculty".'
+          % (len(rows), '' if len(rows) == 1 else 'es', where), 'info')
+    return jsonify({'ok': True, 'saved': len(rows), 'sections': dict(done),
                     'redirect': url_for('faculty_main.section_schedule_grid', program_id=ctx['program'].program_id,
                                         section_name=ctx['section_name'], semester=semester)})
 
 
-def _checked_placements(raw, subjects, settings):
-    """The previewed placements, each checked against its meeting (length, day, hours, room)."""
-    meetings = {m.key: m for _, ms in subjects for m in ms}
+def _checked_placements(raw, plans, settings, history, busy):
+    """The previewed placements, each checked against its meeting (length, day, hours, room, teacher).
+
+    A fixed teacher must be the one chosen; a picked teacher must have taught the subject before, keep one
+    teacher per subject and section, and stay within the weekly limit."""
+    meetings = {}
+    for i, (c, subjects) in enumerate(plans):
+        for _, ms in subjects:
+            for m in ms:
+                key = A.section_key(i, c['label'], m.key)
+                meetings[key] = (c['label'], m.copy(key, c['label'], m.teacher_id))
     if not isinstance(raw, list) or not raw:
         raise _Refused('There is nothing to save. Run the preview first.')
-    rows, seen = [], set()
+    rows, seen, per_subject = [], set(), {}
+    minutes = A.term_minutes(busy)
     for p in raw:
         if not isinstance(p, dict):
             raise _Refused('The preview could not be read. Run it again.')
-        m = meetings.get(p.get('key'))
+        label, m = meetings.get(p.get('key'), (None, None))
         if m is None or m.key in seen:
             raise _Refused('The preview does not match the subjects. Run it again.')
         seen.add(m.key)
@@ -289,14 +386,32 @@ def _checked_placements(raw, subjects, settings):
                 start < settings['start'] or end > settings['end'] or room not in m.rooms or
                 (lunch and start < lunch[1] and lunch[0] < end)):
             raise _Refused('The preview does not match the settings any more. Run it again.')
-        rows.append({'meeting': m, 'day': day, 'start': start, 'end': end, 'room': room})
+        try:
+            teacher = int(p.get('teacher_id'))
+        except (TypeError, ValueError):
+            teacher = None
+        if m.teacher_id is not None:
+            ok = teacher in (None, m.teacher_id)        # an older wizard sends no teacher for a chosen one
+            teacher = m.teacher_id
+        else:
+            ok = (teacher in (history.get(m.code) or ()) and
+                  per_subject.setdefault((label, m.code), teacher) == teacher)
+            minutes[teacher] += m.minutes
+            cap = settings.get('teacher_cap')
+            if ok and cap is not None and minutes[teacher] > cap:
+                raise _Refused('A picked teacher would teach more than %g hours a week. Run the preview again.'
+                               % (cap / 60.0))
+        if not ok:
+            raise _Refused('The preview does not match the teachers any more. Run it again.')
+        rows.append({'meeting': m, 'label': label, 'teacher_id': teacher, 'day': day, 'start': start, 'end': end,
+                     'room': room})
     return rows
 
 
 def _listing(clashes, rows):
     keys = []
     for key, _, _ in clashes:
-        code = key.rsplit('-', 2)[0]
+        code = key.rsplit('-', 2)[0].replace('|', ' ')
         if code not in keys:
             keys.append(code)
     return ', '.join(keys)

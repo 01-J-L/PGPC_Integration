@@ -166,3 +166,43 @@ def test_random_busy_weeks_never_produce_a_conflict(seed):
     result = A.solve(meetings, busy, settings(lunch=(720, 780)))
     assert_no_conflicts(result, meetings, busy)
     assert set(result['placed']) | set(result['unplaced']) == {m.key for m in meetings}
+
+
+# phase 3 -------------------------------------------------------------------
+
+def test_pick_keeps_one_teacher_until_the_weekly_limit():
+    from collections import Counter
+    requests = [('S%d' % i, 'CC104', 180) for i in range(4)]
+    chosen, missing = A.pick_teachers(requests, {'CC104': Counter({1: 5, 2: 1})}, Counter({2: 60}), cap=6 * 60)
+    assert [chosen.get(('S%d' % i, 'CC104')) for i in range(4)] == [1, 1, 2, None]
+    assert 'full' in missing[('S3', 'CC104')]          # teacher 2 had 1 h already: a third section would pass 6 h
+
+
+def test_pick_explains_when_no_one_can_take_it():
+    from collections import Counter
+    chosen, missing = A.pick_teachers([('S', 'X1', 180), ('S', 'X2', 180)], {'X2': Counter({1: 1})},
+                                      Counter({1: 300}), cap=6 * 60)
+    assert not chosen
+    assert 'No teacher has taught it' in missing[('S', 'X1')] and 'full' in missing[('S', 'X2')]
+
+
+def test_several_sections_never_share_a_room_or_teacher_at_one_time():
+    st = settings(days=['Monday'], start=450, end=750, lunch=None, max_minutes=None)
+    tpl = [({'key': 'A'}, [A.Meeting('A-lec-1', 'A', 'lec', 90, 7, ['R1', 'R2'])]),
+           ({'key': 'B'}, [A.Meeting('B-lec-1', 'B', 'lec', 90, None, ['R1'])])]
+    from collections import Counter
+    r = A.schedule([('X 1A', tpl), ('X 1B', tpl)], [], st, {'B': Counter({8: 2, 9: 1})})
+    assert r['complete'] and len(r['placed']) == 4
+    by = {m.key: m for m in r['meetings']}
+    flat = [(k, v[0], v[1], v[2], v[3], by[k].teacher_id, by[k].section) for k, v in r['placed'].items()]
+    assert A.plan_conflicts(flat, []) == []
+    assert set(r['placed']) == {'A-lec-1', 'B-lec-1', 'X 1B|A-lec-1', 'X 1B|B-lec-1'}
+
+
+def test_a_busy_picked_teacher_is_swapped():
+    from collections import Counter
+    st = settings(days=['Monday'], start=450, end=630, lunch=None, max_minutes=None)
+    busy = [A.Busy('Monday', 450, 630, 'Elsewhere', 8, 'OTHER 2A')]     # the usual teacher is busy all morning
+    tpl = [({'key': 'B'}, [A.Meeting('B-lec-1', 'B', 'lec', 90, None, ['R1'])])]
+    r = A.schedule([('X 1A', tpl)], busy, st, {'B': Counter({8: 5, 9: 1})})
+    assert r['complete'] and r['picked'][('X 1A', 'B')] == 9
