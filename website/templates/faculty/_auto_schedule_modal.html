@@ -47,6 +47,9 @@
 
             <!-- STEP 1: settings -->
             <div x-show="!loading && step === 1" class="space-y-5">
+                <p x-show="!setup.last_run && setup.section" class="rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-slate-700/40 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
+                    <i class="ri-information-line mr-1"></i>No Automatic Assign has been saved for this section yet. After you save one, its settings are kept for next time and <span class="font-semibold">Undo last Automatic Assign</span> appears here. Undo removes only the drafts that run added; classes added by hand or already sent to faculty are never removed.
+                </p>
                 <div x-show="setup.last_run" class="rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
                     <div class="text-xs text-indigo-900 dark:text-indigo-200">
                         <p class="font-semibold">Last Automatic Assign: <span x-text="setup.last_run && setup.last_run.at"></span>
