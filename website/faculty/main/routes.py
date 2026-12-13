@@ -3989,6 +3989,43 @@ def grading_student_program_id(student):
     return None
 
 
+def grading_subjects_for_term(student, year, semester):
+    """The subject list of a student's grade screens for one term.
+
+    The rows of the legacy `subjects` table are the source of grades, but
+    `subject_code` is UNIQUE globally: a subject several programs share
+    (GE 109, PATHFIT 4, ...) has a single row filed under one program. The
+    sections of the other programs therefore also need the codes of their own
+    curriculum, resolved the same way the grade sheets resolve them
+    (website.grading.classes.subject_ids), or shared subjects disappear.
+    """
+    program_id = grading_student_program_id(student)
+    found = Subject.query.filter_by(
+        program_id=program_id, year_level=year, semester=semester
+    ).order_by(Subject.subject_title).all()
+    if student.section is None:
+        return found
+
+    from website.faculty import scheduling
+    from website.grading.classes import subject_ids
+
+    version = scheduling.get_section_version(student.section, program_id)
+    codes = [s.subject_code for s in scheduling.subjects_for(version, year, semester)]
+    if not codes:
+        return found
+    ids = set(subject_ids(codes).values()) - {s.id for s in found}
+    if not ids:
+        return found
+    # Only codes filed under ANOTHER program are missing from `found` because of
+    # the global UNIQUE(subject_code). A code of this program keeps its legacy
+    # term layout, so the screen's existing lists do not change.
+    extra = [s for s in Subject.query.filter(Subject.id.in_(ids)).all()
+             if s.program_id != program_id]
+    if not extra:
+        return found
+    return sorted(found + extra, key=lambda s: (s.subject_title or '', s.subject_code or ''))
+
+
 @main.route("/grading-admin/student/<int:student_id>/grades")
 @login_required
 @grading_admin_required
@@ -3999,10 +4036,7 @@ def grading_view_student_grades(student_id):
     selected_year = request.args.get('year', 1, type=int)
     selected_semester = request.args.get('semester', 1, type=int)
 
-    all_subjects = Subject.query.filter_by(
-        program_id=grading_student_program_id(student),
-        year_level=selected_year, semester=selected_semester
-    ).order_by(Subject.subject_title).all()
+    all_subjects = grading_subjects_for_term(student, selected_year, selected_semester)
 
     from website.grading import admin_edit
     from website.grading.classes import latest_by_subject
@@ -4056,10 +4090,7 @@ def grading_print_student_grades(student_id):
     selected_year = request.args.get('year', 1, type=int)
     selected_semester = request.args.get('semester', 1, type=int)
 
-    all_subjects = Subject.query.filter_by(
-        program_id=grading_student_program_id(student),
-        year_level=selected_year, semester=selected_semester
-    ).order_by(Subject.subject_title).all()
+    all_subjects = grading_subjects_for_term(student, selected_year, selected_semester)
 
     from website.grading.classes import latest_by_subject
     grades_dict = latest_by_subject(student.applicant_id)
