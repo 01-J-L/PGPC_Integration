@@ -4467,3 +4467,6 @@ def grading_get_subjects_for_filters():
 
 # 2026-12-H: class records, submission window and formula (same blueprint)
 from website.faculty.main import grading_routes  # noqa: E402,F401
+
+# Automatic Assign on the section schedule grid (same blueprint; the manual grid above is unchanged)
+from website.faculty.main import auto_schedule_routes  # noqa: E402,F401

@@ -845,6 +845,14 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM grade_extra_scores WHERE f_act6 IS NOT NULL",
         'rollback': ["DROP TABLE IF EXISTS `grade_extra_scores`"],
     },
+    {
+        'id': '0046_auto_schedule_fixed_days',
+        'description': ("Automatic Assign on the section schedule: auto_schedule_fixed_days - the day the administrator fixed "
+                        "for a subject of a program (e.g. NSTP on Saturday). New table only; no class is changed."),
+        'build': _create_model_tables(['auto_schedule_fixed_days']),
+        'rollback_guard': "SELECT COUNT(*) FROM auto_schedule_fixed_days",
+        'rollback': ["DROP TABLE IF EXISTS `auto_schedule_fixed_days`"],
+    },
 ]
 
 _LEDGER_DDL = """

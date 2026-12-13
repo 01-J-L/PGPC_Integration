@@ -98,6 +98,12 @@
             </form>
             {% endif %}
 
+            <button type="button" @click="$dispatch('open-auto-assign')"
+                    class="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center text-sm font-bold hover:bg-indigo-700 transition-colors shadow-sm">
+                <i class="ri-magic-line w-4 h-4 mr-2"></i>
+                Automatic Assign
+            </button>
+
             <button onclick="window.print()" class="bg-slate-500/10 dark:bg-white/10 text-slate-600 dark:text-slate-300 px-4 py-2 rounded-lg flex items-center text-sm font-medium hover:bg-slate-500/20 dark:hover:bg-white/20 transition-colors">
                 <i class="ri-printer-line w-4 h-4 mr-2"></i>
                 Print Schedule
@@ -397,6 +403,8 @@
         </div>
         </div>
     </div>
+
+{% include 'faculty/_auto_schedule_modal.html' %}
 
 <!-- PRINT VIEW -->
 <div class="hidden print-only" style="font-family: Arial, sans-serif; color: #000; width: 100%;">

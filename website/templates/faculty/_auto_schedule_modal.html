@@ -1,0 +1,398 @@
+{#- Automatic Assign wizard of the section schedule grid (website/faculty/main/auto_schedule_routes.py).
+    Opened by the "Automatic Assign" button through the `open-auto-assign` window event. Separate from the manual
+    add / edit modals of the grid: it only calls its own three endpoints. -#}
+<div class="screen-only" x-data="autoAssignWizard()" @open-auto-assign.window="open()">
+{#- teleported to <body>: the page's main column is its own stacking context, so the fixed sidebar would cover a wide modal -#}
+<template x-teleport="body">
+<div x-show="show" @keydown.escape.window="show = false" x-transition
+     class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black bg-opacity-50" style="display: none;">
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-6xl flex flex-col max-h-[92vh]">
+        <!-- header -->
+        <div class="p-4 border-b dark:border-gray-700 flex justify-between items-start flex-shrink-0">
+            <div>
+                <h2 class="text-lg font-semibold text-gray-800 dark:text-white flex items-center">
+                    <i class="ri-magic-line mr-2 text-indigo-500"></i>Automatic Assign
+                </h2>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    <span x-text="setup.section"></span> &middot; {{ semester|semester_name }}
+                    <span x-show="setup.school_year"> &middot; A.Y. <span x-text="setup.school_year"></span></span>
+                </p>
+                <ol class="mt-3 flex items-center gap-2 text-xs">
+                    <template x-for="(name, i) in ['Settings', 'Subjects', 'Preview']" :key="i">
+                        <li class="flex items-center gap-2">
+                            <span class="w-5 h-5 rounded-full flex items-center justify-center font-bold"
+                                  :class="step === i + 1 ? 'bg-indigo-600 text-white' : (step > i + 1 ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300' : 'bg-gray-200 text-gray-500 dark:bg-slate-700 dark:text-gray-400')"
+                                  x-text="i + 1"></span>
+                            <span :class="step === i + 1 ? 'font-semibold text-gray-800 dark:text-white' : 'text-gray-500 dark:text-gray-400'" x-text="name"></span>
+                            <i x-show="i < 2" class="ri-arrow-right-s-line text-gray-400"></i>
+                        </li>
+                    </template>
+                </ol>
+            </div>
+            <button type="button" @click="show = false" class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white text-2xl">&times;</button>
+        </div>
+
+        <!-- body -->
+        <div class="p-5 overflow-y-auto flex-grow text-sm text-gray-700 dark:text-slate-300">
+            <div x-show="loading" class="py-10 text-center text-gray-500 dark:text-gray-400">
+                <i class="ri-loader-4-line animate-spin text-2xl"></i>
+                <p class="mt-2" x-text="loadingText"></p>
+            </div>
+
+            <div x-show="error" x-text="error"
+                 class="mb-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-red-700 dark:text-red-300"></div>
+            <div x-show="setup.locked" class="mb-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-red-700 dark:text-red-300">
+                <span x-text="setup.locked"></span> Scheduling is locked: you can preview, but not save.
+            </div>
+
+            <!-- STEP 1: settings -->
+            <div x-show="!loading && step === 1" class="space-y-5">
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    Automatic Assign only adds the subjects this section does not have yet, as drafts. Classes already on the grid are kept as they are,
+                    and no class may share a room, teacher or this section's time with a saved class of the term.
+                </p>
+                <div class="grid md:grid-cols-2 gap-5">
+                    <div>
+                        <label class="block font-medium mb-1">Curriculum</label>
+                        <select x-model="curriculumId" @change="load()"
+                                class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
+                            <template x-for="c in setup.curricula" :key="c.id">
+                                <option :value="String(c.id)" x-text="c.name + (c.default ? ' (program default)' : '')" :selected="String(c.id) === curriculumId"></option>
+                            </template>
+                        </select>
+                        <p x-show="!setup.curriculum" class="mt-1 text-xs text-red-600">This program has no curriculum, so there are no subjects to assign.</p>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Class days of this section</label>
+                        <div class="flex flex-wrap gap-2">
+                            <template x-for="d in setup.days" :key="d">
+                                <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border cursor-pointer select-none"
+                                       :class="settings.days.includes(d) ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 dark:border-indigo-600' : 'border-gray-300 dark:border-gray-600'">
+                                    <input type="checkbox" :value="d" x-model="settings.days" class="rounded text-indigo-600">
+                                    <span x-text="d.slice(0, 3)"></span>
+                                </label>
+                            </template>
+                        </div>
+                        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400"><span x-text="settings.days.length"></span> day(s) a week. A subject with a fixed day may use a day outside these.</p>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">School hours</label>
+                        <div class="flex items-center gap-2">
+                            <select x-model="settings.start" class="flex-1 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                            </select>
+                            <span>to</span>
+                            <select x-model="settings.end" class="flex-1 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Lunch break <span class="font-normal text-xs text-gray-500">(optional, no class then)</span></label>
+                        <div class="flex items-center gap-2">
+                            <select x-model="settings.lunch_start" class="flex-1 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                <option value="">None</option>
+                                {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                            </select>
+                            <span>to</span>
+                            <select x-model="settings.lunch_end" class="flex-1 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                <option value="">None</option>
+                                {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Most class hours a day for this section</label>
+                        <input type="number" min="1" max="14" step="0.5" x-model="settings.max_hours" placeholder="No limit"
+                               class="w-32 px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                        <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">counts the classes already on the grid</span>
+                    </div>
+                </div>
+                <div class="grid md:grid-cols-2 gap-5">
+                    <div>
+                        <label class="block font-medium mb-1">Lecture rooms</label>
+                        <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                            <template x-for="r in setup.rooms" :key="'l' + r">
+                                <label class="flex items-center gap-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 text-xs cursor-pointer">
+                                    <input type="checkbox" :value="r" x-model="settings.lecture_rooms" class="rounded text-indigo-600"><span x-text="r"></span>
+                                </label>
+                            </template>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-medium mb-1">Laboratory rooms</label>
+                        <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                            <template x-for="r in setup.rooms" :key="'b' + r">
+                                <label class="flex items-center gap-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 text-xs cursor-pointer">
+                                    <input type="checkbox" :value="r" x-model="settings.lab_rooms" class="rounded text-indigo-600"><span x-text="r"></span>
+                                </label>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">These rooms are used by every subject; you can change them for one subject on the next step.</p>
+            </div>
+
+            <!-- STEP 2: subjects -->
+            <div x-show="!loading && step === 2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                        Set each subject's teacher and its meetings a week. For example 2 lecture meetings of 1.5 hours and 1 laboratory meeting of 3 hours.
+                    </p>
+                    <label class="flex items-center gap-1.5 text-xs">
+                        <input type="checkbox" x-model="rememberFixed" class="rounded text-indigo-600">
+                        Remember the fixed days for every {{ program.program_code }} section
+                    </label>
+                </div>
+                <p x-show="!subjects.length" class="py-6 text-center text-gray-500">The curriculum has no subjects for this year level and semester.</p>
+                <div x-show="subjects.length" class="overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead class="bg-gray-50 dark:bg-slate-700 text-gray-500 dark:text-gray-300 uppercase">
+                        <tr>
+                            <th class="px-2 py-2 text-left w-6"></th>
+                            <th class="px-2 py-2 text-left">Subject</th>
+                            <th class="px-2 py-2 text-left">Teacher</th>
+                            <th class="px-2 py-2 text-left">Lecture<br><span class="normal-case font-normal">meetings &times; hours</span></th>
+                            <th class="px-2 py-2 text-left">Laboratory<br><span class="normal-case font-normal">meetings &times; hours</span></th>
+                            <th class="px-2 py-2 text-left">Fixed day</th>
+                            <th class="px-2 py-2 text-left">Rooms</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                        <template x-for="s in subjects" :key="s.key">
+                            <tr :class="s.scheduled ? 'opacity-60' : ''" class="align-top">
+                                <td class="px-2 py-2"><input type="checkbox" x-model="s.include" :disabled="s.scheduled > 0" class="rounded text-indigo-600 mt-0.5"></td>
+                                <td class="px-2 py-2 min-w-[11rem]">
+                                    <p class="font-semibold text-gray-800 dark:text-white"><span x-text="s.subject_code"></span>
+                                        <span x-show="s.is_lab" class="ml-1 text-[9px] uppercase bg-teal-600 text-white px-1 rounded">Lab</span></p>
+                                    <p class="text-gray-500 dark:text-gray-400" x-text="s.description"></p>
+                                    <p class="text-gray-400"><span x-text="s.units"></span> units<span x-show="s.include && !s.scheduled"> &middot; <span x-text="weekHours(s)"></span> h a week</span></p>
+                                    <p x-show="s.scheduled" class="text-amber-600 dark:text-amber-400">Already scheduled (<span x-text="s.scheduled"></span> class<span x-show="s.scheduled !== 1">es</span>): kept as it is</p>
+                                </td>
+                                <td class="px-2 py-2">
+                                    <select x-model="s.teacher_id" :disabled="!s.include"
+                                            class="w-44 px-2 py-1.5 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                        <option value="">Choose&hellip;</option>
+                                        <template x-for="t in setup.teachers" :key="t.id">
+                                            <option :value="String(t.id)" x-text="t.name" :selected="String(t.id) === s.teacher_id"></option>
+                                        </template>
+                                    </select>
+                                </td>
+                                <td class="px-2 py-2 whitespace-nowrap">
+                                    <input type="number" min="0" max="6" x-model="s.lec_meetings" :disabled="!s.include" class="w-12 px-1.5 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded dark:text-white">
+                                    &times;
+                                    <input type="number" min="0.5" max="8" step="0.5" x-model="s.lec_hours" :disabled="!s.include" class="w-14 px-1.5 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded dark:text-white"> h
+                                </td>
+                                <td class="px-2 py-2 whitespace-nowrap">
+                                    <input type="number" min="0" max="6" x-model="s.lab_meetings" :disabled="!s.include" class="w-12 px-1.5 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded dark:text-white">
+                                    &times;
+                                    <input type="number" min="0.5" max="8" step="0.5" x-model="s.lab_hours" :disabled="!s.include" class="w-14 px-1.5 py-1 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded dark:text-white"> h
+                                </td>
+                                <td class="px-2 py-2">
+                                    <select x-model="s.fixed_day" :disabled="!s.include" class="w-28 px-2 py-1.5 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white">
+                                        <option value="">Any day</option>
+                                        <template x-for="d in setup.days" :key="d"><option :value="d" x-text="d" :selected="d === s.fixed_day"></option></template>
+                                    </select>
+                                </td>
+                                <td class="px-2 py-2 min-w-[9rem]">
+                                    <button type="button" x-show="s.include" @click="toggleRooms(s)" class="text-indigo-600 dark:text-indigo-400 hover:underline"
+                                            x-text="s.custom_rooms ? 'Use the common rooms' : 'Common rooms (change)'"></button>
+                                    <div x-show="s.include && s.custom_rooms" class="mt-1 space-y-1">
+                                        <div x-show="Number(s.lec_meetings) > 0">
+                                            <p class="text-gray-500">Lecture:</p>
+                                            <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                                                <template x-for="r in setup.rooms" :key="s.key + 'l' + r">
+                                                    <label class="flex items-center gap-1 px-1.5 py-0.5 rounded border border-gray-300 dark:border-gray-600 cursor-pointer">
+                                                        <input type="checkbox" :value="r" x-model="s.lec_rooms" class="rounded text-indigo-600"><span x-text="r"></span></label>
+                                                </template>
+                                            </div>
+                                        </div>
+                                        <div x-show="Number(s.lab_meetings) > 0">
+                                            <p class="text-gray-500">Laboratory:</p>
+                                            <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                                                <template x-for="r in setup.rooms" :key="s.key + 'b' + r">
+                                                    <label class="flex items-center gap-1 px-1.5 py-0.5 rounded border border-gray-300 dark:border-gray-600 cursor-pointer">
+                                                        <input type="checkbox" :value="r" x-model="s.lab_rooms" class="rounded text-indigo-600"><span x-text="r"></span></label>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+                </div>
+            </div>
+
+            <!-- STEP 3: preview -->
+            <div x-show="!loading && step === 3">
+                <div class="mb-3 rounded-md px-3 py-2"
+                     :class="result.unplaced.length ? 'bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200' : 'bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 text-green-800 dark:text-green-200'">
+                    <p class="font-semibold">
+                        <span x-text="result.placed.length"></span> of <span x-text="result.meetings"></span> meetings placed with no conflict.
+                    </p>
+                    <p x-show="result.unplaced.length" class="text-xs mt-0.5">The ones below could not be placed. Change a setting and run again, or save these and add the rest by hand.</p>
+                    <p x-show="!result.unplaced.length" class="text-xs mt-0.5">Nothing is saved yet. Saving adds them as drafts; faculty are notified only when you click "Save &amp; Notify Faculty".</p>
+                </div>
+                <ul x-show="result.unplaced.length" class="mb-4 space-y-1">
+                    <template x-for="u in result.unplaced" :key="u.key">
+                        <li class="text-xs"><span class="font-semibold" x-text="u.subject_code + ' ' + u.kind.toLowerCase() + ' (' + u.hours + ' h)'"></span>:
+                            <span x-text="u.reason"></span></li>
+                    </template>
+                </ul>
+                <div class="grid gap-2" :style="'grid-template-columns: repeat(' + previewDays().length + ', minmax(0, 1fr))'">
+                    <template x-for="d in previewDays()" :key="d">
+                        <div>
+                            <p class="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400 mb-1 text-center" x-text="d"></p>
+                            <div class="space-y-1.5">
+                                <template x-for="p in result.placed.filter(x => x.day === d)" :key="p.key">
+                                    <div class="p-2 rounded-md text-xs bg-yellow-100 dark:bg-yellow-900/40 border border-yellow-300 dark:border-yellow-700">
+                                        <p class="font-bold text-yellow-900 dark:text-yellow-200"><span x-text="p.subject_code"></span>
+                                            <span class="font-normal" x-text="'(' + p.kind + ')'"></span></p>
+                                        <p x-text="p.time"></p>
+                                        <p class="font-mono text-[10px]">Rm: <span x-text="p.room"></span></p>
+                                        <p class="font-semibold" x-text="p.teacher"></p>
+                                    </div>
+                                </template>
+                                <p x-show="!result.placed.some(x => x.day === d)" class="text-center text-xs text-gray-400">&mdash;</p>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <!-- footer -->
+        <div class="flex-shrink-0 px-5 py-3 bg-gray-50 dark:bg-slate-800 border-t dark:border-gray-700 flex items-center justify-between rounded-b-lg">
+            <button type="button" x-show="step > 1" @click="error = ''; step--" :disabled="loading"
+                    class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-slate-700">Back</button>
+            <span x-show="step === 1"></span>
+            <div class="flex items-center gap-2">
+                <button type="button" x-show="step === 1" @click="toSubjects()" :disabled="loading || !setup.curriculum"
+                        class="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 disabled:opacity-50">Next</button>
+                <button type="button" x-show="step === 2" @click="preview()" :disabled="loading"
+                        class="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+                    <i class="ri-magic-line mr-1"></i>Preview schedule</button>
+                <button type="button" x-show="step === 3" @click="preview()" :disabled="loading"
+                        class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-slate-700">Run again</button>
+                <button type="button" x-show="step === 3" @click="apply()" :disabled="loading || !result.placed.length || setup.locked"
+                        class="bg-green-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                    Save <span x-text="result.placed.length"></span> as drafts</button>
+            </div>
+        </div>
+    </div>
+</div>
+</template>
+</div>
+
+<script>
+document.addEventListener('alpine:init', () => {
+    Alpine.data('autoAssignWizard', () => ({
+        show: false, step: 1, loading: false, loadingText: '', error: '',
+        urls: {
+            setup: {{ url_for('faculty_main.auto_schedule_setup', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
+            preview: {{ url_for('faculty_main.auto_schedule_preview', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
+            apply: {{ url_for('faculty_main.auto_schedule_apply', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
+        },
+        curriculumId: {{ (selected_curriculum.id|string if selected_curriculum else '')|tojson }},
+        setup: { section: '', curricula: [], subjects: [], teachers: [], rooms: [], days: [], locked: null, curriculum: null },
+        settings: { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], start: '07:30', end: '19:00',
+                    lunch_start: '', lunch_end: '', max_hours: 8, lecture_rooms: [], lab_rooms: [] },
+        subjects: [],
+        rememberFixed: true,
+        result: { placed: [], unplaced: [], meetings: 0 },
+
+        open() {
+            this.show = true; this.step = 1; this.error = '';
+            this.load();
+        },
+        async request(url, body) {
+            const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+            let response;
+            try { response = await fetch(url, options); }
+            catch (e) { throw new Error('The server could not be reached. Check the connection and try again.'); }
+            let data = null;
+            try { data = await response.json(); } catch (e) { /* not JSON: a sign-in or error page */ }
+            if (!data) throw new Error('The server answered with an error (' + response.status + '). Reload the page and try again.');
+            if (!data.ok) throw new Error(data.error || 'Something went wrong.');
+            return data;
+        },
+        async load() {
+            this.loading = true; this.loadingText = 'Loading the subjects...'; this.error = '';
+            try {
+                const url = this.urls.setup + (this.curriculumId ? '?curriculum=' + encodeURIComponent(this.curriculumId) : '');
+                const data = await this.request(url);
+                this.setup = data;
+                if (data.curriculum) this.curriculumId = String(data.curriculum.id);
+                this.settings.lecture_rooms = [...data.lecture_rooms];
+                this.settings.lab_rooms = [...data.lab_rooms];
+                this.subjects = data.subjects.map(s => {
+                    const units = Number(s.units) || 3;
+                    return {
+                        ...s,
+                        include: !s.scheduled,
+                        teacher_id: s.teacher_id ? String(s.teacher_id) : '',
+                        lec_meetings: 1, lec_hours: s.is_lab ? Math.max(1, units - 1) : units,
+                        lab_meetings: s.is_lab ? 1 : 0, lab_hours: s.is_lab ? 3 : 3,
+                        fixed_day: s.fixed_day || '',
+                        custom_rooms: false, lec_rooms: [], lab_rooms: [],
+                    };
+                });
+            } catch (e) { this.error = e.message; }
+            this.loading = false;
+        },
+        weekHours(s) {
+            return (Number(s.lec_meetings || 0) * Number(s.lec_hours || 0) + Number(s.lab_meetings || 0) * Number(s.lab_hours || 0));
+        },
+        toggleRooms(s) {
+            if (!s.custom_rooms) { s.lec_rooms = [...this.settings.lecture_rooms]; s.lab_rooms = [...this.settings.lab_rooms]; }
+            s.custom_rooms = !s.custom_rooms;
+        },
+        toSubjects() {
+            this.error = '';
+            if (!this.settings.days.length) { this.error = 'Choose at least one class day.'; return; }
+            if (this.settings.start >= this.settings.end) { this.error = 'The school hours must end after they start.'; return; }
+            if (!this.settings.lecture_rooms.length && !this.settings.lab_rooms.length) { this.error = 'Choose at least one room.'; return; }
+            this.step = 2;
+        },
+        payload() {
+            return {
+                curriculum_id: this.curriculumId,
+                days: this.settings.days, start: this.settings.start, end: this.settings.end,
+                lunch_start: this.settings.lunch_start, lunch_end: this.settings.lunch_end, max_hours: this.settings.max_hours,
+                remember_fixed_days: this.rememberFixed,
+                subjects: this.subjects.filter(s => !s.scheduled).map(s => ({
+                    code: s.key, include: s.include, teacher_id: s.teacher_id, fixed_day: s.fixed_day,
+                    lec_meetings: s.lec_meetings, lec_hours: s.lec_hours, lab_meetings: s.lab_meetings, lab_hours: s.lab_hours,
+                    lec_rooms: s.custom_rooms ? s.lec_rooms : this.settings.lecture_rooms,
+                    lab_rooms: s.custom_rooms ? s.lab_rooms : this.settings.lab_rooms,
+                })),
+            };
+        },
+        async preview() {
+            this.loading = true; this.loadingText = 'Finding free times, rooms and teachers...'; this.error = '';
+            try {
+                this.result = await this.request(this.urls.preview, this.payload());
+                this.step = 3;
+            } catch (e) { this.error = e.message; }
+            this.loading = false;
+        },
+        previewDays() {
+            const used = new Set(this.result.placed.map(p => p.day));
+            return this.setup.days.filter(d => this.settings.days.includes(d) || used.has(d));
+        },
+        async apply() {
+            this.loading = true; this.loadingText = 'Checking again and saving...'; this.error = '';
+            try {
+                const body = this.payload();
+                body.placements = this.result.placed.map(p => ({ key: p.key, day: p.day, start: p.start, end: p.end, room: p.room }));
+                const data = await this.request(this.urls.apply, body);
+                window.location.href = data.redirect;
+                return;
+            } catch (e) { this.error = e.message; }
+            this.loading = false;
+        },
+    }));
+});
+</script>

@@ -1779,6 +1779,19 @@ class DeanProgram(db.Model):
     program = db.relationship('Program')
 
 
+class AutoScheduleFixedDay(db.Model):
+    """Automatic Assign: the day a subject is always scheduled on in a program (e.g. NSTP 2 on Saturday), as chosen
+    in the wizard. One row per program and subject; a section's manual schedule is never changed by it."""
+    __tablename__ = 'auto_schedule_fixed_days'
+    __table_args__ = (_INNODB,)
+
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='CASCADE'), primary_key=True)
+    code_key = db.Column(db.String(30), primary_key=True)           # normalized subject code, e.g. "NSTP2"
+    day = db.Column(db.String(10), nullable=False)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+
 class FacultyDuty(db.Model):
     """What a teacher's load sheet holds besides classes: the weekly consultation hour, the advising class,
     and assignments such as "OIC Program Chair - BSMA" (units, but no section, subject or room).
