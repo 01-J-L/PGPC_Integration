@@ -179,3 +179,77 @@ def test_the_grid_page_shows_the_button_and_still_adds_by_hand(world, dbx):
         'day': 'Monday', 'time_start': '07:30', 'time_end': '09:00'})
     assert r.status_code == 302
     assert [x['course_code'] for x in section_loads(dbx, w)] == ['GE 107']
+
+
+# ---------------------------------------------------------------------------
+# phase 2: settings kept per section, and "Undo last Automatic Assign"
+# ---------------------------------------------------------------------------
+
+def run_and_save(w, subjects, **settings):
+    body = wizard(w, subjects, **settings)
+    body['lecture_rooms'], body['lab_rooms'] = [w['rooms'][0]], [w['rooms'][1]]
+    preview = w['client'].post(w['base'] + '/preview', json=body).get_json()
+    body['placements'] = [{k: p[k] for k in ('key', 'day', 'start', 'end', 'room')} for p in preview['placed']]
+    r = w['client'].post(w['base'] + '/apply', json=body)
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()
+
+
+def test_a_saved_run_keeps_its_settings_for_next_time(world, dbx):
+    w = world
+    ana, ben = w['teachers']
+    run_and_save(w, [subject(w, 'GE107', ben, lec=(2, 1.5)), dict(subject(w, 'CS121', ana), include=False)],
+                 days=['Monday', 'Wednesday', 'Friday'], max_hours=6)
+    setup = w['client'].get(w['base'] + '/setup').get_json()
+    last = setup['last_settings']
+    assert last['days'] == ['Monday', 'Wednesday', 'Friday'] and last['max_hours'] == 6
+    assert last['lecture_rooms'] == [w['rooms'][0]] and 'placements' not in last
+    rows = {r['code']: r for r in last['subjects']}
+    assert rows['GE107']['teacher_id'] == ben['id'] and rows['GE107']['lec_meetings'] == 2
+    assert rows['CS121']['include'] is False
+    assert setup['last_run']['drafts'] == 2 and not setup['last_run']['undone']
+
+
+def test_undo_removes_only_the_drafts_of_the_last_run(world, dbx):
+    w = world
+    ana, ben = w['teachers']
+    by_hand = manual_load(dbx, w, ana, 'NSTP 2', 'Saturday', '07:30', '10:30', w['rooms'][0], published=0)
+    saved = run_and_save(w, [subject(w, 'GE107', ben, lec=(2, 1.5)), subject(w, 'CC104', ana)])
+    assert saved['saved'] == 3
+    run_ids = [x['id'] for x in section_loads(dbx, w) if x['id'] != by_hand]
+    dbx.x("UPDATE teaching_loads SET is_published=1 WHERE id=%s", (run_ids[0],))     # one already sent to faculty
+
+    run = w['client'].get(w['base'] + '/setup').get_json()['last_run']
+    assert (run['drafts'], run['published']) == (2, 1)
+    assert w['client'].post(w['base'] + '/undo', json={'run_id': run['id'] + 999}).status_code == 409   # stale wizard
+    r = w['client'].post(w['base'] + '/undo', json={'run_id': run['id']})
+    assert r.status_code == 200 and (r.get_json()['removed'], r.get_json()['kept']) == (2, 1)
+
+    left = {x['id'] for x in section_loads(dbx, w)}
+    assert left == {by_hand, run_ids[0]}                       # the class added by hand and the published one stay
+    assert dbx.one("SELECT COUNT(*) n FROM teaching_load_terms WHERE teaching_load_id IN (%s)" %
+                   ','.join(str(i) for i in run_ids[1:]))['n'] == 0
+    after = w['client'].get(w['base'] + '/setup').get_json()['last_run']
+    assert after['undone'] and after['undone_at']
+    assert w['client'].post(w['base'] + '/undo', json={'run_id': run['id']}).status_code == 409    # only once
+
+
+def test_a_class_deleted_by_hand_drops_out_of_its_run(world, dbx):
+    w = world
+    run_and_save(w, [subject(w, 'GE107', w['teachers'][1], lec=(2, 1.5))])
+    first = section_loads(dbx, w)[0]['id']
+    r = w['client'].post('/faculty/section-schedule/delete/%d' % first)
+    assert r.status_code == 302
+    run = w['client'].get(w['base'] + '/setup').get_json()['last_run']
+    assert run['drafts'] == 1
+    assert w['client'].post(w['base'] + '/undo', json={'run_id': run['id']}).get_json()['removed'] == 1
+    assert section_loads(dbx, w) == []
+
+
+def test_undo_is_for_managers_of_the_program_only(app, world, dbx):
+    w = world
+    run_and_save(w, [subject(w, 'GE107', w['teachers'][1])])
+    run = w['client'].get(w['base'] + '/setup').get_json()['last_run']
+    teacher = faculty_login(app, w['teachers'][0])
+    assert teacher.post(w['base'] + '/undo', json={'run_id': run['id']}).status_code in (302, 403)
+    assert len(section_loads(dbx, w)) == 1

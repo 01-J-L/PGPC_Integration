@@ -141,6 +141,7 @@ def auto_schedule_setup(program_id, section_name, semester):
     for row in ctx['rows']:
         row['teacher_id'] = suggested.get(row['key'])
         row['fixed_day'] = fixed.get(row['key'], '')
+    last_settings, last_run = A.run_summary(A.last_run(ctx['label'], ctx['school_year'], semester))
     return jsonify({
         'ok': True,
         'section': ctx['label'],
@@ -155,6 +156,8 @@ def auto_schedule_setup(program_id, section_name, semester):
         'lab_rooms': lab_rooms,
         'days': DAYS_OF_WEEK,
         'locked': ended_message if ended else None,
+        'last_settings': last_settings,
+        'last_run': last_run,
     })
 
 
@@ -225,6 +228,7 @@ def auto_schedule_apply(program_id, section_name, semester):
 
         teachers = {t.id: t for t in ctx['teachers']}
         version = ctx['version']
+        created = []
         for r in rows:
             m = r['meeting']
             resolved = resolve_subject(version, m.code, ctx['program'].program_id)
@@ -237,6 +241,9 @@ def auto_schedule_apply(program_id, section_name, semester):
             db.session.add(load)
             db.session.flush()
             set_load_term(load, semester, version)
+            created.append(load.id)
+        A.record_run(ctx['program'].program_id, ctx['label'], ctx['school_year'], semester, data, created,
+                     current_user.full_name)
         if data.get('remember_fixed_days'):
             A.remember_fixed_days(ctx['program'].program_id, [(s['key'], s['fixed_day']) for s, _ in subjects],
                                   current_user.full_name)
@@ -293,3 +300,34 @@ def _listing(clashes, rows):
         if code not in keys:
             keys.append(code)
     return ', '.join(keys)
+
+
+@main.route(_URL + '/undo', methods=['POST'])
+@login_required
+def auto_schedule_undo(program_id, section_name, semester):
+    """Undo last Automatic Assign: delete the classes the newest run of the section created that are still drafts."""
+    data = request.get_json(silent=True) or {}
+    try:
+        ctx = _context(program_id, section_name, semester)
+        _refuse_closed()
+        run = A.last_run(ctx['label'], ctx['school_year'], semester)
+        if run is None or run.undone_at is not None:
+            raise _Refused('There is no Automatic Assign to undo for this section.', 409)
+        if str(data.get('run_id')) != str(run.id):
+            raise _Refused('A newer Automatic Assign was saved meanwhile. Close the wizard, reload the page and try again.', 409)
+        removed, kept = A.undo(run, current_user.full_name)
+        db.session.commit()
+    except _Refused as e:
+        db.session.rollback()
+        return _json_error(e)
+    except Exception:
+        db.session.rollback()
+        raise
+    message = 'Undid the last Automatic Assign: removed %d draft class%s.' % (removed, '' if removed == 1 else 'es')
+    if kept:
+        message += (' %d class%s already sent to faculty %s kept; delete %s by hand if needed.'
+                    % (kept, '' if kept == 1 else 'es', 'was' if kept == 1 else 'were', 'it' if kept == 1 else 'them'))
+    flash(message, 'info')
+    return jsonify({'ok': True, 'removed': removed, 'kept': kept,
+                    'redirect': url_for('faculty_main.section_schedule_grid', program_id=ctx['program'].program_id,
+                                        section_name=ctx['section_name'], semester=semester)})

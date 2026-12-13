@@ -491,3 +491,88 @@ def guess_room_pools(room_names):
     labs = [r for r in room_names if 'LAB' in r.upper()]
     lectures = [r for r in room_names if r not in labs]
     return (lectures or list(room_names)), (labs or list(room_names))
+
+
+# ---------------------------------------------------------------------------
+# saved runs: settings to run again, and "Undo last Automatic Assign"
+# ---------------------------------------------------------------------------
+
+SETTING_KEYS = ('curriculum_id', 'days', 'start', 'end', 'lunch_start', 'lunch_end', 'max_hours', 'remember_fixed_days',
+                'lecture_rooms', 'lab_rooms')
+SUBJECT_KEYS = ('code', 'include', 'teacher_id', 'fixed_day', 'lec_meetings', 'lec_hours', 'lab_meetings', 'lab_hours',
+                'lec_rooms', 'lab_rooms', 'custom_rooms')
+
+
+def settings_json(data):
+    """The wizard's settings worth keeping (no placements), as JSON."""
+    import json
+    keep = {k: data.get(k) for k in SETTING_KEYS if k in data}
+    keep['subjects'] = [{k: row.get(k) for k in SUBJECT_KEYS if k in row}
+                        for row in (data.get('subjects') or []) if isinstance(row, dict)][:60]
+    return json.dumps(keep)
+
+
+def runs_ready():
+    from sqlalchemy import inspect
+    return inspect(db.engine).has_table('auto_schedule_run_loads')
+
+
+def record_run(program_id, label, school_year, semester, data, load_ids, actor_name):
+    """Remember a saved run and the classes it created. Returns the run, or None before the migration."""
+    from website.models import AutoScheduleRun, AutoScheduleRunLoad
+    if not runs_ready():
+        return None
+    run = AutoScheduleRun(program_id=program_id, section=label, school_year=school_year, semester=semester,
+                          settings=settings_json(data), created_by=actor_name, created_at=datetime.now())
+    db.session.add(run)
+    db.session.flush()
+    for load_id in load_ids:
+        db.session.add(AutoScheduleRunLoad(run_id=run.id, teaching_load_id=load_id))
+    return run
+
+
+def last_run(label, school_year, semester):
+    """The newest saved run of a section in a term (undone or not), or None."""
+    from website.models import AutoScheduleRun
+    if not school_year or not runs_ready():
+        return None
+    return (AutoScheduleRun.query.filter_by(section=label, school_year=school_year, semester=semester)
+            .order_by(AutoScheduleRun.id.desc()).first())
+
+
+def run_classes(run):
+    """(drafts, published) classes of a run that still exist."""
+    from website.models import AutoScheduleRunLoad, TeachingLoad
+    loads = (TeachingLoad.query.join(AutoScheduleRunLoad, AutoScheduleRunLoad.teaching_load_id == TeachingLoad.id)
+             .filter(AutoScheduleRunLoad.run_id == run.id).all())
+    return [l for l in loads if not l.is_published], [l for l in loads if l.is_published]
+
+
+def run_summary(run):
+    """What the wizard shows about the last run."""
+    import json
+    if run is None:
+        return None, None
+    drafts, published = run_classes(run)
+    try:
+        settings = json.loads(run.settings)
+    except ValueError:
+        settings = None
+    return settings, {'id': run.id, 'by': run.created_by or '', 'at': run.created_at.strftime('%b %d, %Y %I:%M %p'),
+                      'undone': run.undone_at is not None,
+                      'undone_at': run.undone_at.strftime('%b %d, %Y %I:%M %p') if run.undone_at else None,
+                      'drafts': len(drafts), 'published': len(published)}
+
+
+def undo(run, actor_name):
+    """Delete the run's classes that are still drafts. Published ones (teachers were notified) are kept.
+    Returns (removed, kept). The caller commits."""
+    from website.models import AutoScheduleRunLoad, TeachingLoadTerm
+    drafts, published = run_classes(run)
+    for load in drafts:
+        # as the manual delete: the term row first (older databases may lack the ON DELETE CASCADE)
+        TeachingLoadTerm.query.filter_by(teaching_load_id=load.id).delete()
+        AutoScheduleRunLoad.query.filter_by(teaching_load_id=load.id).delete()
+        db.session.delete(load)
+    run.undone_at, run.undone_by = datetime.now(), actor_name
+    return len(drafts), len(published)

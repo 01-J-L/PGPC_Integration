@@ -1792,6 +1792,34 @@ class AutoScheduleFixedDay(db.Model):
     updated_at = db.Column(db.DateTime)
 
 
+class AutoScheduleRun(db.Model):
+    """One saved Automatic Assign of a section: the wizard's settings (to run it again) and who saved it when.
+    `undone_at` is set when "Undo last Automatic Assign" removed its drafts."""
+    __tablename__ = 'auto_schedule_runs'
+    __table_args__ = (db.Index('ix_auto_schedule_runs_section', 'section', 'school_year', 'semester'), _INNODB)
+
+    id = db.Column(db.Integer, primary_key=True)
+    program_id = db.Column(db.String(50), db.ForeignKey('programs.program_id', ondelete='CASCADE'), nullable=False)
+    section = db.Column(db.String(20), nullable=False)               # the schedule label, e.g. "BSCS 1A"
+    school_year = db.Column(db.String(9), nullable=False)
+    semester = db.Column(db.Integer, nullable=False)
+    settings = db.Column(db.Text, nullable=False)                    # JSON of the wizard (no placements)
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime, nullable=False)
+    undone_at = db.Column(db.DateTime)
+    undone_by = db.Column(db.String(150))
+
+
+class AutoScheduleRunLoad(db.Model):
+    """The classes an Automatic Assign run created. A class deleted by hand drops out of its run."""
+    __tablename__ = 'auto_schedule_run_loads'
+    __table_args__ = (_INNODB,)
+
+    run_id = db.Column(db.Integer, db.ForeignKey('auto_schedule_runs.id', ondelete='CASCADE'), primary_key=True)
+    teaching_load_id = db.Column(db.Integer, db.ForeignKey('teaching_loads.id', ondelete='CASCADE'), primary_key=True,
+                                 index=True)
+
+
 class FacultyDuty(db.Model):
     """What a teacher's load sheet holds besides classes: the weekly consultation hour, the advising class,
     and assignments such as "OIC Program Chair - BSMA" (units, but no section, subject or room).

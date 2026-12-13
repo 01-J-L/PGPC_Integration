@@ -853,6 +853,15 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM auto_schedule_fixed_days",
         'rollback': ["DROP TABLE IF EXISTS `auto_schedule_fixed_days`"],
     },
+    {
+        'id': '0047_auto_schedule_runs',
+        'description': ("Automatic Assign phase 2: auto_schedule_runs (the wizard settings of each saved run, to run it again, and "
+                        "when it was undone) and auto_schedule_run_loads (the classes a run created, for \"Undo last Automatic "
+                        "Assign\"). New tables only; no class is changed."),
+        'build': _create_model_tables(['auto_schedule_runs', 'auto_schedule_run_loads']),
+        'rollback_guard': "SELECT COUNT(*) FROM auto_schedule_runs",
+        'rollback': ["DROP TABLE IF EXISTS `auto_schedule_run_loads`", "DROP TABLE IF EXISTS `auto_schedule_runs`"],
+    },
 ]
 
 _LEDGER_DDL = """

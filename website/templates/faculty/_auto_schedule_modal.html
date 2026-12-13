@@ -47,6 +47,26 @@
 
             <!-- STEP 1: settings -->
             <div x-show="!loading && step === 1" class="space-y-5">
+                <div x-show="setup.last_run" class="rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-xs text-indigo-900 dark:text-indigo-200">
+                        <p class="font-semibold">Last Automatic Assign: <span x-text="setup.last_run && setup.last_run.at"></span>
+                            <span x-show="setup.last_run && setup.last_run.by">by <span x-text="setup.last_run && setup.last_run.by"></span></span></p>
+                        <p x-show="setup.last_run && !setup.last_run.undone">
+                            <span x-text="setup.last_run && setup.last_run.drafts"></span> of its classes are still drafts on the grid<span x-show="setup.last_run && setup.last_run.published">,
+                            <span x-text="setup.last_run && setup.last_run.published"></span> already sent to faculty</span>.</p>
+                        <p x-show="setup.last_run && setup.last_run.undone">Undone on <span x-text="setup.last_run && setup.last_run.undone_at"></span>.</p>
+                        <p x-show="usedLast">The settings below are the ones it used.</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" x-show="usedLast" @click="quickPreview()" :disabled="loading || !setup.curriculum"
+                                class="px-3 py-1.5 rounded-md bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-50">
+                            <i class="ri-flashlight-line mr-1"></i>Preview with these settings</button>
+                        <button type="button" x-show="setup.last_run && !setup.last_run.undone && setup.last_run.drafts > 0" @click="undo()"
+                                :disabled="loading || setup.locked"
+                                class="px-3 py-1.5 rounded-md border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 text-xs font-bold hover:bg-red-50 dark:hover:bg-red-900/30 disabled:opacity-50">
+                            <i class="ri-arrow-go-back-line mr-1"></i>Undo last Automatic Assign</button>
+                    </div>
+                </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
                     Automatic Assign only adds the subjects this section does not have yet, as drafts. Classes already on the grid are kept as they are,
                     and no class may share a room, teacher or this section's time with a saved class of the term.
@@ -294,6 +314,7 @@ document.addEventListener('alpine:init', () => {
             setup: {{ url_for('faculty_main.auto_schedule_setup', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
             preview: {{ url_for('faculty_main.auto_schedule_preview', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
             apply: {{ url_for('faculty_main.auto_schedule_apply', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
+            undo: {{ url_for('faculty_main.auto_schedule_undo', program_id=program.id, section_name=section_name, semester=semester)|tojson }},
         },
         curriculumId: {{ (selected_curriculum.id|string if selected_curriculum else '')|tojson }},
         setup: { section: '', curricula: [], subjects: [], teachers: [], rooms: [], days: [], locked: null, curriculum: null },
@@ -301,6 +322,7 @@ document.addEventListener('alpine:init', () => {
                     lunch_start: '', lunch_end: '', max_hours: 8, lecture_rooms: [], lab_rooms: [] },
         subjects: [],
         rememberFixed: true,
+        usedLast: false,
         result: { placed: [], unplaced: [], meetings: 0 },
 
         open() {
@@ -339,6 +361,49 @@ document.addEventListener('alpine:init', () => {
                         custom_rooms: false, lec_rooms: [], lab_rooms: [],
                     };
                 });
+                this.usedLast = this.applyLast(data.last_settings);
+            } catch (e) { this.error = e.message; }
+            this.loading = false;
+        },
+        applyLast(last) {
+            // Fill the wizard with the settings of the section's last saved run (same curriculum only).
+            if (!last || !this.setup.curriculum || String(last.curriculum_id) !== String(this.setup.curriculum.id)) return false;
+            const rooms = new Set(this.setup.rooms), teachers = new Set(this.setup.teachers.map(t => String(t.id)));
+            const roomsOf = list => (Array.isArray(list) ? list : []).filter(r => rooms.has(r));
+            const st = this.settings;
+            if (Array.isArray(last.days) && last.days.length) st.days = last.days.filter(d => this.setup.days.includes(d));
+            ['start', 'end', 'lunch_start', 'lunch_end', 'max_hours'].forEach(k => { if (last[k] !== undefined && last[k] !== null) st[k] = last[k]; });
+            if (Array.isArray(last.lecture_rooms)) st.lecture_rooms = roomsOf(last.lecture_rooms);
+            if (Array.isArray(last.lab_rooms)) st.lab_rooms = roomsOf(last.lab_rooms);
+            if (last.remember_fixed_days !== undefined) this.rememberFixed = !!last.remember_fixed_days;
+            const byCode = Object.fromEntries((last.subjects || []).map(r => [r.code, r]));
+            this.subjects.forEach(s => {
+                const r = byCode[s.key];
+                if (!r || s.scheduled) return;
+                s.include = !!r.include;
+                if (r.teacher_id && teachers.has(String(r.teacher_id))) s.teacher_id = String(r.teacher_id);
+                ['lec_meetings', 'lec_hours', 'lab_meetings', 'lab_hours'].forEach(k => { if (r[k] !== undefined && r[k] !== null && r[k] !== '') s[k] = r[k]; });
+                if (r.fixed_day !== undefined) s.fixed_day = r.fixed_day || '';
+                if (r.custom_rooms) { s.custom_rooms = true; s.lec_rooms = roomsOf(r.lec_rooms); s.lab_rooms = roomsOf(r.lab_rooms); }
+            });
+            return true;
+        },
+        quickPreview() {
+            this.toSubjects();
+            if (this.error) return;
+            this.preview();
+        },
+        async undo() {
+            const run = this.setup.last_run;
+            if (!run) return;
+            if (!confirm('Remove the ' + run.drafts + ' draft class(es) the last Automatic Assign added to ' + this.setup.section + '?'
+                         + (run.published ? '\n\n' + run.published + ' class(es) already sent to faculty will be kept.' : '')
+                         + '\n\nClasses added by hand are not touched. This cannot be undone.')) return;
+            this.loading = true; this.loadingText = 'Removing the drafts...'; this.error = '';
+            try {
+                const data = await this.request(this.urls.undo, { run_id: run.id });
+                window.location.href = data.redirect;
+                return;
             } catch (e) { this.error = e.message; }
             this.loading = false;
         },
@@ -362,11 +427,13 @@ document.addEventListener('alpine:init', () => {
                 days: this.settings.days, start: this.settings.start, end: this.settings.end,
                 lunch_start: this.settings.lunch_start, lunch_end: this.settings.lunch_end, max_hours: this.settings.max_hours,
                 remember_fixed_days: this.rememberFixed,
+                lecture_rooms: this.settings.lecture_rooms, lab_rooms: this.settings.lab_rooms,
                 subjects: this.subjects.filter(s => !s.scheduled).map(s => ({
                     code: s.key, include: s.include, teacher_id: s.teacher_id, fixed_day: s.fixed_day,
                     lec_meetings: s.lec_meetings, lec_hours: s.lec_hours, lab_meetings: s.lab_meetings, lab_hours: s.lab_hours,
                     lec_rooms: s.custom_rooms ? s.lec_rooms : this.settings.lecture_rooms,
                     lab_rooms: s.custom_rooms ? s.lab_rooms : this.settings.lab_rooms,
+                    custom_rooms: s.custom_rooms,
                 })),
             };
         },
