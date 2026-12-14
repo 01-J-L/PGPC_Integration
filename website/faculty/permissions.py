@@ -37,6 +37,7 @@ DEPARTMENT_PROGRAMS = {'CCBA': ('BSCS', 'BSMA', 'BPA'), 'COC': ('BSCRIM',)}
 CAN = {
     'portal': EVERYONE,                            # own dashboard, notifications, own profile
     'users.manage': ADMIN_ROLES,                   # list, approve, add, role, deactivate, delete
+    'users.reset_password': (ADMIN, SUPER, DEAN),  # a dean: teachers / chairs of the own programs + GenEd
     'system.manage': ADMIN_ROLES,
     'maintenance': (SUPER,),
     'terms.view': EVERYONE,
@@ -62,6 +63,7 @@ _BY_CAPABILITY = {
     'users.manage': ('user_management', 'pending_approvals', 'approve_faculty', 'delete_user', 'deactivate_user',
                      'reactivate_user', 'edit_user_role', 'grading_admin_approvals', 'grading_admin_faculty_records',
                      'grading_add_faculty', 'grading_delete_faculty'),
+    'users.reset_password': ('reset_user_password',),
     'system.manage': ('reset_time_slots', 'delete_time_slot', 'save_assignment_notice', 'save_import_policy'),
     'maintenance': ('grading_admin_maintenance', 'grading_delete_program'),
     'terms.view': ('system_settings', 'grading_settings'),

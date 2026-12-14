@@ -533,7 +533,13 @@ def user_management():
         else:
             # If filter exists but matches nothing valid
             query = query.filter(False)
-            
+
+    search = (request.args.get('q') or '').strip()
+    if search:
+        query = query.filter(or_(User.full_name.icontains(search, autoescape=True),
+                                 User.email.icontains(search, autoescape=True),
+                                 User.username.icontains(search, autoescape=True)))
+
     user_list = query.order_by(User.role.desc(), User.full_name).all()
 
     held_by_user, held_ids_by_user = {}, {}
@@ -547,7 +553,7 @@ def user_management():
     return render_template('faculty/user_management.html', title='User Management', user_list=user_list, form=add_user_form, filter_form=filter_form,
                            programs=all_programs, role_choices=accounts.ROLE_CHOICES,
                            departments=list(permissions.DEPARTMENT_PROGRAMS),
-                           held_by_user=held_by_user, held_ids_by_user=held_ids_by_user,
+                           held_by_user=held_by_user, held_ids_by_user=held_ids_by_user, search=search,
                            has_history=accounts.ids_with_history([u.id for u in user_list]))
 
 def scheduling_faculty_list(selected_department=''):
@@ -598,6 +604,11 @@ def scheduling():
     filter_form.department.choices = department_filter_choices()
     selected_department = request.args.get('department', '')
     faculty_list = scheduling_faculty_list(selected_department)
+    search = (request.args.get('q') or '').strip()
+    if search:
+        needle = search.lower()
+        faculty_list = [f for f in faculty_list
+                        if needle in (f.full_name or '').lower() or needle in (f.email or '').lower()]
     filter_form.department.data = selected_department
     
     term_ended, term_ended_message = academic_term_status()
@@ -609,7 +620,7 @@ def scheduling():
     if school_year and semester:
         for load in _draft_query(school_year, semester).all():
             drafts_by_teacher[load.user_id] += 1
-    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message,
+    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, search=search, term_ended=term_ended, term_ended_message=term_ended_message,
                            conflicts=_conflict_rows(clashes, semester), drafts_by_teacher=drafts_by_teacher,
                            draft_total=sum(drafts_by_teacher.values()))
 
@@ -1821,7 +1832,8 @@ def faculty_profile(user_id):
         return render_template('faculty/edit_profile.html', title='Edit Profile', user=faculty, form=form)
 
     # 3. Default: Show the View-Only Page
-    return render_template('faculty/profile.html', title='Faculty Profile', faculty=faculty, may_edit=may_edit)
+    return render_template('faculty/profile.html', title='Faculty Profile', faculty=faculty, may_edit=may_edit,
+                           may_reset_password=not is_self and accounts.may_reset_password(faculty))
 
 @main.route('/notifications')
 @login_required
@@ -3205,6 +3217,21 @@ def deactivate_user(user_id):
                            done='"%s" was deactivated and can no longer sign in. Grades and schedules are kept.')
 
 
+@main.route('/user/<int:user_id>/reset-password', methods=['POST'])
+@login_required
+def reset_user_password(user_id):
+    """Administrator / dean: set a new password from the teacher's View page."""
+    try:
+        u = accounts.reset_password(accounts.actor_from(current_user), user_id, request.form.get('password'),
+                                    request.form.get('confirm_password'), request.form.get('reason'))
+        db.session.commit()
+        flash('The password of "%s" was reset. Give them the new password.' % u.full_name, 'success')
+    except accounts.AccountError as e:
+        db.session.rollback()
+        flash(str(e), 'error')
+    return redirect(url_for('faculty_main.faculty_profile', user_id=user_id))
+
+
 @main.route('/user/<int:user_id>/reactivate', methods=['POST'])
 @login_required
 def reactivate_user(user_id):
@@ -3340,26 +3367,36 @@ def grading_admin_dashboard():
     scope = grading_get_admin_program_scope()
 
     pending_approvals = User.query.filter_by(role='faculty', can_edit=False).count()
-    faculty_count = User.query.filter_by(role='faculty', can_edit=True).count()
 
-    student_query = Applicant.query.join(Section).join(Program)
-    if scope:
-        student_query = student_query.filter(Program.program_code.in_(scope))
+    # Faculty: the same count as the faculty dashboard (active teachers of the user's programs + GenEd)
+    faculty_count = User.query.filter(User.role == 'faculty', User.status == 'active')\
+        .outerjoin(Program, User.program_id == Program.id)\
+        .filter(or_(Program.program_code.in_(get_faculty_program_scope() or ['']),
+                    User.expertise_type == 'GENED', User.expertise_type == 'Minor')).count()
+
+    # Students: the same rule as the admission/enrollment dashboard - status "Enrolled", archived left out.
+    # The program is the section's program, else the program applied for.
+    from sqlalchemy.orm import aliased
+    from website.admin_tools.delete_student import archived_filter_sql
+    section_program = aliased(Program)
+    choice_program = aliased(Program)
+    program_code = func.coalesce(section_program.program_code, choice_program.program_code)
+    student_query = Applicant.query\
+        .outerjoin(Section, Applicant.section_id == Section.id)\
+        .outerjoin(section_program, Section.program_id == section_program.id)\
+        .outerjoin(choice_program, func.trim(Applicant.program_choice) == func.trim(choice_program.title))\
+        .filter(Applicant.application_status == 'Enrolled')
+    archived_sql = archived_filter_sql(Applicant.__tablename__)
+    if archived_sql:
+        student_query = student_query.filter(text(archived_sql))
+    if scope is not None:
+        student_query = student_query.filter(program_code.in_(scope or ['']))
     student_count = student_query.count()
 
-    dist_query = db.session.query(
-        Program.program_code, func.count(Applicant.applicant_id)
-    ).select_from(Program).join(Program.sections).join(Section.students if hasattr(Section, 'students') else Section.applicants, isouter=True)
-    if scope:
-        dist_query = dist_query.filter(Program.program_code.in_(scope))
-
-    try:
-        student_dist_results = dist_query.group_by(Program.program_code).all()
-    except Exception:
-        student_dist_results = []
-
-    student_dist_labels = [row[0] for row in student_dist_results]
-    student_dist_data = [row[1] for row in student_dist_results]
+    student_dist_results = student_query.with_entities(program_code, func.count(Applicant.applicant_id))\
+        .group_by(program_code).order_by(program_code).all()
+    student_dist_labels = [code or 'No program' for code, _ in student_dist_results]
+    student_dist_data = [n for _, n in student_dist_results]
 
     all_students = student_query.all()
     deans_listers_total = 0

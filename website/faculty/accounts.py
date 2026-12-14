@@ -160,6 +160,40 @@ def deactivate(actor, user_id, reason):
     return u
 
 
+def may_reset_password(target, user=None):
+    """The administrator resets any managed account; a dean resets teachers and program chairs of
+    the own programs, and GenEd teachers. Nobody resets their own password here."""
+    from flask_login import current_user
+    user = current_user if user is None else user
+    if target is None or target.id == getattr(user, 'id', None) or not P.can('users.reset_password', user):
+        return False
+    if P.role_of(user) in P.ADMIN_ROLES:
+        return True
+    if target.role not in (P.TEACHER, P.CHAIR):
+        return False
+    if target.role == P.TEACHER and (target.expertise_type or '').upper() in ('GENED', 'MINOR'):
+        return True
+    code = (target.program.program_code or '').upper() if target.program else ''
+    return bool(code) and code in (P.program_scope(user) or set())
+
+
+def reset_password(actor, user_id, password, confirm, reason):
+    """Set a new password typed by the administrator or dean; the reason is audited, never the password."""
+    from website.passwords import password_error
+    u = get_managed(user_id, lock=True)
+    if not may_reset_password(u):
+        raise AccountError('You cannot reset the password of %s.' % u.full_name)
+    reason = _reason(reason)
+    problem = password_error(password)
+    if problem:
+        raise AccountError(problem)
+    if password != confirm:
+        raise AccountError('The two passwords do not match.')
+    u.set_password(password)
+    _audit('faculty_password_reset', actor, u, _snapshot(u), reason)
+    return u
+
+
 def reactivate(actor, user_id):
     u = get_managed(user_id, lock=True)
     if u.status != INACTIVE:

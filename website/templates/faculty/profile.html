@@ -42,8 +42,37 @@
                 Edit Profile
             </a>
             {% endif %}
+            {% if may_reset_password %}
+            <button type="button" onclick="document.getElementById('resetPasswordDialog').showModal()" class="bg-amber-600 text-white px-4 py-2 rounded-lg flex items-center text-sm font-medium hover:bg-amber-500 transition-colors">
+                <i class="ri-lock-password-line w-4 h-4 mr-2"></i>
+                Reset Password
+            </button>
+            {% endif %}
         </div>
     </div>
+
+    {% if may_reset_password %}
+    <dialog id="resetPasswordDialog" class="rounded-xl p-0 w-[92vw] max-w-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+        <form method="POST" action="{{ url_for('faculty_main.reset_user_password', user_id=faculty.id) }}" class="p-6 space-y-4"
+              onsubmit="if (this.password.value !== this.confirm_password.value) { alert('The two passwords do not match.'); return false; }">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <h3 class="text-lg font-semibold">Reset the password of {{ faculty.full_name }}</h3>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Their old password stops working at once. Give them the new one; they can change it from their own profile.</p>
+            <label class="block text-sm">New password
+                <input type="password" name="password" required minlength="8" autocomplete="new-password"
+                       class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900"></label>
+            <label class="block text-sm">Confirm new password
+                <input type="password" name="confirm_password" required minlength="8" autocomplete="new-password"
+                       class="mt-1 w-full min-h-[44px] px-3 border rounded-lg bg-white dark:bg-slate-900"></label>
+            <label class="block text-sm">Reason
+                <textarea name="reason" required minlength="5" rows="2" class="mt-1 w-full px-3 py-2 border rounded-lg bg-white dark:bg-slate-900"></textarea></label>
+            <div class="flex justify-end gap-2">
+                <button type="button" onclick="this.closest('dialog').close()" class="min-h-[44px] px-4 rounded-lg border">Cancel</button>
+                <button class="min-h-[44px] px-4 rounded-lg bg-amber-600 text-white font-semibold">Reset Password</button>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
 
     <!-- Redesigned Profile Card -->
     <div class="bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg">

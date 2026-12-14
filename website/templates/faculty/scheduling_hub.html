@@ -55,7 +55,16 @@
 
     <div class="relative z-10 bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg p-4 mb-6">
         <form method="GET" action="{{ url_for('faculty_main.scheduling') }}" class="flex items-end flex-wrap gap-4">
-            
+            <!-- Search -->
+            <div>
+                <label for="faculty_search" class="block text-sm font-medium text-slate-600 dark:text-slate-300 mb-2">Search</label>
+                <div class="relative w-64">
+                    <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input id="faculty_search" type="search" name="q" value="{{ search }}" placeholder="Teacher name or email"
+                           class="w-full pl-9 pr-3 py-2 bg-black/5 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg text-sm text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                </div>
+            </div>
+
             <!-- Custom Dropdown for Department Filter -->
             <div>
                 <label class="block text-sm font-medium text-slate-600 dark:text-slate-300 mb-2">Filter by Department</label>
@@ -104,13 +113,16 @@
                 {% if drafts_by_teacher.get(faculty.id) %}
                 <span class="ml-auto mr-3 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 px-2 py-1 rounded">{{ drafts_by_teacher[faculty.id] }} draft{{ 's' if drafts_by_teacher[faculty.id] != 1 }}</span>
                 {% endif %}
+                <a href="{{ url_for('faculty_main.faculty_profile', user_id=faculty.id) }}" class="mr-2 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium py-2 px-4 rounded-lg text-sm hover:bg-slate-50 dark:hover:bg-white/10 transition-colors">
+                    Profile
+                </a>
                 <a href="{{ url_for('faculty_main.schedule_dispatcher', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 transition-colors">
                     View Schedule
                 </a>
             </div>
             {% else %}
             <div class="p-6 text-center text-slate-500 dark:text-slate-400">
-                No active faculty members found in this department.
+                {% if search %}No faculty members match "{{ search }}".{% else %}No active faculty members found in this department.{% endif %}
             </div>
             {% endfor %}
         </div>
