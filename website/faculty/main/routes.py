@@ -763,185 +763,88 @@ def export_faculty_loads(fmt):
                      mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 
 
-@main.route('/schedule-grid/<int:faculty_id>/sem/<int:semester>', methods=['GET', 'POST'])
+def _section_year(section_name, section_obj):
+    """Year level of a section ("2A" -> 2), from its name or its year_level."""
+    try:
+        return int(section_name[0])
+    except (ValueError, IndexError, TypeError):
+        pass
+    if section_obj is not None and section_obj.year_level:
+        found = re.search(r'\d+', section_obj.year_level)
+        if found:
+            return int(found.group())
+    return None
+
+
+def _section_course_choices(program_id, section_name, semester, version, existing_loads):
+    """(value, label) subjects a section can be given: the curriculum's, else the legacy course list."""
+    year = _section_year(section_name, find_section(program_id, section_name))
+    if version is not None:
+        return subject_choices(version, year, semester, existing_loads)
+    courses = Course.query.filter_by(program_id=program_id, semester=semester)
+    if year:
+        courses = courses.filter(Course.year == year)
+    return [(normalize_code(c.course_code), f"{c.course_code} - {c.course_description}")
+            for c in courses.order_by(Course.course_code).all()]
+
+
+def _back_to(default):
+    """A same-site page to return to after a save (the form's "back" field), else default."""
+    back = (request.form.get('back') or '').strip()
+    if back.startswith('/') and not back.startswith('//') and '\\' not in back:
+        return back
+    return default
+
+
+def _teacher_grid_edit_options(schedules, semester, school_year):
+    """What the Edit window of a teacher's schedule needs, per section label of the teacher's classes.
+
+    Each entry: the section page the change is saved through (so it gets the same checks as editing
+    there), the subjects and the teachers that can be picked. None when the class is outside the user's scope."""
+    programs = sorted((p for p in Program.query.all() if (p.program_code or '').strip()),
+                      key=lambda p: len(p.program_code), reverse=True)
+    options = {}
+    for load in schedules:
+        label = (load.section or '').strip()
+        if label in options:
+            continue
+        program = next((p for p in programs if label.upper().startswith(p.program_code.strip().upper() + ' ')), None)
+        if program is None or not permissions.label_in_scope(label):
+            options[label] = None
+            continue
+        section_name = label[len(program.program_code.strip()):].strip()
+        version = get_section_version(find_section(program.id, section_name), program.id)
+        section_loads = TeachingLoad.query.filter(
+            TeachingLoad.section == label, TeachingLoad.school_year == school_year,
+            TeachingLoad.id.in_(load_ids_for_semester(semester, program.id))).all()
+        options[label] = {
+            'action': url_for('faculty_main.section_schedule_grid', program_id=program.id,
+                              section_name=section_name, semester=semester),
+            'subjects': _section_course_choices(program.id, section_name, semester, version, section_loads),
+            'teachers': [(t.id, t.full_name) for t in permissions.schedulable_teachers(program)],
+        }
+    return options
+
+
+@main.route('/schedule-grid/<int:faculty_id>/sem/<int:semester>', methods=['GET'])
 @login_required
 def schedule_grid(faculty_id, semester):
-        
+    """One teacher's classes for a semester. A class (draft or saved) can be edited or deleted from here."""
     faculty_member = User.query.get_or_404(faculty_id)
-    # View only: classes are added and changed on the section schedule pages, or imported from a load file
-    if request.method == 'POST':
-        flash('This page is view-only. Add or change classes on the Section Schedule page, or import a load file.', 'info')
-        return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
-    schedule_id_to_edit = None
-    schedule_to_edit = None
-    
-    form = ScheduleForm()
-    
-    # Settings
     school_year_setting = faculty_term.setting('school_year')
     active_school_year = school_year_setting.value.strip() if school_year_setting and school_year_setting.value else None
-    
-    # 1. Load Rooms (Force reload to prevent empty choices)
-    all_rooms = Room.query.order_by(Room.room_name).all()
-    form.room.choices = [(r.room_name, r.room_name) for r in all_rooms]
-    if not form.room.choices:
-        form.room.choices = [('', 'No Rooms Created')]
 
-    # Pre-populate Form for POST checks
-    if schedule_to_edit and request.method == 'GET':
-        form = ScheduleForm(obj=schedule_to_edit)
-        form.time_start.data = schedule_to_edit.time_start.strftime('%I:%M %p')
-        form.time_end.data = schedule_to_edit.time_end.strftime('%I:%M %p')
-        form.room.data = schedule_to_edit.room
-        
-        # We don't set form.program/course/section here for the UI anymore, 
-        # we handle that via the 'edit_data' variable sent to JavaScript below.
-        # But we need to set valid choices for validation to pass if user submits immediately.
-        current_section_name = schedule_to_edit.section
-        form.section.choices = [(current_section_name, current_section_name)]
-        form.section.data = current_section_name
-
-    if not schedule_to_edit and request.method == 'GET' and not form.program.data:
-        # Check if faculty has a specific program assigned (PROFED/Major)
-        if faculty_member.program_id:
-            # Verify this program has courses in this semester to avoid errors
-            has_courses = Program.query.filter(Program.id == faculty_member.program_id, Program.courses.any(Course.semester == semester)).first()
-            if has_courses:
-                form.program.data = has_courses
-
-    # --- DYNAMIC CHOICES (FIXED) ---
-    # We allow ALL programs to be selected. 
-    # This prevents the issue where "BSCS" (ID 4) is hidden because the faculty is "General Ed".
-    program_query = Program.query.filter(Program.courses.any(Course.semester == semester),
-                                         Program.program_code.in_(get_faculty_program_scope() or ['']))
-    form.program.query = program_query.order_by(Program.program_code)
-
-    # Dynamic choices update on POST
-    if request.method == 'POST' and form.program.data:
-        form.course.choices = [(c.id, f"{c.course_code} - {c.course_description}") for c in Course.query.filter_by(program_id=form.program.data.id, semester=semester).order_by(Course.course_code).all()]
-        if active_school_year:
-            # We fetch all sections for validation purposes
-            potential_sections = Section.query.filter_by(program_id=form.program.data.id, semester=semester).all()
-            form.section.choices = [(s.name, s.name) for s in potential_sections]
-
-    # Handlers
-    delete_form = DeleteScheduleForm()
-    time_slot_form = AddTimeSlotForm()
-
-    if 'add_time_slot_submit' in request.form:
-        return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
-
-    if 'add_schedule_submit' in request.form:
-        blocked = term_closed_response(
-            'faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester)
-        if blocked:
-            return blocked
-        if hasattr(form, 'faculty'): del form.faculty
-        # We skip validating choices for dynamic fields strictly because JS modifies them
-        form.course.choices = [(form.course.data, 'selected')] 
-        form.section.choices = [(form.section.data, 'selected')]
-
-        if form.validate():
-            if not active_school_year:
-                flash('Error: Active school year not set.', 'error')
-                return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
-            try:
-                t_start_str = form.time_start.data.strip(); t_end_str = form.time_end.data.strip()
-                if len(t_start_str.split(':')[0]) == 1: t_start_str = "0" + t_start_str
-                if len(t_end_str.split(':')[0]) == 1: t_end_str = "0" + t_end_str
-                time_start = datetime.strptime(t_start_str, '%I:%M %p').time()
-                time_end = datetime.strptime(t_end_str, '%I:%M %p').time()
-            except:
-                flash('Invalid time format.', 'error')
-                return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
-
-            permissions.require_program(form.program.data)
-            if schedule_to_edit is not None:
-                permissions.require_label(schedule_to_edit.section)
-            schedule = schedule_to_edit or TeachingLoad(teacher=faculty_member)
-            selected_course = Course.query.get(form.course.data)
-            
-            # Construct Full Section Name
-            # If the user selected a Program (e.g. BSCS) and a section (e.g. 2A), 
-            # we combine them -> "BSCS 2A" unless it already contains it.
-            raw_section = form.section.data
-            prog_code = form.program.data.program_code
-            if raw_section.startswith(prog_code):
-                 full_section_name = raw_section
-            else:
-                 full_section_name = f"{prog_code} {raw_section}"
-
-            # Conflict Checking
-            conflicts = []
-            semester_ids = load_ids_for_semester(semester)
-            # 1. Faculty Conflict
-            f_conf = TeachingLoad.query.filter(
-                TeachingLoad.user_id == faculty_id,
-                TeachingLoad.id.in_(semester_ids),
-                TeachingLoad.day == form.day.data, TeachingLoad.time_start < time_end, TeachingLoad.time_end > time_start, 
-                TeachingLoad.school_year == active_school_year
-            )
-            if schedule_to_edit: f_conf = f_conf.filter(TeachingLoad.id != schedule_to_edit.id)
-            if f_conf.first(): conflicts.append(f"Faculty {faculty_member.full_name} has a class.")
-
-            # 2. Section Conflict
-            s_conf = db.session.query(TeachingLoad).filter(
-                TeachingLoad.section == full_section_name, TeachingLoad.day == form.day.data,
-                TeachingLoad.time_start < time_end, TeachingLoad.time_end > time_start,
-                TeachingLoad.id.in_(semester_ids), TeachingLoad.school_year == active_school_year
-            )
-            if schedule_to_edit: s_conf = s_conf.filter(TeachingLoad.id != schedule_to_edit.id)
-            if s_conf.first(): conflicts.append(f"Section {full_section_name} has a class.")
-
-            # 3. Room Conflict
-            r_conf = TeachingLoad.query.filter(
-                TeachingLoad.room == form.room.data, TeachingLoad.id.in_(semester_ids), 
-                TeachingLoad.day == form.day.data, TeachingLoad.time_start < time_end, TeachingLoad.time_end > time_start, 
-                TeachingLoad.school_year == active_school_year
-            )
-            if schedule_to_edit: r_conf = r_conf.filter(TeachingLoad.id != schedule_to_edit.id)
-            if r_conf.first(): conflicts.append(f"Room {form.room.data} is booked.")
-
-            if conflicts:
-                flash(" | ".join(conflicts), 'error')
-            else:
-                notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
-                before = load_notices.snapshot(schedule, semester) if schedule_to_edit else None
-                schedule.section = full_section_name
-                schedule.course_code = selected_course.course_code
-                schedule.course_description = selected_course.course_description
-                schedule.day = form.day.data
-                schedule.time_start = time_start
-                schedule.time_end = time_end
-                schedule.room = form.room.data
-                schedule.school_year = active_school_year
-                if not schedule_to_edit: db.session.add(schedule)
-                db.session.flush()
-                # Record the term so the semester filters (conflicts, grids,
-                # faculty schedule) do not depend on the legacy course row.
-                set_load_term(schedule, semester, None)
-                notices.add(before, load_notices.snapshot(schedule, semester))
-                notices.store()
-                db.session.commit()
-                notices.deliver()
-                flash('Schedule saved successfully.', 'success')
-
-            return redirect(url_for('faculty_main.schedule_grid', faculty_id=faculty_id, semester=semester))
-        else:
-            for f, e in form.errors.items(): flash(f"{f}: {e[0]}", 'error')
-
-    # --- GAP-MERGING WATERFALL LOGIC (Same as before) ---
     schedules = []
     if active_school_year:
         schedules = db.session.query(TeachingLoad)\
             .filter(
-                TeachingLoad.user_id == faculty_id, 
+                TeachingLoad.user_id == faculty_id,
                 TeachingLoad.id.in_(load_ids_for_semester(semester)),
                 TeachingLoad.school_year == active_school_year
             ).all()
 
     schedules_by_day = defaultdict(list)
-    for s in schedules: 
+    for s in schedules:
         schedules_by_day[s.day].append({'schedule': s})
 
     schedule_grid_data = []
@@ -961,15 +864,15 @@ def schedule_grid(faculty_id, semester):
             for item in schedules_by_day[day]:
                 s_start = datetime.combine(today_date, item['schedule'].time_start)
                 if s_start == row_start: has_class_starting_now = True
-                elif s_start > row_start: 
+                elif s_start > row_start:
                     if next_hard_stop is None or s_start < next_hard_stop: next_hard_stop = s_start
         row_end = row_start + timedelta(minutes=30)
         if not has_class_starting_now and next_hard_stop:
             gap_minutes = (next_hard_stop - row_start).total_seconds() / 60
             if gap_minutes <= 120: row_end = next_hard_stop
-        
+
         row_days = []
-        max_end_found = row_end 
+        max_end_found = row_end
         for day in DAYS_OF_WEEK:
             found = None
             for item in schedules_by_day[day]:
@@ -981,77 +884,32 @@ def schedule_grid(faculty_id, semester):
                     break
             row_days.append(found)
         row_end = max_end_found
-        
-        class VirtualSlot:
-            def __init__(self, s, e):
-                self.id = 0; self.is_default = True; self.start_time = s.time(); self.end_time = e.time()
-        
+
         schedule_grid_data.append({
-            'slot': VirtualSlot(row_start, row_end),
-            'display_time': f"{row_start.strftime('%I:%M').lstrip('0')} - {row_end.strftime('%I:%M %p').lstrip('0')}", 
-            'form_start': row_start.strftime('%I:%M %p'),
-            'form_end': row_end.strftime('%I:%M %p'),
+            'display_time': f"{row_start.strftime('%I:%M').lstrip('0')} - {row_end.strftime('%I:%M %p').lstrip('0')}",
             'days': row_days
         })
         current_time = row_end
 
-    # --- PREPARE DATA FOR JAVASCRIPT EDIT MODAL (CORRECTED) ---
-    edit_data = {}
-    if schedule_to_edit:
-        full_section = schedule_to_edit.section.strip()
-        
-        # 1. Determine Program
-        found_program = None
-        course_obj = Course.query.filter_by(course_code=schedule_to_edit.course_code).first()
-        if course_obj and course_obj.program:
-            found_program = course_obj.program
-        
-        if not found_program:
-            all_programs = Program.query.all()
-            all_programs = [p for p in all_programs if (p.program_code or '').strip()]
-            all_programs.sort(key=lambda x: len(x.program_code), reverse=True)
-            for prog in all_programs:
-                if full_section.startswith(prog.program_code):
-                    found_program = prog
-                    break
-
-        # 2. Identify Course Info
-        course_id = course_obj.id if course_obj else ''
-        course_text = f"{course_obj.course_code} - {course_obj.course_description}" if course_obj else ''
-
-        # 3. Explicitly Pass Room and Section
-        # This fixes the issue where room/section might be missing in the form object
-        section_name = full_section
-        room_name = schedule_to_edit.room.strip() if schedule_to_edit.room else ""
-
-        edit_data = {
-            'program_id': found_program.id if found_program else '',
-            'course_id': course_id,
-            'course_text': course_text,
-            'section': section_name,
-            'room': room_name  # <--- EXPLICIT ROOM PASSING
-        }
-        print(f"DEBUG: Edit Data Final: {edit_data}")
-
-    # Ensure rooms are never empty
-    all_rooms_refresh = Room.query.order_by(Room.room_name).all()
-    form.room.choices = [(r.room_name, r.room_name) for r in all_rooms_refresh]
-    if not form.room.choices: form.room.choices = [('', 'No Rooms Created')]
+    edit_options = _teacher_grid_edit_options(schedules, semester, active_school_year) if active_school_year else {}
+    time_options = []
+    option_dt = datetime.combine(today_date, time(6, 0))
+    while option_dt <= datetime.combine(today_date, time(23, 0)):
+        time_options.append((option_dt.strftime('%H:%M'), option_dt.strftime('%I:%M %p').lstrip('0')))
+        option_dt += timedelta(minutes=30)
 
     term_ended, term_ended_message = academic_term_status()
 
     from website.faculty import load_export
     duties = load_export.duties_for(faculty_member.id, active_school_year, semester) if active_school_year else []
     return render_template('faculty/schedule_grid.html', title=f"Schedule of {faculty_member.full_name}",
-                           read_only=True, duties=duties, 
-                           faculty=faculty_member, semester=semester, time_slots=[], 
-                           days=DAYS_OF_WEEK, schedule_grid=schedule_grid_data, form=form, 
-                           time_slot_form=time_slot_form, delete_form=delete_form, 
-                           editing_schedule_id=schedule_id_to_edit,
-                           edit_data=edit_data,
-                           faculty_program_id=faculty_member.program_id if faculty_member.program_id else '',
-                           term_ended=term_ended,
-                           term_ended_message=term_ended_message)
+                           duties=duties, faculty=faculty_member, semester=semester,
+                           days=DAYS_OF_WEEK, schedule_grid=schedule_grid_data,
+                           edit_options=edit_options, time_options=time_options,
+                           course_keys={s.id: normalize_code(s.course_code) for s in schedules},
+                           rooms=[r.room_name for r in Room.query.order_by(Room.room_name).all()],
+                           delete_form=DeleteScheduleForm(), edit_form=EditScheduleForm(),
+                           term_ended=term_ended, term_ended_message=term_ended_message)
 
 
 def _print_day_rows(schedules, days):
@@ -1111,13 +969,6 @@ def section_schedule_grid(program_id, section_name, semester):
     if request.method == 'GET' and request.args.get('curriculum') and selected_curriculum is not None:
         save_section_version(section_obj, selected_curriculum, current_user.full_name)
 
-    section_year = None
-    try: section_year = int(section_name[0])
-    except: pass
-    if section_year is None and section_obj is not None and section_obj.year_level:
-        year_match = re.search(r'\d+', section_obj.year_level)
-        if year_match:
-            section_year = int(year_match.group())
 
     # Forms
     add_form = SectionGridScheduleForm()
@@ -1140,18 +991,8 @@ def section_schedule_grid(program_id, section_name, semester):
             TeachingLoad.id.in_(load_ids_for_semester(semester, program_id)),
         ).all()
 
-    if selected_curriculum is not None:
-        course_choices = subject_choices(
-            selected_curriculum, section_year, semester, existing_loads)
-    else:
-        # No curriculum versions for this program: keep the legacy list.
-        courses_query = Course.query.filter_by(program_id=program_id, semester=semester)
-        if section_year: courses_query = courses_query.filter(Course.year == section_year)
-        course_choices = [
-            (normalize_code(c.course_code), f"{c.course_code} - {c.course_description}")
-            for c in courses_query.order_by(Course.course_code).all()
-        ]
-    
+    course_choices = _section_course_choices(program_id, section_name, semester, selected_curriculum, existing_loads)
+
     all_rooms = Room.query.order_by(Room.room_name).all()
     room_choices = [(r.room_name, r.room_name) for r in all_rooms] or [('', 'No Rooms Created')]
 
@@ -1336,9 +1177,11 @@ def section_schedule_grid(program_id, section_name, semester):
             except Exception as e:
                 if str(e) not in ('unparseable time', 'unknown subject'):
                     flash(f'Invalid data: {str(e)}', 'error')
-            return redirect(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester))
+            return redirect(_back_to(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester)))
         else:
             for f, e in edit_form.errors.items(): flash(f"Edit Error ({f}): {', '.join(e)}", 'error')
+            if request.form.get('back'):
+                return redirect(_back_to(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester)))
 
     # --- 6. DISPLAY LOGIC ---
     schedules = []

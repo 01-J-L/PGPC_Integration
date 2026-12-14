@@ -112,14 +112,25 @@ def test_edit_reassign_and_delete(dbx, w):
 
 
 def test_teacher_grid(dbx, w):
-    """The grid of one teacher is view-only now: a post saves nothing and notifies nobody."""
+    """A saved class can be edited from one teacher's grid: the change goes through the section page and back."""
     switch(w, True)
-    cid = dbx.one("SELECT id FROM courses WHERE course_code=%s", (w['codes'][0],))['id']
-    w['c'].post('/faculty/schedule-grid/%d/sem/1' % w['t1']['id'], data={
-        'add_schedule_submit': '1', 'program': w['program']['id'], 'course': cid, 'section': '1A', 'room': w['room'], 'day': 'Monday',
-        'time_start': '08:00 AM', 'time_end': '09:00 AM'})
-    assert 'view-only' in flashes(w['c'])
-    assert notes(dbx, w['t1']) == []
+    add(w, 0, w['t1'])
+    publish(w)
+    before = len(notes(dbx, w['t1']))
+    back = '/faculty/schedule-grid/%d/sem/1' % w['t1']['id']
+    html = w['c'].get(back).get_data(as_text=True)
+    assert 'Edit Class' in html and 'openClassEditor' in html and 'View only' not in html
+    r = w['c'].post(w['grid'], data={'update_schedule_submit': '1', 'schedule_id': load(dbx, w, 0)['id'],
+                                     'course': w['codes'][0], 'faculty': str(w['t1']['id']), 'room': w['room'],
+                                     'day': 'Tuesday', 'time_start': '13:00', 'time_end': '15:00', 'back': back})
+    assert r.status_code == 302 and r.headers['Location'].endswith(back)
+    assert load(dbx, w, 0)['day'] == 'Tuesday' and load(dbx, w, 0)['is_published']
+    assert len(notes(dbx, w['t1'])) == before + 1 and 'changed' in notes(dbx, w['t1'])[-1]
+    # an outside address is never followed
+    r = w['c'].post(w['grid'], data={'update_schedule_submit': '1', 'schedule_id': load(dbx, w, 0)['id'],
+                                     'course': w['codes'][0], 'faculty': str(w['t1']['id']), 'room': w['room'],
+                                     'day': 'Tuesday', 'time_start': '13:00', 'time_end': '15:00', 'back': '//evil.example'})
+    assert 'evil' not in r.headers['Location']
 
 
 def test_off_means_nothing_and_unset_is_as_before(dbx, w):

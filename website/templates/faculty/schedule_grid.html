@@ -1,25 +1,7 @@
 {% extends "faculty/base.html" %}
 
 {% block content %}
-<script>
-    // --- 1. PASS PYTHON VARIABLES TO JS ---
-    const FACULTY_ID = {{ faculty.id }};
-    const SEMESTER = {{ semester }};
-    const EDIT_SCHED_ID = {{ editing_schedule_id or 0 }};
-    const IS_EDITING = EDIT_SCHED_ID > 0;
-    
-    // Data passed from routes.py (edit_data) or form defaults
-    const INITIAL_PROGRAM = '{{ edit_data.program_id if edit_data else (form.program.data.id if form.program.data else "") }}';
-    const INITIAL_COURSE_ID = '{{ edit_data.course_id if edit_data else "" }}';
-    const INITIAL_COURSE_TEXT = '{{ edit_data.course_text if edit_data else "" }}';
-    const INITIAL_SECTION = '{{ edit_data.section if edit_data else "" }}';
-    const INITIAL_ROOM = '{{ edit_data.room if edit_data else "" }}';
-
-    // Safe JSON for Room Choices
-    let ALL_ROOMS = {{ form.room.choices | tojson | safe }} || [];
-</script>
-
-<div {% if not read_only %}x-data="scheduleHandler()"{% endif %}>
+<div>
 
     <div class="mb-6">
         <a href="{{ url_for('faculty_main.scheduling') }}" class="text-sm text-primary dark:text-indigo-400 hover:underline flex items-center">
@@ -30,17 +12,13 @@
                 Schedule of: {{ faculty.full_name }}
                 <span class="text-lg font-medium text-gray-500 dark:text-gray-400">({{ semester|semester_name }})</span>
             </h1>
-            {% if read_only %}
             <div class="flex flex-wrap gap-2">
                 <a href="{{ url_for('faculty_main.export_faculty_loads', fmt='docx', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 flex items-center"><i class="ri-file-word-line mr-2"></i>Export DOCX</a>
                 <a href="{{ url_for('faculty_main.export_faculty_loads', fmt='print', faculty_id=faculty.id) }}" target="_blank" class="bg-white dark:bg-slate-700 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-slate-200 font-medium py-2 px-4 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-slate-600 flex items-center"><i class="ri-file-pdf-line mr-2"></i>Print / PDF</a>
             </div>
-            {% endif %}
         </div>
-        {% if read_only %}
-        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">View only. Classes are added and changed on the
+        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Click a class to edit or delete it, saved or not. New classes are added on the
             <a href="{{ url_for('faculty_main.manage_section_schedule_hub') }}" class="text-primary dark:text-indigo-400 hover:underline">Section Schedule</a> page, or imported from a load file.</p>
-        {% endif %}
     </div>
 
     {% if term_ended %}
@@ -73,21 +51,26 @@
                         {% for item in row.days %}
                         <td class="p-1 align-top text-center relative group h-28">
                             {% if item %}
-                                <div {% if not read_only %}onclick="window.location.href='{{ url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester, edit=item.schedule.id) }}'"{% endif %}
-                                     class="p-2 rounded-lg text-left bg-primary/10 dark:bg-primary/20 h-full w-full transition-colors text-xs flex flex-col justify-between relative group border border-primary/20 dark:border-primary/30 {{ '' if read_only else 'hover:bg-primary/20 dark:hover:bg-primary/30 cursor-pointer' }}">
-                                    
+                                {% set s = item.schedule %}
+                                {% set editable = edit_options.get((s.section or '').strip()) and not term_ended %}
+                                <{{ 'button type="button"'|safe if editable else 'div' }}
+                                     {% if editable %}onclick="openClassEditor(this)" title="Edit this class"
+                                     data-id="{{ s.id }}" data-section="{{ (s.section or '').strip() }}" data-day="{{ s.day }}"
+                                     data-start="{{ s.time_start.strftime('%H:%M') }}" data-end="{{ s.time_end.strftime('%H:%M') }}"
+                                     data-course="{{ course_keys.get(s.id, '') }}" data-course-text="{{ s.course_code }} - {{ s.course_description or '' }}"
+                                     data-teacher="{{ s.user_id }}" data-teacher-name="{{ faculty.full_name }}" data-room="{{ s.room or '' }}"{% endif %}
+                                     class="p-2 rounded-lg text-left h-full w-full transition-colors text-xs flex flex-col justify-between relative group border
+                                     {% if s.is_published %}bg-primary/10 dark:bg-primary/20 border-primary/20 dark:border-primary/30{% else %}bg-yellow-100 dark:bg-yellow-900/40 border-yellow-300 dark:border-yellow-700{% endif %}
+                                     {{ 'hover:bg-primary/20 dark:hover:bg-primary/30 cursor-pointer' if editable }}">
                                     <div>
-                                        <p class="font-bold text-primary dark:text-indigo-300">{{ item.schedule.course_code }} - {{ item.schedule.section }}</p>
-                                        <p class="text-gray-600 dark:text-slate-300 truncate">{{ item.schedule.course_description }}</p>
-                                        <p class="text-gray-500 dark:text-slate-400 mt-1">Room: {{ item.schedule.room }}</p>
-                                        <p class="font-semibold text-gray-700 dark:text-slate-200 mt-2">{{ item.schedule.time_start.strftime('%I:%M') }} - {{ item.schedule.time_end.strftime('%I:%M %p') }}</p>
+                                        <p class="font-bold text-primary dark:text-indigo-300">{{ s.course_code }} - {{ s.section }}
+                                            {% if not s.is_published %}<span class="text-[9px] uppercase bg-yellow-500 text-white px-1 rounded ml-1">Draft</span>{% endif %}</p>
+                                        <p class="text-gray-600 dark:text-slate-300 truncate">{{ s.course_description }}</p>
+                                        <p class="text-gray-500 dark:text-slate-400 mt-1">Room: {{ s.room }}</p>
+                                        <p class="font-semibold text-gray-700 dark:text-slate-200 mt-2">{{ s.time_start.strftime('%I:%M') }} - {{ s.time_end.strftime('%I:%M %p') }}</p>
                                     </div>
-                                    
-                                </div>
-                            {% elif not read_only %}
-                                <button @click="openAddModal('{{ days[loop.index0] }}', '{{ row.form_start }}', '{{ row.form_end }}')" class="w-full h-full flex items-center justify-center text-gray-300 dark:text-gray-600 rounded-lg border-2 border-dashed border-gray-200 dark:border-gray-700 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:text-blue-500 dark:hover:text-blue-400 transition-colors">
-                                    <i class="ri-add-line text-2xl"></i>
-                                </button>
+                                    {% if editable %}<span class="absolute top-1 right-1 text-gray-400 opacity-0 group-hover:opacity-100"><i class="ri-pencil-line"></i></span>{% endif %}
+                                </{{ 'button' if editable else 'div' }}>
                             {% endif %}
                         </td>
                         {% endfor %}
@@ -98,7 +81,7 @@
         </div>
     </div>
 
-    {% if read_only and duties %}
+    {% if duties %}
     <!-- CONSULTATION HOURS, ADVISING AND OTHER ASSIGNMENTS (no class) -->
     <div class="mt-6 bg-white dark:bg-slate-800 rounded-lg shadow-sm overflow-hidden">
         <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700"><h2 class="text-sm font-semibold text-gray-700 dark:text-slate-200">Other assignments</h2></div>
@@ -117,418 +100,122 @@
         </table>
     </div>
     {% endif %}
-
-    {% if not read_only %}
-    <!-- ADD/EDIT MODAL -->
-    <div x-show="isModalOpen" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" style="display: none;" x-transition>
-        <div @click.away="closeModal()" class="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-lg p-6">
-            <div class="flex justify-between items-center border-b dark:border-gray-700 pb-3 mb-4">
-                <h3 id="modal-title" class="text-xl font-semibold text-gray-800 dark:text-white">
-                    {% if editing_schedule_id %}Edit Schedule{% else %}Add Schedule{% endif %}
-                </h3>
-                <button @click="closeModal()" class="text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-white text-2xl">&times;</button>
-            </div>
-            <form id="schedule-form" method="post" action="{{ url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester, edit=editing_schedule_id) if editing_schedule_id else url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester) }}">
-                {{ form.hidden_tag() }}
-                
-                <div class="space-y-4">
-                    <!-- Times -->
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            {{ form.time_start.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                            {{ form.time_start(class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white", id="time_start", **{'@change': 'checkAvailability()'}) }}
-                        </div>
-                        <div>
-                            {{ form.time_end.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                            {{ form.time_end(class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white", id="time_end", **{'@change': 'checkAvailability()'}) }}
-                        </div>
-                    </div>
-
-                    <!-- Program & Course -->
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            <label for="program" class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1">Program</label>
-                            <select id="program" name="program" class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" @change="onProgramChange()">
-                                <option value="">-- Select a Program --</option>
-                                {% for subfield in form.program %}
-                                    {% if subfield.data and subfield.data != '__None' and subfield.data != 'None' %}
-                                        <option value="{{ subfield.data }}" {% if form.program.data|string == subfield.data|string %}selected{% endif %}>
-                                            {{ subfield.label.text }}
-                                        </option>
-                                    {% endif %}
-                                {% endfor %}
-                            </select>
-                        </div>
-
-                        <!-- CUSTOM SEARCHABLE COURSE DROPDOWN -->
-                        <div class="relative">
-                            <label class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1">Course</label>
-                            
-                            <input type="text" 
-                                   x-model="courseSearch" 
-                                   @focus="showCourseDropdown = true" 
-                                   @click.away="showCourseDropdown = false"
-                                   placeholder="Type to search..."
-                                   class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:text-white">
-                            
-                            <input type="hidden" id="course" name="course" x-model="selectedCourseId">
-
-                            <div x-show="showCourseDropdown" 
-                                 class="absolute z-20 w-full mt-1 bg-white dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md shadow-lg max-h-60 overflow-y-auto"
-                                 style="display: none;">
-                                
-                                <template x-for="group in filteredCourses" :key="group.label">
-                                    <div>
-                                        <div class="px-3 py-2 bg-gray-100 dark:bg-slate-800 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider sticky top-0" x-text="group.label"></div>
-                                        <template x-for="course in group.options" :key="course.id">
-                                            <div @click="selectCourse(course)" 
-                                                 class="px-4 py-2 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900/50 text-sm text-gray-700 dark:text-gray-200 border-b border-gray-100 dark:border-gray-600 last:border-0"
-                                                 :class="{'bg-indigo-50 dark:bg-indigo-900/30': selectedCourseId == course.id}">
-                                                <span x-text="course.text"></span>
-                                            </div>
-                                        </template>
-                                    </div>
-                                </template>
-                                
-                                <div x-show="filteredCourses.length === 0" class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400 text-center">
-                                    No courses found matching "<span x-text="courseSearch"></span>"
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Section & Room -->
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            {{ form.section.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                            {{ form.section(class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white", id="section") }}
-                        </div>
-                        <div>
-                            {{ form.room.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                            <select id="room" name="room" class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white"></select>
-                        </div>
-                    </div>
-                    <input type="hidden" id="day" name="day" value="">
-                </div>
-
-                <div class="mt-6 flex justify-between items-center">
-                    <div id="delete-button-container">
-                        {% if editing_schedule_id %}
-                        <button type="button" {% if term_ended %}disabled{% endif %} onclick="if(confirm('Are you sure you want to delete this schedule?')) { document.getElementById('delete-form').submit(); }" class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed">Delete Schedule</button>
-                        {% endif %}
-                    </div>
-                    <button id="form-submit-button" type="submit" name="add_schedule_submit" value="submit" {% if term_ended %}disabled{% endif %} class="bg-primary text-white font-bold py-2 px-6 rounded-button hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed">
-                        {% if editing_schedule_id %}Update Schedule{% else %}Add Schedule{% endif %}
-                    </button>
-                </div>
-            </form>
-            {% if editing_schedule_id %}
-            <form id="delete-form" method="post" action="{{ url_for('faculty_main.delete_schedule', schedule_id=editing_schedule_id, semester=semester) }}" class="hidden">
-                {{ delete_form.hidden_tag() }}
-            </form>
-            {% endif %}
-        </div>
-    </div>
-    
-    <!-- CUSTOM TIME MODAL -->
-    <div x-show="isTimeModalOpen" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" style="display: none;" x-transition>
-        <div @click.away="isTimeModalOpen = false" class="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-sm p-6">
-            <h3 class="text-xl font-semibold text-gray-800 dark:text-white mb-4">Add Custom Time Slot</h3>
-            <form id="time-slot-form" method="post" action="{{ url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester) }}">
-                {{ time_slot_form.hidden_tag() }}
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        {{ time_slot_form.new_start_time.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                        {{ time_slot_form.new_start_time(class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white") }}
-                    </div>
-                    <div>
-                        {{ time_slot_form.new_end_time.label(class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1") }}
-                        {{ time_slot_form.new_end_time(class="w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white") }}
-                    </div>
-                </div>
-                <div class="mt-6 flex justify-end">
-                    <button type="submit" name="add_time_slot_submit" value="submit" class="bg-primary text-white font-bold py-2 px-6 rounded-button hover:bg-primary/90">
-                        Add
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-    {% endif %}
 </div>
 
-{% if not read_only %}
+{% if not term_ended %}
+<!-- EDIT CLASS WINDOW: the change is saved through the class's section page, with the same checks -->
+<div id="class-editor" class="fixed inset-0 bg-black bg-opacity-50 items-center justify-center z-50 hidden" onclick="if (event.target === this) closeClassEditor()">
+    <div class="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-lg p-6">
+        <div class="flex justify-between items-center border-b dark:border-gray-700 pb-3 mb-4">
+            <h3 class="text-xl font-semibold text-gray-800 dark:text-white">Edit Class <span id="ce-section" class="text-base font-medium text-gray-500 dark:text-gray-400"></span></h3>
+            <button type="button" onclick="closeClassEditor()" class="text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-white text-2xl">&times;</button>
+        </div>
+        <form id="ce-form" method="post" action="">
+            {{ edit_form.csrf_token }}
+            <input type="hidden" name="update_schedule_submit" value="1">
+            <input type="hidden" name="schedule_id" id="ce-id">
+            <input type="hidden" name="back" value="{{ url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester) }}">
+            {% set field = "w-full px-3 py-2 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-gray-600 rounded-md dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" %}
+            {% set lbl = "block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1" %}
+            <div class="space-y-4">
+                <div>
+                    <label for="ce-course" class="{{ lbl }}">Subject</label>
+                    <select id="ce-course" name="course" class="{{ field }}" required></select>
+                </div>
+                <div class="grid grid-cols-3 gap-4">
+                    <div>
+                        <label for="ce-day" class="{{ lbl }}">Day</label>
+                        <select id="ce-day" name="day" class="{{ field }}" required>
+                            {% for d in days %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label for="ce-start" class="{{ lbl }}">Start</label>
+                        <select id="ce-start" name="time_start" class="{{ field }}" required>
+                            {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label for="ce-end" class="{{ lbl }}">End</label>
+                        <select id="ce-end" name="time_end" class="{{ field }}" required>
+                            {% for value, label in time_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label for="ce-teacher" class="{{ lbl }}">Teacher</label>
+                        <select id="ce-teacher" name="faculty" class="{{ field }}" required></select>
+                    </div>
+                    <div>
+                        <label for="ce-room" class="{{ lbl }}">Room</label>
+                        <select id="ce-room" name="room" class="{{ field }}" required>
+                            {% for r in rooms %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-6 flex justify-between items-center">
+                <button type="button" onclick="deleteEditedClass()" class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium">Delete Class</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeClassEditor()" class="px-4 py-2 rounded-button border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-slate-200 text-sm">Cancel</button>
+                    <button type="submit" class="bg-primary text-white font-bold py-2 px-6 rounded-button hover:bg-primary/90">Save Changes</button>
+                </div>
+            </div>
+        </form>
+        <form id="ce-delete-form" method="post" action="" class="hidden">
+            {{ delete_form.hidden_tag() }}
+        </form>
+    </div>
+</div>
+
 <script>
-    document.addEventListener('alpine:init', () => {
-        Alpine.data('scheduleHandler', () => ({
-            isModalOpen: IS_EDITING,
-            isTimeModalOpen: false,
-            busyRooms: [],
-            
-            // Searchable Dropdown Data
-            courseData: [], 
-            courseSearch: '', 
-            selectedCourseId: '', 
-            selectedCourseYear: 0,
-            showCourseDropdown: false,
-            
-            // Get Faculty Program from Python
-            defaultProgramId: '{{ faculty_program_id }}',
+(function () {
+    const OPTIONS = {{ edit_options | tojson }};
+    const DELETE_URL = "{{ url_for('faculty_main.delete_schedule', schedule_id=0, semester=semester) }}";
+    const editor = document.getElementById('class-editor');
 
-            get filteredCourses() {
-                if (this.courseSearch === '') return this.courseData;
-                const lowerSearch = this.courseSearch.toLowerCase();
-                return this.courseData.map(group => {
-                    const filteredOptions = group.options.filter(c => 
-                        c.text.toLowerCase().includes(lowerSearch)
-                    );
-                    return { label: group.label, options: filteredOptions };
-                }).filter(group => group.options.length > 0);
-            },
+    function fill(select, pairs, value, fallbackText) {
+        select.innerHTML = '';
+        pairs.forEach(([v, t]) => select.add(new Option(t, v)));
+        // keep the class's current value even when it is not in the list (an older subject or teacher)
+        if (value !== '' && ![...select.options].some(o => o.value === String(value))) {
+            select.add(new Option(fallbackText || value, value), 0);
+        }
+        select.value = String(value);
+    }
 
-            init() {
-                // Auto-select for New Schedule
-                if (this.defaultProgramId && !this.isModalOpen) {
-                    const programField = document.getElementById('program');
-                    if (programField && (!programField.value || programField.value === '__None')) {
-                        programField.value = this.defaultProgramId;
-                        this.refreshDropdowns(false);
-                    }
-                }
+    window.openClassEditor = function (card) {
+        const d = card.dataset;
+        const opts = OPTIONS[d.section];
+        if (!opts) return;
+        document.getElementById('ce-form').action = opts.action;
+        document.getElementById('ce-id').value = d.id;
+        document.getElementById('ce-section').textContent = '(' + d.section + ')';
+        fill(document.getElementById('ce-course'), opts.subjects, d.course, d.courseText);
+        fill(document.getElementById('ce-teacher'), opts.teachers, d.teacher, d.teacherName);
+        fill(document.getElementById('ce-start'), [...document.getElementById('ce-start').options].map(o => [o.value, o.text]), d.start);
+        fill(document.getElementById('ce-end'), [...document.getElementById('ce-end').options].map(o => [o.value, o.text]), d.end);
+        fill(document.getElementById('ce-room'), [...document.getElementById('ce-room').options].map(o => [o.value, o.text]), d.room);
+        document.getElementById('ce-day').value = d.day;
+        editor.classList.remove('hidden');
+        editor.classList.add('flex');
+    };
 
-                // Restore for Edit Mode
-                if (this.isModalOpen) {
-                    const programField = document.getElementById('program');
-                    if (INITIAL_PROGRAM && (!programField.value || programField.value === '__None')) {
-                         programField.value = INITIAL_PROGRAM.toString();
-                    }
-                    if (INITIAL_COURSE_ID) {
-                        this.selectedCourseId = INITIAL_COURSE_ID;
-                        this.courseSearch = INITIAL_COURSE_TEXT || "Loading...";
-                    }
-                    this.refreshDropdowns(true); 
-                    this.renderRoomDropdown();
-                    this.checkAvailability();
-                }
-            },
+    window.closeClassEditor = function () {
+        editor.classList.add('hidden');
+        editor.classList.remove('flex');
+    };
 
-            refreshDropdowns(isRestoring) {
-                // Fetch independently to avoid blocking
-                this.fetchCourses(isRestoring);
-                this.fetchSections(isRestoring);
-            },
+    window.deleteEditedClass = function () {
+        if (!confirm('Delete this class? The teacher is notified if it was already saved.')) return;
+        const form = document.getElementById('ce-delete-form');
+        form.action = DELETE_URL.replace('/delete-schedule/0/', '/delete-schedule/' + document.getElementById('ce-id').value + '/');
+        form.submit();
+    };
 
-            onProgramChange() {
-                // Clear the course picked for the previous program, then reload
-                // the course list + sections for the newly selected program.
-                this.courseSearch = '';
-                this.selectedCourseId = '';
-                this.selectedCourseYear = 0;
-                const courseField = document.getElementById('course');
-                if (courseField) courseField.value = '';
-                this.refreshDropdowns(false);
-            },
-
-            selectCourse(course) {
-                this.selectedCourseId = course.id;
-                this.courseSearch = course.text;
-                this.selectedCourseYear = course.year; 
-                this.showCourseDropdown = false;
-                document.getElementById('course').value = course.id;
-                this.filterSections();
-            },
-
-            openAddModal(day, timeStart, timeEnd) {
-                this.isModalOpen = true;
-                document.getElementById('schedule-form').reset();
-                this.courseSearch = '';
-                this.selectedCourseId = '';
-                this.selectedCourseYear = 0;
-                
-                document.getElementById('modal-title').textContent = `Add Schedule for ${day} at ${timeStart} - ${timeEnd}`;
-                document.getElementById('delete-button-container').innerHTML = '';
-                document.getElementById('day').value = day;
-                document.getElementById('time_start').value = timeStart;
-                document.getElementById('time_end').value = timeEnd;
-                
-                const programField = document.getElementById('program');
-                // Use default if available
-                const myProgram = this.defaultProgramId || INITIAL_PROGRAM;
-                
-                if (myProgram) {
-                    programField.value = myProgram;
-                    if (this.courseData.length === 0) this.refreshDropdowns(false);
-                } else {
-                    programField.value = '';
-                    this.courseData = [];
-                    document.getElementById('section').innerHTML = '<option value=\'\'>-- Select a Program First --</option>';
-                }
-                this.checkAvailability();
-            },
-            
-            closeModal() {
-                this.isModalOpen = false;
-                const url = new URL(window.location.href);
-                url.searchParams.delete('edit');
-                window.history.pushState({}, '', url);
-            },
-
-            checkAvailability() {
-                const day = document.getElementById('day').value;
-                const start = document.getElementById('time_start').value;
-                const end = document.getElementById('time_end').value;
-                if (!day || !start || !end) {
-                    this.renderRoomDropdown();
-                    return;
-                }
-                
-                // FIXED URLS with /faculty prefix
-                let url = `/faculty/api/check-availability?day=${day}&start=${start}&end=${end}&semester=${SEMESTER}`;
-                if (IS_EDITING) url += `&exclude_id=${EDIT_SCHED_ID}`;
-                
-                fetch(url)
-                    .then(res => res.json())
-                    .then(data => {
-                        this.busyRooms = data.busy_rooms || [];
-                        this.renderRoomDropdown();
-                    })
-                    .catch(() => {
-                        this.busyRooms = [];
-                        this.renderRoomDropdown();
-                    });
-            },
-
-            renderRoomDropdown() {
-                const roomSelect = document.getElementById('room');
-                let currentVal = roomSelect.value;
-                if (!currentVal && IS_EDITING && INITIAL_ROOM) currentVal = INITIAL_ROOM;
-                
-                let currentValNorm = currentVal ? currentVal.trim().toLowerCase() : "";
-                roomSelect.innerHTML = ''; 
-                roomSelect.add(new Option('-- Select Room --', ''));
-
-                const busySet = new Set(this.busyRooms.map(r => r.trim().toLowerCase()));
-
-                ALL_ROOMS.forEach(([val, label]) => {
-                    const cleanVal = val.trim();
-                    const checkVal = cleanVal.toLowerCase();
-                    const isBusy = busySet.has(checkVal);
-                    const isCurrent = (checkVal === currentValNorm);
-
-                    const opt = new Option(label, val);
-                    if (isBusy && !isCurrent) {
-                        opt.disabled = true;
-                        opt.text = `${label} (Occupied)`;
-                    }
-                    roomSelect.add(opt);
-                });
-                if (currentVal) roomSelect.value = currentVal;
-            },
-
-            fetchCourses(isRestoring) {
-                const programId = document.getElementById('program').value;
-                if (!programId || programId === '__None') return;
-
-                // FIXED URL
-                fetch(`/faculty/api/get-courses/${programId}/sem/${SEMESTER}?v=${Date.now()}`)
-                    .then(res => res.json())
-                    .then(data => {
-                        this.courseData = data.courses.map(group => {
-                            if(group.children) return { label: group.text, options: group.children };
-                            else return { label: 'Others', options: [group] };
-                        });
-
-                        if (isRestoring && INITIAL_COURSE_ID) {
-                            this.selectedCourseId = INITIAL_COURSE_ID;
-                            document.getElementById('course').value = INITIAL_COURSE_ID;
-                            let found = false;
-                            this.courseData.forEach(g => {
-                                g.options.forEach(c => {
-                                    if(c.id.toString() === INITIAL_COURSE_ID.toString()) {
-                                        this.courseSearch = c.text;
-                                        this.selectedCourseYear = c.year;
-                                        found = true;
-                                    }
-                                });
-                            });
-                            if (!found && INITIAL_COURSE_TEXT) this.courseSearch = INITIAL_COURSE_TEXT;
-                            this.filterSections();
-                        }
-                    })
-                    .catch(err => console.error("Course Fetch Error:", err));
-            },
-
-            fetchSections(isRestoring) {
-                const programId = document.getElementById('program').value;
-                const sectionSelect = document.getElementById('section');
-                if (!programId || programId === '__None') return;
-                
-                if (!isRestoring) sectionSelect.innerHTML = '<option value=\'\'>Loading...</option>';
-
-                // FIXED URL
-                fetch(`/faculty/api/get-sections/${programId}/sem/${SEMESTER}?v=${Date.now()}`)
-                    .then(res => res.json())
-                    .then(data => {
-                        sectionSelect.innerHTML = '<option value=\'\'>-- Select Section --</option>';
-                        if (data.sections.length === 0) {
-                            if (!isRestoring) sectionSelect.innerHTML = '<option value=\'\'>No sections found</option>';
-                        } else {
-                            data.sections.forEach(sec => {
-                                const opt = new Option(sec.text, sec.id);
-                                opt.setAttribute('data-year', sec.year);
-                                sectionSelect.add(opt);
-                            });
-                        }
-
-                        if (isRestoring && INITIAL_SECTION) {
-                            let exists = false;
-                            for (let i = 0; i < sectionSelect.options.length; i++) {
-                                if (sectionSelect.options[i].value === INITIAL_SECTION) {
-                                    exists = true; break;
-                                }
-                            }
-                            if (!exists) {
-                                const opt = new Option(INITIAL_SECTION, INITIAL_SECTION);
-                                sectionSelect.add(opt);
-                            }
-                            sectionSelect.value = INITIAL_SECTION;
-                        }
-                        if(this.selectedCourseId) this.filterSections();
-                    })
-                    .catch(err => {
-                        console.error("Section Fetch Error:", err);
-                        sectionSelect.innerHTML = '<option value=\'\'>Error loading sections</option>';
-                    });
-            },
-            
-            filterSections() {
-                const sectionSelect = document.getElementById('section');
-                const targetYear = this.selectedCourseYear; 
-                if (!this.selectedCourseId) {
-                    for (let i = 0; i < sectionSelect.options.length; i++) {
-                        sectionSelect.options[i].hidden = false;
-                        sectionSelect.options[i].disabled = false;
-                    }
-                    return;
-                }
-                const shouldFilter = (targetYear && targetYear !== 0 && targetYear !== '0');
-                for (let i = 0; i < sectionSelect.options.length; i++) {
-                    const opt = sectionSelect.options[i];
-                    if (!opt.value) continue; 
-                    const secYear = opt.getAttribute('data-year');
-                    if (shouldFilter && secYear && parseInt(secYear) !== parseInt(targetYear)) {
-                        opt.hidden = true;
-                        opt.disabled = true;
-                    } else {
-                        opt.hidden = false;
-                        opt.disabled = false;
-                    }
-                }
-                const currentSec = sectionSelect.options[sectionSelect.selectedIndex];
-                if (currentSec && currentSec.hidden) sectionSelect.value = '';
-            }
-        }));
-    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') window.closeClassEditor(); });
+})();
 </script>
 {% endif %}
 {% endblock %}

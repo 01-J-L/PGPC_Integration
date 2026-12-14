@@ -1,4 +1,4 @@
-"""Faculty load import / export (Summary of Faculty Loading .docx) and the view-only faculty schedule page.
+"""Faculty load import / export (Summary of Faculty Loading .docx) and the faculty schedule page.
 
 The sample sheets are built here with python-docx in the layout of the school's file. No e-mail is sent:
 imported classes are drafts and publishing is not part of these tests."""
@@ -277,15 +277,15 @@ def _docx_text(data):
     return '\n'.join(cell.text for t in d.tables for row in t.rows for cell in row.cells).encode()
 
 
-def test_faculty_schedule_page_is_view_only(world, dbx):
+def test_faculty_schedule_page_can_edit_classes(world, dbx):
     c = world['client']
     ana = world['teachers'][0]
     html = c.get('/faculty/schedule-grid/%d/sem/2' % ana['id']).get_data(as_text=True)
-    assert 'View only' in html and 'openAddModal' not in html and 'Export DOCX' in html
+    assert 'View only' not in html and 'Click a class to edit' in html and 'Export DOCX' in html
     before = dbx.one("SELECT COUNT(*) n FROM teaching_loads")['n']
     r = c.post('/faculty/schedule-grid/%d/sem/2' % ana['id'], data={'add_schedule_submit': '1', 'day': 'Monday',
                                                                      'time_start': '07:30', 'time_end': '09:00'})
-    assert r.status_code == 302 and 'view-only' in flashes(c)
+    assert r.status_code == 405                      # changes are saved through the section page
     assert dbx.one("SELECT COUNT(*) n FROM teaching_loads")['n'] == before
     hub = c.get('/faculty/scheduling').get_data(as_text=True)
     assert 'Import Loads' in hub and 'View Schedule' in hub and 'Manage Schedule' not in hub
