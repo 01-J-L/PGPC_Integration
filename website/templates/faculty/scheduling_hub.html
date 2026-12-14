@@ -4,6 +4,15 @@
     <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
         <h1 class="text-2xl font-bold text-slate-800 dark:text-slate-100">Faculty Scheduling</h1>
         <div class="flex flex-wrap gap-2">
+            {% if draft_total and not term_ended %}
+            <form method="post" action="{{ url_for('faculty_main.save_scheduling_drafts') }}"
+                  onsubmit="return confirm('Save (assign) all {{ draft_total }} draft classes and notify their teachers?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="bg-green-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-green-500 transition-colors flex items-center">
+                    <i class="ri-save-3-line mr-2"></i>Save all drafts ({{ draft_total }})
+                </button>
+            </form>
+            {% endif %}
             <a href="{{ url_for('faculty_main.import_faculty_loads') }}" class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 transition-colors flex items-center">
                 <i class="ri-upload-2-line mr-2"></i>Import Loads
             </a>
@@ -15,7 +24,7 @@
             </a>
         </div>
     </div>
-    <p class="-mt-3 mb-6 text-sm text-slate-500 dark:text-slate-400">View each teacher's schedule here. Classes are added on the
+    <p class="-mt-3 mb-6 text-sm text-slate-500 dark:text-slate-400">View and edit each teacher's schedule here. Imported classes are drafts until you save them. Classes are added on the
         <a href="{{ url_for('faculty_main.manage_section_schedule_hub') }}" class="text-indigo-600 dark:text-indigo-400 hover:underline">Section Schedule</a> page, or imported from a load file.</p>
 
     {% if conflicts %}
@@ -92,6 +101,9 @@
                     <div class="text-sm font-medium text-slate-800 dark:text-white">{{ faculty.full_name }}</div>
                     <div class="text-sm text-slate-500 dark:text-slate-400">{{ faculty.email }}</div>
                 </div>
+                {% if drafts_by_teacher.get(faculty.id) %}
+                <span class="ml-auto mr-3 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 px-2 py-1 rounded">{{ drafts_by_teacher[faculty.id] }} draft{{ 's' if drafts_by_teacher[faculty.id] != 1 }}</span>
+                {% endif %}
                 <a href="{{ url_for('faculty_main.schedule_dispatcher', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 transition-colors">
                     View Schedule
                 </a>

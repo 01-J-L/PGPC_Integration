@@ -657,7 +657,8 @@ def apply(result, school_year, semester, create_missing=False, allow_conflicts=F
         raise ImportError_('Some sections or rooms do not exist yet. Tick "Create the missing sections and rooms" '
                            'or add them first. Nothing was saved.')
     t = lambda s: datetime.strptime(s, '%H:%M').time() if s else None
-    counts = {'loads': 0, 'duties': 0, 'removed': 0, 'sections': 0, 'rooms': 0, 'teachers': 0, 'curricula': 0}
+    counts = {'loads': 0, 'duties': 0, 'removed': 0, 'sections': 0, 'rooms': 0, 'teachers': 0, 'curricula': 0,
+              'load_ids': []}
     try:
         for name in result['missing_rooms']:
             if Room.query.filter(db.func.upper(Room.room_name) == name.upper()).first() is None:
@@ -735,6 +736,7 @@ def apply(result, school_year, semester, create_missing=False, allow_conflicts=F
                         db.session.flush()
                         scheduling.set_load_term(load, semester, version)
                         counts['loads'] += 1
+                        counts['load_ids'].append(load.id)
         db.session.commit()
     except Exception:
         db.session.rollback()

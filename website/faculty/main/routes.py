@@ -605,8 +605,13 @@ def scheduling():
     school_year, semester = _active_term()
     clashes = [c for c in faculty_scheduling.find_conflicts(school_year, semester)
                if permissions.label_in_scope(c['a'].section) or permissions.label_in_scope(c['b'].section)]
+    drafts_by_teacher = defaultdict(int)
+    if school_year and semester:
+        for load in _draft_query(school_year, semester).all():
+            drafts_by_teacher[load.user_id] += 1
     return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, term_ended=term_ended, term_ended_message=term_ended_message,
-                           conflicts=_conflict_rows(clashes, semester))
+                           conflicts=_conflict_rows(clashes, semester), drafts_by_teacher=drafts_by_teacher,
+                           draft_total=sum(drafts_by_teacher.values()))
 
 def _conflict_rows(conflicts, semester, here=None):
     """Display rows of scheduling.find_conflicts(): text and a link to each other section's page."""
@@ -692,11 +697,17 @@ def import_faculty_loads():
             counts = load_import.apply(result, school_year, semester,
                                        create_missing=bool(request.form.get('create_missing')),
                                        allow_conflicts=bool(request.form.get('allow_conflicts')))
-            flash('Imported %(loads)d class meetings and %(duties)d consultation/advising/other entries for %(teachers)d '
-                  'teachers (%(removed)d earlier classes replaced; %(sections)d sections and %(rooms)d rooms created; '
-                  'curriculum set on %(curricula)d sections). '
-                  'The classes are drafts: open each section on the Section Schedule page and click "Save & Notify '
-                  'Faculty" to publish them.' % counts, 'success')
+            message = ('Imported %(loads)d class meetings and %(duties)d consultation/advising/other entries for '
+                       '%(teachers)d teachers (%(removed)d earlier classes replaced; %(sections)d sections and %(rooms)d '
+                       'rooms created; curriculum set on %(curricula)d sections). ' % counts)
+            if request.form.get('publish_now') and counts['load_ids']:
+                imported = TeachingLoad.query.filter(TeachingLoad.id.in_(counts['load_ids']),
+                                                     TeachingLoad.is_published == False).all()  # noqa: E712
+                count, mode = _publish_loads(imported, semester)
+                flash(message + _published_message(count, mode), 'success')
+            else:
+                flash(message + 'The classes are drafts: click "Save all drafts" on this page, or "Save & Notify '
+                      'Faculty" on a section or teacher page, to assign them.', 'success')
             return redirect(url_for('faculty_main.scheduling'))
     except load_import.ImportError_ as e:
         flash(str(e), 'error')
@@ -706,6 +717,7 @@ def import_faculty_loads():
                            chosen=chosen, teachers=load_import.teacher_choices(),
                            create_missing=bool(request.form.get('create_missing')),
                            allow_conflicts=bool(request.form.get('allow_conflicts')),
+                           publish_now=bool(request.form.get('publish_now')) or step == 'preview',
                            show_hm=load_import.show_hm, **context)
 
 
@@ -899,13 +911,14 @@ def schedule_grid(faculty_id, semester):
         option_dt += timedelta(minutes=30)
 
     term_ended, term_ended_message = academic_term_status()
+    draft_count = sum(1 for s in schedules if not s.is_published and edit_options.get((s.section or '').strip()))
 
     from website.faculty import load_export
     duties = load_export.duties_for(faculty_member.id, active_school_year, semester) if active_school_year else []
     return render_template('faculty/schedule_grid.html', title=f"Schedule of {faculty_member.full_name}",
                            duties=duties, faculty=faculty_member, semester=semester,
                            days=DAYS_OF_WEEK, schedule_grid=schedule_grid_data,
-                           edit_options=edit_options, time_options=time_options,
+                           edit_options=edit_options, time_options=time_options, draft_count=draft_count,
                            course_keys={s.id: normalize_code(s.course_code) for s in schedules},
                            rooms=[r.room_name for r in Room.query.order_by(Room.room_name).all()],
                            delete_form=DeleteScheduleForm(), edit_form=EditScheduleForm(),
@@ -2969,6 +2982,67 @@ def room_schedule(room_id):
                            school_year=active_school_year)
 
 
+def _publish_loads(drafts, semester):
+    """Save (publish) draft classes and tell their teachers. Commits. Returns (count, notice mode)."""
+    notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
+    for load in drafts:
+        load.is_published = True
+        notices.add(None, load_notices.snapshot(load, semester))
+        if notices.mode == load_notices.BEFORE:
+            send_schedule_update_email(load.teacher, {
+                'course': f"{load.course_code}", 'section': load.section, 'day': load.day,
+                'time': f"{load.time_start.strftime('%I:%M %p')} - {load.time_end.strftime('%I:%M %p')}",
+                'room': load.room}, 'added')
+    notices.store()
+    db.session.commit()
+    notices.deliver()
+    return len(drafts), notices.mode
+
+
+def _published_message(count, mode):
+    return f'Successfully saved and published {count} classes. ' + (
+        'Faculty members have been notified.' if mode != load_notices.OFF else 'Notices to teachers are switched off.')
+
+
+def _draft_query(school_year, semester, faculty_id=None):
+    """Draft classes of the active term that the user may save, optionally of one teacher only."""
+    query = TeachingLoad.query.filter(TeachingLoad.is_published == False,           # noqa: E712
+                                      TeachingLoad.school_year == school_year,
+                                      TeachingLoad.id.in_(load_ids_for_semester(semester) or [0]))
+    if faculty_id:
+        query = query.filter(TeachingLoad.user_id == faculty_id)
+    codes = permissions.scope_codes_sql()
+    if codes is not None:
+        query = query.filter(or_(*[or_(func.upper(TeachingLoad.section) == c,
+                                       func.upper(TeachingLoad.section).like(c + ' %')) for c in codes]))
+    return query
+
+
+@main.route('/scheduling/save-drafts', methods=['POST'])
+@login_required
+def save_scheduling_drafts():
+    """Save (assign) every draft class of the active term in the user's scope, or of one teacher."""
+    faculty_id = request.form.get('faculty_id', type=int)
+    back = _back_to(url_for('faculty_main.scheduling'))
+    blocked = term_closed_response('faculty_main.scheduling')
+    if blocked:
+        return blocked
+    school_year, semester = _active_term()
+    semester = request.form.get('semester', type=int) or semester          # a teacher page can show another semester
+    if not school_year or not semester:
+        flash('Set the active school year and semester first.', 'error')
+        return redirect(back)
+    drafts = (_draft_query(school_year, semester, faculty_id)
+              .with_for_update().populate_existing().all())       # two clicks at once: the second finds nothing
+    drafts = [d for d in drafts if permissions.label_in_scope(d.section)]
+    if not drafts:
+        flash('There are no draft classes to save.', 'info')
+        return redirect(back)
+    count, mode = _publish_loads(drafts, semester)
+    flash(_published_message(count, mode), 'success')
+    return redirect(back)
+
+
 @main.route('/section-grid/publish/<program_id>/sec<section_name>/sem<int:semester>', methods=['POST'])
 @login_required
 def publish_section_schedule(program_id, section_name, semester):
@@ -2997,32 +3071,9 @@ def publish_section_schedule(program_id, section_name, semester):
         flash('No changes to save.', 'info')
         return redirect(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester))
 
-    # Publish and Notify
-    count = 0
-    notices = load_notices.Notices(current_user.id)                      # 2026-12-I (3.6)
-    for load in drafts:
-        load.is_published = True
-        notices.add(None, load_notices.snapshot(load, semester))
-        count += 1
-        if notices.mode != load_notices.BEFORE:
-            continue
-        
-        # Send the notification NOW
-        schedule_details = {
-            'course': f"{load.course_code}", 
-            'section': load.section, 
-            'day': load.day, 
-            'time': f"{load.time_start.strftime('%I:%M %p')} - {load.time_end.strftime('%I:%M %p')}", 
-            'room': load.room
-        }
-        send_schedule_update_email(load.teacher, schedule_details, 'added')
+    count, mode = _publish_loads(drafts, semester)
+    flash(_published_message(count, mode), 'success')
 
-    notices.store()
-    db.session.commit()
-    notices.deliver()
-    flash(f'Successfully saved and published {count} classes. ' + (
-        'Faculty members have been notified.' if notices.mode != load_notices.OFF else 'Notices to teachers are switched off.'), 'success')
-    
     return redirect(url_for('faculty_main.section_schedule_grid', program_id=program_id, section_name=section_name, semester=semester))
 
 @main.route('/my-salary', methods=['GET', 'POST'])

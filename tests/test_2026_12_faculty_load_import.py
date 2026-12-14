@@ -206,6 +206,36 @@ def test_confirm_needs_both_ticks_then_saves_drafts_duties_sections_and_rooms(wo
     assert dbx.one("SELECT COUNT(*) n FROM room WHERE room_name=%s", (world['rooms']['b'],))['n'] == 1
 
 
+def test_import_can_save_the_classes_right_away(world, dbx):
+    c = world['client']
+    ana, ben = world['teachers']
+    html = upload(c, sheet(pages(world))).get_data(as_text=True)
+    assert 'name="publish_now" value="1" checked' in html                # ticked by default
+    r = c.post(URL, data={'step': 'confirm', 'token': token_of(html), 'create_missing': '1', 'allow_conflicts': '1',
+                          'publish_now': '1'})
+    assert r.status_code == 302 and 'saved and published 4 classes' in flashes(c)
+    assert [x['is_published'] for x in loads_of(dbx, ana['id']) + loads_of(dbx, ben['id'])] == [1, 1, 1, 1]
+
+
+def test_save_all_drafts_from_the_hub_and_one_teacher(world, dbx):
+    c = world['client']
+    ana, ben = world['teachers']
+    token = token_of(upload(c, sheet(pages(world))).get_data(as_text=True))
+    c.post(URL, data={'step': 'confirm', 'token': token, 'create_missing': '1', 'allow_conflicts': '1'})
+    assert 'Save all drafts (' in c.get('/faculty/scheduling').get_data(as_text=True)   # other tests' drafts count too
+    page = '/faculty/schedule-grid/%d/sem/2' % ben['id']
+    assert 'Save &amp; Notify Faculty (1)' in c.get(page).get_data(as_text=True)
+    r = c.post('/faculty/scheduling/save-drafts', data={'faculty_id': ben['id'], 'semester': 2, 'back': page})
+    assert r.status_code == 302 and r.headers['Location'].endswith(page)
+    assert [x['is_published'] for x in loads_of(dbx, ben['id'])] == [1]
+    assert {x['is_published'] for x in loads_of(dbx, ana['id'])} == {0}
+    r = c.post('/faculty/scheduling/save-drafts')
+    assert 'saved and published' in flashes(c)
+    assert {x['is_published'] for x in loads_of(dbx, ana['id'])} == {1}
+    c.post('/faculty/scheduling/save-drafts')
+    assert 'no draft classes' in flashes(c)
+
+
 def test_reimport_replaces_instead_of_adding(world, dbx):
     c = world['client']
     ana = world['teachers'][0]

@@ -13,6 +13,16 @@
                 <span class="text-lg font-medium text-gray-500 dark:text-gray-400">({{ semester|semester_name }})</span>
             </h1>
             <div class="flex flex-wrap gap-2">
+                {% if draft_count and not term_ended %}
+                <form method="post" action="{{ url_for('faculty_main.save_scheduling_drafts') }}"
+                      onsubmit='return confirm({{ ("Save (assign) %d draft classes of %s and notify them?" % (draft_count, faculty.full_name))|tojson }});'>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="faculty_id" value="{{ faculty.id }}">
+                    <input type="hidden" name="semester" value="{{ semester }}">
+                    <input type="hidden" name="back" value="{{ url_for('faculty_main.schedule_grid', faculty_id=faculty.id, semester=semester) }}">
+                    <button type="submit" class="bg-green-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-green-500 flex items-center"><i class="ri-save-3-line mr-2"></i>Save &amp; Notify Faculty ({{ draft_count }})</button>
+                </form>
+                {% endif %}
                 <a href="{{ url_for('faculty_main.export_faculty_loads', fmt='docx', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 flex items-center"><i class="ri-file-word-line mr-2"></i>Export DOCX</a>
                 <a href="{{ url_for('faculty_main.export_faculty_loads', fmt='print', faculty_id=faculty.id) }}" target="_blank" class="bg-white dark:bg-slate-700 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-slate-200 font-medium py-2 px-4 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-slate-600 flex items-center"><i class="ri-file-pdf-line mr-2"></i>Print / PDF</a>
             </div>
