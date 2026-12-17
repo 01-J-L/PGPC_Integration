@@ -287,6 +287,31 @@
                             Voucher Passed
                         </span>
                         {% endif %}
+                        {# Voucher NUMBER of the active term: OSA assigns it, Accounting verifies it. Number only, never amounts. #}
+                        {% set vn = app.voucher_number_info %}
+                        {% if vn %}
+                        <div class="mt-1 text-xs text-gray-700" data-voucher-number="{{ vn.voucher_number }}"
+                            title="Voucher number for {{ vn.school_year }} {{ vn.semester }}">
+                            Voucher No. <span class="font-semibold">{{ vn.voucher_number }}</span>
+                            {% if vn.verified_at %}
+                            <span class="ml-1 px-1.5 rounded bg-green-100 text-green-800 font-medium" title="Verified by {{ vn.verified_by }} on {{ vn.verified_at.strftime('%b %d, %Y %I:%M %p') }}">Verified</span>
+                            {% else %}
+                            <span class="ml-1 px-1.5 rounded bg-yellow-100 text-yellow-800 font-medium" title="Accounting has not verified the printed voucher yet">Not verified</span>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                        {% if session.user_role == 'osa' and app.voucher_numbers_ready and app.voucher_number_term %}
+                        <form method="POST" action="{{ url_for('auth.osa_assign_voucher_number', applicant_id=app.applicant_id) }}"
+                            class="mt-1 flex gap-1 osa-voucher-number-form" title="Voucher number for {{ app.voucher_number_term.year_name }} {{ app.voucher_number_term.semester }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="text" name="voucher_number" required maxlength="60" autocomplete="off"
+                                value="{{ vn.voucher_number if vn else '' }}" placeholder="Voucher No."
+                                class="w-28 border border-gray-300 rounded px-1.5 py-0.5 text-xs uppercase">
+                            <button type="submit" class="px-2 py-0.5 rounded bg-indigo-600 text-white text-xs hover:bg-indigo-700"
+                                {% if vn and vn.verified_at %}onclick="return confirm('This number was already verified by Accounting. Changing it clears the verification. Continue?');"{% endif %}>
+                                {{ 'Update' if vn else 'Assign' }}</button>
+                        </form>
+                        {% endif %}
                     </td>
                     <td class="px-3 py-2 md:px-6 md:py-4 whitespace-nowrap text-sm text-gray-500 text-right">
                         <div class="flex space-x-1 justify-end items-center">

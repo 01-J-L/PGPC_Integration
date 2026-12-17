@@ -123,7 +123,9 @@
                     {% if can_set_grading %}
                     <form method="POST" action="{{ url_for('curriculum.set_grading_type', subject_id=s.id) }}" class="mt-1" data-grading-type="{{ s.id }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <select name="grading_type" aria-label="Grading sheet of {{ s.subject_code }}" onchange="if (confirm('Change the grading sheet of {{ s.subject_code }}? Draft classes of this term are recalculated; submitted grades are not.')) this.form.submit(); else this.value = '{{ gt }}';"
+                        <input type="hidden" name="confirm_scores" value="">
+                        <select name="grading_type" aria-label="Grading sheet of {{ s.subject_code }}" data-was="{{ gt }}" data-code="{{ s.subject_code }}"
+                                data-check="{{ url_for('curriculum.check_grading_type', subject_id=s.id) }}" onchange="confirmGradingType(this)"
                                 class="text-xs font-normal border border-gray-300 rounded px-1 py-1 {{ 'bg-purple-50 text-purple-800' if gt == 'lab' else 'bg-white text-gray-600' }}">
                             <option value="lecture" {{ 'selected' if gt != 'lab' }}>Lecture only</option>
                             <option value="lab" {{ 'selected' if gt == 'lab' }}>With Laboratory</option>
@@ -329,5 +331,31 @@ document.addEventListener('DOMContentLoaded', function () {
     searchInput.addEventListener('input', applySearch);
     applySearch();
 });
+</script>
+<script>
+/* Lecture only <-> With Laboratory: says which other curricula change with it and which draft classes already have scores */
+async function confirmGradingType(sel) {
+    const form = sel.form, code = sel.dataset.code, toLab = sel.value === 'lab';
+    let info = {others: [], classes: []};
+    sel.disabled = true;
+    try { const r = await fetch(sel.dataset.check, {headers: {'Accept': 'application/json'}}); if (r.ok) info = await r.json(); }
+    catch (e) { /* the server checks again on save */ }
+    sel.disabled = false;
+    let msg = 'Change the grading sheet of ' + code + ' to ' + (toLab ? 'WITH LABORATORY' : 'LECTURE ONLY') + '?';
+    if (info.others.length)
+        msg += '\n\nThe same subject in the other curricula changes too:\n' + info.others.map(o => '  • ' + o.curriculum + ' (' + o.description + ')').join('\n');
+    if (info.classes.length) {
+        msg += '\n\nWARNING: ' + info.classes.length + ' draft class(es) of this term already have scores:\n' +
+               info.classes.map(c => '  • ' + c.section + ' (' + c.teacher + '): ' + c.students + ' student(s)').join('\n') +
+               '\n\nNo score is deleted. Their grades are recalculated with the ' + (toLab ? 'Laboratory' : 'Lecture only') + ' sheet:';
+        msg += toLab ? '\n  • the Laboratory exercises and practical exams are still empty, so the grades go DOWN until the teacher enters them;' +
+                       '\n  • the Finals 6th activity is not on the Laboratory sheet and stops counting (it is kept and counts again if you switch back).'
+                     : '\n  • the Laboratory exercises and practical exams stop counting (they are kept and count again if you switch back).';
+    }
+    msg += '\n\nSubmitted grades are not touched.';
+    if (!confirm(msg)) { sel.value = sel.dataset.was; return; }
+    form.querySelector('[name="confirm_scores"]').value = 'yes';
+    form.submit();
+}
 </script>
 {% endblock %}

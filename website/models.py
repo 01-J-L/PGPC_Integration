@@ -2023,6 +2023,35 @@ class VoucherReturn(db.Model):
     amount = db.Column(db.Numeric(10, 2), default=0.00)
 
 
+class VoucherNumber(db.Model):
+    """The number of a student's printed Garciano voucher for one term (2026-12, migration 0048).
+
+    Keyed like voucher_returns (student, school_year, semester), but kept apart from it: a
+    voucher_returns row means "returned" (the Voucher Passed badge, apply_voucher's one-per-term
+    check), while OSA assigns the number BEFORE the voucher is returned. OSA (role osa) assigns /
+    edits the number; Accounting or the cashier verifies the number on the printed voucher against
+    it. No amount is stored here: OSA never sees peso values."""
+    __tablename__ = 'voucher_numbers'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id'), nullable=False)
+    school_year = db.Column(db.String(50), nullable=False)
+    semester = db.Column(db.String(50), nullable=False)
+    voucher_number = db.Column(db.String(60), nullable=False)
+    assigned_by = db.Column(db.String(150))
+    assigned_role = db.Column(db.String(30))
+    assigned_at = db.Column(db.DateTime)
+    verified_by = db.Column(db.String(150))
+    verified_role = db.Column(db.String(30))
+    verified_at = db.Column(db.DateTime)
+
+    __table_args__ = (
+        db.UniqueConstraint('student_id', 'school_year', 'semester', name='uq_voucher_number_student_term'),
+        db.UniqueConstraint('school_year', 'semester', 'voucher_number', name='uq_voucher_number_term_number'),
+        _INNODB,
+    )
+
+
 class JournalEntry(db.Model):
     __tablename__ = 'journal_entries'
 

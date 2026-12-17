@@ -862,6 +862,15 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM auto_schedule_runs",
         'rollback': ["DROP TABLE IF EXISTS `auto_schedule_run_loads`", "DROP TABLE IF EXISTS `auto_schedule_runs`"],
     },
+    {
+        'id': '0048_voucher_numbers',
+        'description': ("Garciano voucher number: voucher_numbers - the number OSA assigns to a student's printed voucher for "
+                        "a term, and who in Accounting verified it against the printed voucher. New table only; "
+                        "voucher_returns and the voucher credit are not changed."),
+        'build': _create_model_tables(['voucher_numbers']),
+        'rollback_guard': "SELECT COUNT(*) FROM voucher_numbers",
+        'rollback': ["DROP TABLE IF EXISTS `voucher_numbers`"],
+    },
 ]
 
 _LEDGER_DDL = """

@@ -3345,10 +3345,29 @@ def return_voucher():
         term_obj = _Term.query.filter_by(year_name=school_year, semester=semester).first() if school_year and semester else None
         quotes = _fin.voucher_quotes_bulk([s['id'] for s in final_list], term_obj) if term_obj else {}
 
+        # Voucher NUMBER assigned by OSA (verified here against the printed voucher), and the
+        # look-up "which student was this number assigned to?" for the selected term.
+        from website.finance import voucher_numbers as _vn
+        vn_ready = _vn.ready()
+        voucher_numbers = _vn.for_term_bulk([s['id'] for s in final_list], school_year, semester)
+        lookup_number = _vn.normalize(request.args.get('voucher_no'))
+        lookup = None
+        if lookup_number and vn_ready:
+            rec = _vn.find_by_number(lookup_number, school_year, semester)
+            if rec:
+                cursor.execute("SELECT applicant_id AS id, old_student_id AS student_id, first_name, last_name, "
+                               "program_choice AS course, enrollment_year_level AS year_level FROM applicants "
+                               "WHERE applicant_id = %s", (rec['student_id'],))
+                lookup = {'record': rec, 'student': cursor.fetchone()}
+            else:
+                lookup = {'record': None, 'student': None}
+
         # Fetch all school years for dropdown
         all_sy = _get_all_school_years()
 
         return render_template('return_voucher.html', quotes=quotes, term_obj=term_obj,
+                               voucher_numbers=voucher_numbers, vn_ready=vn_ready,
+                               lookup_number=lookup_number, lookup=lookup,
                                submission_token=_fin.new_submission_token(), 
                                students=final_list,
                                returned_ids=returned_ids,
@@ -3413,6 +3432,97 @@ def submit_voucher(student_id_db):
         traceback.print_exc()
         flash("The voucher could not be recorded and nothing was changed.", "danger")
     return redirect(back)
+
+
+def _voucher_number_back(default_endpoint):
+    """Back to the page the form was posted from (same host only)."""
+    from urllib.parse import urlparse
+    ref = request.referrer or ''
+    return redirect(ref if ref and urlparse(ref).netloc == request.host else url_for(default_endpoint))
+
+
+@auth.route('/osa/voucher-number/<int:applicant_id>', methods=['POST'])
+def osa_assign_voucher_number(applicant_id):
+    """OSA assigns / edits the number of a Garciano student's printed voucher for the ACTIVE term.
+    OSA handles the number only (no amounts). Audited in finance_audit_log."""
+    if session.get('user_role') != 'osa':
+        flash("Only the Office of Student Affairs (OSA) can assign voucher numbers.", "danger")
+        return redirect(url_for('auth.admin_login'))
+    from website import db as _db
+    from website.finance import voucher_numbers as _vn
+    from website.finance.service import FinanceError as _FinErr
+    from website.curriculum.service import Actor as _Actor
+    back = _voucher_number_back('auth.admin_enrolled_applications')
+    active = _get_active_term()
+    if not active:
+        flash("There is no active school year and semester; the voucher number was not saved.", "warning")
+        return back
+    try:
+        outcome = _vn.assign(_Actor(session.get('user_name'), session.get('user_role')), applicant_id,
+                             active['year_name'], active['semester'], request.form.get('voucher_number'))
+        _db.session.commit()
+        if outcome == 'unchanged':
+            flash("The voucher number is unchanged.", "info")
+        elif outcome == 'changed':
+            flash("Voucher number changed to %s for %s %s. Accounting must verify the new number."
+                  % (_vn.normalize(request.form.get('voucher_number')), active['year_name'], active['semester']), "success")
+        else:
+            flash("Voucher number %s assigned for %s %s." % (_vn.normalize(request.form.get('voucher_number')),
+                                                          active['year_name'], active['semester']), "success")
+    except _FinErr as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "warning")
+    except Exception:
+        _db.session.rollback()
+        traceback.print_exc()
+        flash("The voucher number could not be saved and nothing was changed.", "danger")
+    return back
+
+
+@auth.route('/voucher-number/verify/<int:applicant_id>', methods=['POST'])
+def verify_voucher_number(applicant_id):
+    """Accounting / cashier type the number from the printed voucher; it must match OSA's number
+    for that student and term. A match is marked verified (who + when); a mismatch changes nothing."""
+    if session.get('user_role') not in ['cashier', 'accounting']:
+        flash("Only Accounting or the cashier can verify voucher numbers.", "danger")
+        return redirect(url_for('auth.admin_login'))
+    from website import db as _db
+    from website.finance import voucher_numbers as _vn
+    from website.finance.service import FinanceError as _FinErr
+    from website.curriculum.service import Actor as _Actor
+    back = _voucher_number_back('auth.return_voucher')
+    school_year = request.form.get('school_year')
+    semester = request.form.get('semester')
+    if not school_year or not semester:
+        active = _get_active_term()
+        if active:
+            school_year = school_year or active['year_name']
+            semester = semester or active['semester']
+    typed = _vn.normalize(request.form.get('voucher_number'))
+    try:
+        outcome, rec = _vn.verify(_Actor(session.get('user_name'), session.get('user_role')), applicant_id,
+                                  school_year, semester, typed)
+        _db.session.commit()      # the verification, or the audit row of a mismatch
+        if outcome == 'verified':
+            flash("Voucher number %s matches the number assigned by OSA. Verified for %s %s."
+                  % (typed, school_year, semester), "success")
+        elif outcome == 'already_verified':
+            flash("Voucher number %s matches; it was already verified by %s." % (typed, rec.get('verified_by') or 'Accounting'),
+                  "info")
+        elif outcome == 'not_assigned':
+            flash("OSA has not assigned a voucher number to this student for %s %s. Nothing was verified."
+                  % (school_year, semester), "danger")
+        else:
+            flash("Voucher number %s does NOT match the number OSA assigned to this student for %s %s. "
+                  "Nothing was verified." % (typed, school_year, semester), "danger")
+    except _FinErr as e:
+        _db.session.rollback()
+        flash(' '.join(e.messages), "warning")
+    except Exception:
+        _db.session.rollback()
+        traceback.print_exc()
+        flash("The voucher number could not be verified and nothing was changed.", "danger")
+    return back
 
 @auth.route('/clear-filters')
 def clear_filters():
@@ -4857,6 +4967,24 @@ def _attach_voucher_status(applications, school_year=None):
     finally:
         if cursor: cursor.close()
         if conn: conn.close()
+
+    # Voucher NUMBER of the active term (OSA assigns it, Accounting verifies it). Loaded apart from
+    # the block above so a failure here never clears the Voucher Passed badges. No amounts.
+    try:
+        from website.finance import voucher_numbers as _vn
+        active = _get_active_term()
+        nums = _vn.for_term_bulk([a.get('applicant_id') for a in applications],
+                                 active['year_name'], active['semester']) if active else {}
+        for app in applications:
+            app['voucher_number_info'] = nums.get(app.get('applicant_id'))
+            app['voucher_number_term'] = active
+            app['voucher_numbers_ready'] = bool(active) and _vn.ready()
+    except Exception as e:
+        print(f"Error loading voucher numbers: {e}")
+        for app in applications:
+            app.setdefault('voucher_number_info', None)
+            app.setdefault('voucher_number_term', None)
+            app.setdefault('voucher_numbers_ready', False)
 
     return applications
 

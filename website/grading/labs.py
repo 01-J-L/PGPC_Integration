@@ -291,6 +291,82 @@ def recalc_subject(curriculum_subject):
     return sum(C.recalc(c, recs[c.key].values(), W.version_of(c)) for c in cls)
 
 
+# ---------------------------------------------------------------------------
+# the same subject in the program's other curricula; scores already entered (before a change of sheet)
+# ---------------------------------------------------------------------------
+
+def _title_key(text_):
+    import re
+    return re.sub(r'[^a-z0-9]', '', (text_ or '').lower())
+
+
+def same_title(a, b):
+    """Two curriculum descriptions name the same subject: equal or one inside the other once spaces / punctuation are
+    dropped ("Operating System" / "Operating Systems", "Software Engineering 1" / "Software Engineering 1: Analysis and
+    Design"), nearly equal ("Application Development ..." / "Applications Development ..."), or most of their words shared
+    ("Thesis 1" / "Thesis Writing1", "Life, Works and Writing of Rizal" / "Rizal's Life and Works"). A reused code with
+    another subject ("CS324" Graphics and Visual Computing / Programming Languages) does not match."""
+    import re
+    from difflib import SequenceMatcher
+    x, y = _title_key(a), _title_key(b)
+    if not x or not y:
+        return x == y
+    if x == y or x in y or y in x or SequenceMatcher(None, x, y).ratio() >= 0.85:
+        return True
+    stop = {'and', 'of', 'the', 'in', 'for', 'to', 'with', 'a', 'an', 's'}
+    words = lambda t: {w for w in re.findall(r'[a-z]+|\d+', (t or '').lower()) if w not in stop}
+    u, v = words(a), words(b)
+    return bool(u and v) and len(u & v) / len(u | v) >= 0.5
+
+
+def same_subjects(curriculum_subject):
+    """The same subject in the other curricula of the program: same code and same title (same_title), also through a
+    curriculum in between ("Science and Technology" -> "Science, Technology, and Society" -> "... (with Basic CRM)")."""
+    from website.curriculum.service import normalize_code
+    from website.models import CurriculumSubject, CurriculumVersion
+    s = curriculum_subject
+    program_id = s.version.program_id if getattr(s, 'version', None) is not None else \
+        db.session.get(CurriculumVersion, s.curriculum_version_id).program_id
+    key = s.code_key or normalize_code(s.subject_code)
+    rows = (CurriculumSubject.query.join(CurriculumVersion, CurriculumVersion.id == CurriculumSubject.curriculum_version_id)
+            .filter(CurriculumVersion.program_id == program_id, CurriculumSubject.code_key == key,
+                    CurriculumSubject.id != s.id).all())
+    found, titles = [], [s.description]
+    while True:
+        more = [r for r in rows if r not in found and any(same_title(r.description, t) for t in titles)]
+        if not more:
+            return found
+        found += more
+        titles += [r.description for r in more]
+
+
+def scored_drafts(curriculum_subject):
+    """Draft classes of the current term of this subject (the program's sections) that already have scores:
+    [(class, number of students with a score)]."""
+    from website.curriculum.service import normalize_code
+    from website.grading import classes as C, windows as W
+    from website.models import CurriculumVersion
+    term = C.current_term()
+    if not C.has_id(term):
+        return []
+    s = curriculum_subject
+    program_id = db.session.get(CurriculumVersion, s.curriculum_version_id).program_id
+    key = s.code_key or normalize_code(s.subject_code)
+    cls = [c for c in W.draft_classes(term) if c.subject is not None and normalize_code(c.subject.subject_code) == key
+           and c.section is not None and c.section.program_id == program_id]
+    if not cls:
+        return []
+    recs = C.records(cls, term)
+    out = []
+    for c in cls:
+        rows = [g for g in recs[c.key].values() if g is not None]
+        load(rows)
+        n = sum(1 for g in rows if any((getattr(g, f, None) or 0) > 0 for f in C.SCORE_FIELDS) or has_score(g))
+        if n:
+            out.append((c, n))
+    return out
+
+
 def lab_subject_count():
     """How many curriculum subjects are marked With Laboratory (0 before the migration)."""
     if not ready():

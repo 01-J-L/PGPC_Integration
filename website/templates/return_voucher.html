@@ -96,6 +96,45 @@
         </div>
     </form>
 
+    <!-- Voucher number look-up (the number OSA assigned; printed on the student's voucher) -->
+    <div class="mb-6 bg-indigo-50 border border-indigo-200 rounded-lg p-4" id="voucher-number-lookup">
+        <h3 class="text-sm font-bold text-indigo-900 mb-1"><i class="ri-coupon-3-line"></i> Verify a printed voucher</h3>
+        {% if not vn_ready %}
+        <p class="text-xs text-orange-700">Voucher numbers are not set up yet on this server (migration 0048_voucher_numbers has not been applied).</p>
+        {% else %}
+        <p class="text-xs text-indigo-700 mb-2">Type the number on the printed voucher to see which student OSA assigned it to for {{ school_year }} {{ semester }}, then verify it on that student's row.</p>
+        <form method="GET" action="{{ url_for('auth.return_voucher') }}" class="flex flex-col sm:flex-row gap-2">
+            <input type="hidden" name="school_year" value="{{ school_year }}">
+            <input type="hidden" name="semester" value="{{ semester }}">
+            <input type="text" name="voucher_no" value="{{ lookup_number or '' }}" maxlength="60" placeholder="Voucher number"
+                class="flex-1 bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5 uppercase">
+            <button type="submit" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-indigo-700">Look up</button>
+        </form>
+        {% if lookup %}
+        {% if lookup.record and lookup.student %}
+        <div class="mt-3 text-sm text-gray-800" data-voucher-lookup="found">
+            <strong>{{ lookup_number }}</strong> was assigned by OSA to
+            <strong>{{ lookup.student.last_name }}, {{ lookup.student.first_name }}</strong>
+            ({{ lookup.student.student_id or ('App #' ~ lookup.student.id) }}, {{ lookup.student.course }} {{ lookup.student.year_level }}).
+            {% if lookup.record.verified_at %}<span class="text-green-700 font-semibold">Verified by {{ lookup.record.verified_by }} on {{ lookup.record.verified_at.strftime('%b %d, %Y %I:%M %p') }}.</span>
+            {% else %}
+            <form method="POST" action="{{ url_for('auth.verify_voucher_number', applicant_id=lookup.student.id) }}" class="inline-block ml-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="school_year" value="{{ school_year }}">
+                <input type="hidden" name="semester" value="{{ semester }}">
+                <input type="hidden" name="voucher_number" value="{{ lookup_number }}">
+                <button type="submit" class="bg-green-600 text-white px-3 py-1 rounded-md text-xs font-medium hover:bg-green-700"
+                    onclick="return confirm('Is the student presenting the voucher {{ lookup.student.last_name }}, {{ lookup.student.first_name }}?');">Verify for this student</button>
+            </form>
+            {% endif %}
+        </div>
+        {% else %}
+        <div class="mt-3 text-sm font-semibold text-red-700" data-voucher-lookup="none">No student was assigned voucher number {{ lookup_number }} for {{ school_year }} {{ semester }}. It does not match any number OSA assigned.</div>
+        {% endif %}
+        {% endif %}
+        {% endif %}
+    </div>
+
     <!-- Table -->
     <div data-auto-search-results>
     <div class="overflow-x-auto">
@@ -105,6 +144,7 @@
                     <th scope="col" class="px-3 lg:px-6 py-3">Name</th>
                     <th scope="col" class="px-3 lg:px-6 py-3">Course & Sec</th>
                     <th scope="col" class="px-3 lg:px-6 py-3 hidden lg:table-cell">Student ID</th>
+                    <th scope="col" class="px-3 lg:px-6 py-3">Voucher No. (OSA)</th>
                     <th scope="col" class="px-3 lg:px-6 py-3 text-right">Voucher (Tuition Fee)</th>
                     <th scope="col" class="px-3 lg:px-6 py-3 text-right">Action</th>
                 </tr>
@@ -121,6 +161,25 @@
                         </div>
                     </td>
                     <td class="px-3 lg:px-6 py-4 hidden lg:table-cell">{{ student.student_id }}</td>
+                    {% set vn = voucher_numbers.get(student.id) %}
+                    <td class="px-3 lg:px-6 py-4">{# OSA's number is shown only once verified: Accounting types it from the printed voucher #}
+                        {% if not vn_ready %}<span class="text-xs text-gray-400">Not set up</span>
+                        {% elif not vn %}<span class="text-xs text-gray-500">Not assigned by OSA</span>
+                        {% elif vn.verified_at %}
+                        <div class="font-semibold text-gray-900">{{ vn.voucher_number }}</div>
+                        <span class="inline-flex items-center gap-1 text-[11px] font-medium text-green-700" title="Verified by {{ vn.verified_by }} on {{ vn.verified_at.strftime('%b %d, %Y %I:%M %p') }}"><i class="ri-shield-check-line"></i> Verified &middot; {{ vn.verified_by }}, {{ vn.verified_at.strftime('%b %d, %Y') }}</span>
+                        {% else %}
+                        <div class="text-[11px] text-orange-700 mb-1">Assigned, not verified</div>
+                        <form method="POST" action="{{ url_for('auth.verify_voucher_number', applicant_id=student.id) }}" class="flex gap-1 verify-voucher-number-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="school_year" value="{{ school_year }}">
+                            <input type="hidden" name="semester" value="{{ semester }}">
+                            <input type="text" name="voucher_number" required maxlength="60" placeholder="No. on voucher" autocomplete="off"
+                                class="w-32 bg-white border border-gray-300 text-gray-900 text-xs rounded-md p-1.5 uppercase">
+                            <button type="submit" class="bg-indigo-600 text-white px-2 py-1 rounded-md text-xs font-medium hover:bg-indigo-700">Verify</button>
+                        </form>
+                        {% endif %}
+                    </td>
                     {% set q = quotes.get(student.id) %}
                     <td class="px-3 lg:px-6 py-4 text-right" data-voucher-amount="{{ q.amount if q else '' }}">
                         {% if q and (q.ok or q.returned) %}
@@ -156,7 +215,7 @@
                 {% endfor %}
                 {% else %}
                 <tr>
-                    <td colspan="5" class="px-6 py-10 text-center text-gray-500">No Padre Garcia students found matching these filters.</td>
+                    <td colspan="6" class="px-6 py-10 text-center text-gray-500">No Padre Garcia students found matching these filters.</td>
                 </tr>
                 {% endif %}
             </tbody>

@@ -185,22 +185,68 @@ def set_grading_type(subject_id):
         return back
     kind = request.form.get('grading_type')
     try:
-        before, after = labs.set_subject_type(subject_id, kind, session.get('user_name'))
-        if before == after:
-            db.session.rollback()
+        # the same subject in the program's other curricula changes with it (same code and title; labs.same_subjects)
+        targets = [s] + labs.same_subjects(s)
+        current = labs.subject_types([t.id for t in targets])
+        if all(current.get(t.id, labs.LECTURE) == kind for t in targets):
             flash('Nothing changed.', 'info')
             return back
+        scored = labs.scored_drafts(s)
+        if scored and request.form.get('confirm_scores') != 'yes':
+            flash('%s: %d draft class(es) already have scores. Nothing changed; confirm the warning to change the sheet.'
+                  % (s.subject_code, len(scored)), 'warning')
+            return back
+        others = []
+        for t in targets:
+            before, after = labs.set_subject_type(t.id, kind, session.get('user_name'))
+            if before == after:
+                continue
+            if t.id != s.id:
+                others.append(t.version.name if t.version is not None else 'curriculum %d' % t.curriculum_version_id)
+            service.audit(t.curriculum_version_id, 'subject', t.id, 'grading_type',
+                          {'subject_code': t.subject_code, 'before': before, 'after': after,
+                           'changed_from': None if t.id == s.id else s.curriculum_version_id,
+                           'classes_with_scores': [c.key for c, _ in scored] if t.id == s.id else None}, _actor())
         db.session.flush()
         changed = labs.recalc_subject(s)
-        service.audit(s.curriculum_version_id, 'subject', s.id, 'grading_type',
-                      {'subject_code': s.subject_code, 'before': before, 'after': after, 'drafts_recalculated': changed}, _actor())
         db.session.commit()
-        flash('%s now uses the %s sheet. %d draft record(s) were recalculated; submitted grades were not touched.'
-              % (s.subject_code, labs.label(after), changed), 'success')
+        text_ = '%s now uses the %s sheet' % (s.subject_code, labs.label(kind))
+        if others:
+            text_ += ', in this curriculum and in %s' % ', '.join(others)
+        text_ += '. %d draft record(s) were recalculated; submitted grades were not touched.' % changed
+        if scored and kind == labs.LAB:
+            text_ += (' The teachers of %d class(es) with scores must now enter the Laboratory exercises and practical exams;'
+                      ' until then those grades are lower.' % len(scored))
+        flash(text_, 'success')
+        if kind == labs.LAB:
+            # the Lab sheet is used only when the term's grading formula has the Laboratory part
+            from website.grading import classes as C, formula as F
+            term = C.current_term()
+            version = F.for_term(term, None) if C.has_id(term) else None
+            if version is not None and not F.has_lab(version.definition):
+                flash('Note: the grading formula of %s has no Laboratory part, so its classes still use the Lecture sheet. '
+                      'Add the Laboratory part in Grading Formula.' % (getattr(term, 'year_name', '') or 'this term'), 'warning')
     except ValueError as e:
         db.session.rollback()
         flash(str(e), 'danger')
     return back
+
+
+@curriculum.route('/subjects/<int:subject_id>/grading-type/check')
+@registrar_required
+def check_grading_type(subject_id):
+    """What a change of sheet would touch (the confirmation of the curriculum page): the other curricula with the same
+    subject, and the draft classes of this term that already have scores."""
+    from flask import jsonify
+    from website.grading import labs
+    s = db.session.get(CurriculumSubject, subject_id) or abort(404)
+    if not _may_set_grading() or not labs.ready():
+        return jsonify(others=[], classes=[])
+    others = [{'curriculum': t.version.name if t.version is not None else '', 'description': t.description}
+              for t in labs.same_subjects(s)]
+    classes = [{'section': c.section.name if c.section is not None else '', 'teacher': getattr(c.faculty, 'full_name', '') or '',
+                'students': n} for c, n in labs.scored_drafts(s)]
+    return jsonify(others=others, classes=classes)
 
 
 @curriculum.route('/subjects/<int:subject_id>/delete', methods=['POST'])
