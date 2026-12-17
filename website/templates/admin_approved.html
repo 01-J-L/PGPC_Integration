@@ -57,6 +57,16 @@
                 </select>
             </div>
             
+            <!-- Municipality Filter (built from the students' permanent address) -->
+            <div class="col-span-1"><label for="municipalityFilter"
+                    class="text-sm font-medium text-gray-700">Municipality:</label><select id="municipalityFilter"
+                    class="w-full mt-1 px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm !rounded-button focus:ring-primary focus:border-primary">
+                    <option value="all">All Municipalities</option>
+                    {% for m in applications | map(attribute='permanent_address_city_municipality') | select | map('trim') | map('lower') | select | unique | sort %}
+                    <option value="{{ m }}">{{ m | title }}</option>
+                    {% endfor %}
+                </select></div>
+
             <!-- Clear Button -->
             <div class="col-span-1 justify-self-end">
                 <button id="clearFiltersBtn" class="w-full px-3 py-1.5 bg-gray-200 text-gray-700 rounded text-sm font-medium !rounded-button hover:bg-gray-300 flex items-center justify-center">
@@ -68,13 +78,13 @@
              <div class="col-span-1 md:col-span-5 flex flex-wrap gap-6 mt-2">
                 <div class="flex items-center gap-2">
                     <label class="text-xs font-medium text-gray-700">Gender:</label>
-                    <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="All" checked class="mr-1"> All</label>
+                    <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" id="genderFilterAll" value="All" checked class="mr-1"> All</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="Male" class="mr-1"> Male</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="Female" class="mr-1"> Female</label>
                 </div>
                 <div class="flex items-center gap-2">
                     <label class="text-xs font-medium text-gray-700">Location:</label>
-                    <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="All" checked class="mr-1"> All</label>
+                    <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" id="locationFilterAll" value="All" checked class="mr-1"> All</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="Garciano" class="mr-1"> Garciano</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="Non-Garciano" class="mr-1"> Non-Garciano</label>
                 </div>

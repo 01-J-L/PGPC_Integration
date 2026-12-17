@@ -86,7 +86,7 @@
                 <div>
                     <label class="text-xs font-medium text-gray-700 block mb-1">Gender:</label>
                     <div class="flex items-center space-x-2">
-                        <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="All" checked class="mr-1"> All</label>
+                        <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" id="genderFilterAll" value="All" checked class="mr-1"> All</label>
                         <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="Male" class="mr-1"> Male</label>
                         <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter" value="Female" class="mr-1"> Female</label>
                     </div>
@@ -94,12 +94,22 @@
                 <div>
                     <label class="text-xs font-medium text-gray-700 block mb-1">Location:</label>
                     <div class="flex items-center space-x-2">
-                        <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="All" checked class="mr-1"> All</label>
+                        <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" id="locationFilterAll" value="All" checked class="mr-1"> All</label>
                         <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="Garciano" class="mr-1"> Garciano</label>
                         <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter" value="Non-Garciano" class="mr-1"> Non-Garciano</label>
                     </div>
                 </div>
             </div>
+
+            <!-- Municipality Filter (built from the students' permanent address) -->
+            <div class="col-span-1"><label for="municipalityFilter"
+                    class="text-sm font-medium text-gray-700">Municipality:</label><select id="municipalityFilter"
+                    class="w-full mt-1 px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm !rounded-button focus:ring-primary focus:border-primary">
+                    <option value="all">All Municipalities</option>
+                    {% for m in applications | map(attribute='permanent_address_city_municipality') | select | map('trim') | map('lower') | select | unique | sort %}
+                    <option value="{{ m }}">{{ m | title }}</option>
+                    {% endfor %}
+                </select></div>
 
             <!-- Clear Button -->
             <div class="col-span-1 lg:col-start-5 justify-self-end">
@@ -206,6 +216,7 @@
         const startDateFilter = document.getElementById('startDateFilter');
         const endDateFilter = document.getElementById('endDateFilter');
         const programFilter = document.getElementById('programFilter');
+        const municipalityFilter = document.getElementById('municipalityFilter');
         const genderFilters = document.querySelectorAll('input[name="genderFilter"]');
         const locationFilters = document.querySelectorAll('input[name="locationFilter"]');
         const clearFiltersBtn = document.getElementById('clearFiltersBtn');
@@ -273,6 +284,7 @@
             const program = programFilter ? programFilter.value : 'all';
             const gender = document.querySelector('input[name="genderFilter"]:checked')?.value || 'All';
             const location = document.querySelector('input[name="locationFilter"]:checked')?.value || 'All';
+            const municipality = municipalityFilter?.value;
             
             let visibleCount = 0;
             const tableBody = document.querySelector('#applicationsTable tbody');
@@ -316,7 +328,12 @@
                     else if (location === 'Non-Garciano' && isGarciano) locationMatch = false;
                 }
 
-                if (searchMatch && dateMatch && programMatch && genderMatch && locationMatch) {
+                let municipalityMatch = true;
+                if (municipality && municipality !== 'all') {
+                    if ((row.dataset.address || '').trim() !== municipality) municipalityMatch = false;
+                }
+
+                if (searchMatch && dateMatch && programMatch && genderMatch && locationMatch && municipalityMatch) {
                     row.style.display = '';
                     visibleCount++;
                 } else {
@@ -340,6 +357,7 @@
         if (startDateFilter) startDateFilter.addEventListener('change', applyAllFilters);
         if (endDateFilter) endDateFilter.addEventListener('change', applyAllFilters);
         if (programFilter) programFilter.addEventListener('change', applyAllFilters);
+        if (municipalityFilter) municipalityFilter.addEventListener('change', applyAllFilters);
         genderFilters.forEach(r => r.addEventListener('change', applyAllFilters));
         locationFilters.forEach(r => r.addEventListener('change', applyAllFilters));
 
@@ -349,6 +367,7 @@
                 if (startDateFilter) startDateFilter.value = '';
                 if (endDateFilter) endDateFilter.value = '';
                 if (programFilter) programFilter.value = 'all';
+                if (municipalityFilter) municipalityFilter.value = 'all';
                 if (document.getElementById('genderFilterAll')) document.getElementById('genderFilterAll').checked = true;
                 if (document.getElementById('locationFilterAll')) document.getElementById('locationFilterAll').checked = true;
                 if (sortSelect) sortSelect.value = 'date_desc'; // Reset sort

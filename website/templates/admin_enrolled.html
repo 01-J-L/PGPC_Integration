@@ -5,6 +5,7 @@
 {% block breadcrumb %}Enrolled Students{% endblock %}
 
 {% block content %}
+{% set money_and_grades = session.user_role not in ['guidance', 'osa'] %}
 <div id="applicationsContent" class="bg-white p-4 sm:p-6 rounded-lg shadow-sm border border-gray-100"
     data-page-context="{{ active_page }}">
 
@@ -107,6 +108,16 @@
                     <option value="not_passed">No Voucher Passed</option>
                 </select></div>
 
+            <!-- Municipality Filter (built from the students' permanent address) -->
+            <div class="col-span-1"><label for="municipalityFilter"
+                    class="text-sm font-medium text-gray-700">Municipality:</label><select id="municipalityFilter"
+                    class="w-full mt-1 px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm !rounded-button focus:ring-primary focus:border-primary">
+                    <option value="all">All Municipalities</option>
+                    {% for m in applications | map(attribute='permanent_address_city_municipality') | select | map('trim') | map('lower') | select | unique | sort %}
+                    <option value="{{ m }}">{{ m | title }}</option>
+                    {% endfor %}
+                </select></div>
+
             <div class="col-span-1 flex items-end"><button id="clearFiltersBtn"
                     class="w-full px-3 py-1.5 bg-gray-200 text-gray-700 rounded text-sm font-medium !rounded-button hover:bg-gray-300 flex items-center justify-center"><i
                         class="ri-filter-off-line mr-1"></i> Clear All Filters</button></div>
@@ -116,7 +127,7 @@
                 <div class="flex items-center gap-2">
                     <label class="text-xs font-medium text-gray-700">Gender:</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter"
-                            value="All" checked class="mr-1"> All</label>
+                            id="genderFilterAll" value="All" checked class="mr-1"> All</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter"
                             value="Male" class="mr-1"> Male</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="genderFilter"
@@ -125,7 +136,7 @@
                 <div class="flex items-center gap-2">
                     <label class="text-xs font-medium text-gray-700">Location:</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter"
-                            value="All" checked class="mr-1"> All</label>
+                            id="locationFilterAll" value="All" checked class="mr-1"> All</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter"
                             value="Garciano" class="mr-1"> Garciano</label>
                     <label class="flex items-center text-xs text-gray-600"><input type="radio" name="locationFilter"
@@ -183,9 +194,11 @@
                     <th scope="col"
                         class="px-3 py-2 md:px-6 md:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider hidden md:table-cell">
                         Enrolled For</th>
+                    {% if money_and_grades %}{# OSA / Guidance: no balances #}
                     <th scope="col"
                         class="px-3 py-2 md:px-6 md:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Balance</th>
+                    {% endif %}
                     <th scope="col"
                         class="px-3 py-2 md:px-6 md:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Status</th>
@@ -250,6 +263,7 @@
                         <div>{{ app.enrollment_year_level or 'N/A' }}</div>
                         <div class="text-xs text-gray-500">{{ app.enrollment_semester or 'N/A' }}</div>
                     </td>
+                    {% if money_and_grades %}
                     <td class="px-3 py-2 md:px-6 md:py-4 whitespace-nowrap">
                         <div
                             class="text-sm font-bold {% if app.display_balance > 0 %}text-red-600{% else %}text-green-600{% endif %}">
@@ -263,19 +277,20 @@
                             {{ app.financial_status }}
                         </span>
                     </td>
+                    {% endif %}
                     <td class="px-3 py-2 md:px-6 md:py-4 whitespace-nowrap status-cell">
                         <span
                             class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full status-badge bg-green-100 text-green-800">Enrolled</span>
                         {% if app.voucher_passed %}
                         <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-indigo-100 text-indigo-800"
-                            title="Voucher already returned{% if app.voucher_info %} ({{ app.voucher_info.school_year }} {{ app.voucher_info.semester }}, ₱{{ '{:,.2f}'.format(app.voucher_info.amount or 0) }}){% endif %}">
+                            title="Voucher already returned{% if app.voucher_info %} ({{ app.voucher_info.school_year }} {{ app.voucher_info.semester }}{% if money_and_grades %}, ₱{{ '{:,.2f}'.format(app.voucher_info.amount or 0) }}{% endif %}){% endif %}">
                             Voucher Passed
                         </span>
                         {% endif %}
                     </td>
                     <td class="px-3 py-2 md:px-6 md:py-4 whitespace-nowrap text-sm text-gray-500 text-right">
                         <div class="flex space-x-1 justify-end items-center">
-                            {% if app.student_user_id %}
+                            {% if app.student_user_id and money_and_grades %}
                             <a href="{{ url_for('auth.admin_manage_grades_page', student_user_id=app.student_user_id) }}"
                                 class="inline-flex items-center px-3 py-1.5 bg-blue-100 text-blue-700 text-xs font-medium rounded-md hover:bg-blue-200"
                                 title="{% if session.user_role in ['admin', 'registrar'] %}Manage Grades{% else %}View Grades{% endif %}">
@@ -288,10 +303,12 @@
                                 <i class="ri-message-3-line ri-lg"></i>
                             </a>
                             {% endif %}
+                            {% if money_and_grades %}
                             <a href="{{ url_for('auth.admin_view_student_statement', applicant_id=app.applicant_id) }}"
                                 class="text-gray-500 hover:text-green-600 p-0.5 sm:p-1" title="Statement of Account">
                                 <i class="ri-file-list-3-line ri-lg"></i>
                             </a>
+                            {% endif %}
                             <a href="{{ url_for('auth.admin_view_application_page', applicant_id=app.applicant_id) }}"
                                 class="text-gray-500 hover:text-blue-600 p-0.5 sm:p-1" title="View Full Page"><i
                                     class="ri-external-link-line ri-lg"></i></a>
@@ -366,6 +383,7 @@
         const yearLevelFilter = document.getElementById('yearLevelFilter');
         const semesterFilter = document.getElementById('semesterFilter');
         const voucherFilter = document.getElementById('voucherFilter');
+        const municipalityFilter = document.getElementById('municipalityFilter');
         const genderFilters = document.querySelectorAll('input[name="genderFilter"]');
         const locationFilters = document.querySelectorAll('input[name="locationFilter"]');
         const clearFiltersBtn = document.getElementById('clearFiltersBtn');
@@ -416,6 +434,7 @@
             const yearLevel = yearLevelFilter?.value;
             const semester = semesterFilter?.value;
             const voucher = voucherFilter?.value;
+            const municipality = municipalityFilter?.value;
             const gender = document.querySelector('input[name="genderFilter"]:checked')?.value;
             const location = document.querySelector('input[name="locationFilter"]:checked')?.value;
 
@@ -464,6 +483,11 @@
                     if (row.dataset.voucher !== voucher) voucherMatch = false;
                 }
 
+                let municipalityMatch = true;
+                if (municipality && municipality !== 'all') {
+                    if ((row.dataset.address || '').trim() !== municipality) municipalityMatch = false;
+                }
+
                 let genderMatch = true;
                 if (gender && gender !== 'All') {
                     if ((row.dataset.gender || '').toLowerCase() !== gender.toLowerCase()) genderMatch = false;
@@ -477,7 +501,7 @@
                     else if (location === 'Non-Garciano' && isGarciano) locationMatch = false;
                 }
 
-                if (searchMatch && dateMatch && programMatch && sectionMatch && yearLevelMatch && semesterMatch && voucherMatch && genderMatch && locationMatch) {
+                if (searchMatch && dateMatch && programMatch && sectionMatch && yearLevelMatch && semesterMatch && voucherMatch && municipalityMatch && genderMatch && locationMatch) {
                     row.style.display = '';
                     visibleCount++;
                 } else {
@@ -503,6 +527,7 @@
         if (yearLevelFilter) yearLevelFilter.addEventListener('change', applyAllFilters);
         if (semesterFilter) semesterFilter.addEventListener('change', applyAllFilters);
         if (voucherFilter) voucherFilter.addEventListener('change', applyAllFilters);
+        if (municipalityFilter) municipalityFilter.addEventListener('change', applyAllFilters);
         genderFilters.forEach(r => r.addEventListener('change', applyAllFilters));
         locationFilters.forEach(r => r.addEventListener('change', applyAllFilters));
 
@@ -516,6 +541,7 @@
                 if (yearLevelFilter) yearLevelFilter.value = 'all';
                 if (semesterFilter) semesterFilter.value = 'all';
                 if (voucherFilter) voucherFilter.value = 'all';
+                if (municipalityFilter) municipalityFilter.value = 'all';
                 document.getElementById('genderFilterAll').checked = true;
                 document.getElementById('locationFilterAll').checked = true;
                 if (sortSelect) sortSelect.value = 'name_asc'; // Reset sort

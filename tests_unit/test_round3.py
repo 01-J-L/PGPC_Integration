@@ -115,6 +115,7 @@ def _applicant(**kw):
 def test_preflight_lists_what_would_stop_the_check_in(app, monkeypatch):
     with app.app_context():
         monkeypatch.setattr(CS, '_home_section_error', lambda form: None)
+        monkeypatch.setattr(CS, '_unscheduled_subjects', lambda form: [])
         term = NS(year_name='2026-2027')
         assert CS.checkin_blockers(_applicant(), term, NS(status='finalized', section_id=None)) == []
         out = CS.checkin_blockers(_applicant(application_status='Eligible for Enrollment'), term, None)
@@ -126,6 +127,11 @@ def test_preflight_lists_what_would_stop_the_check_in(app, monkeypatch):
         monkeypatch.setattr(CS, '_home_section_error', lambda form: 'A 2nd Year student cannot be placed in BSCS 1A.')
         out = CS.checkin_blockers(_applicant(), term, NS(status='finalized', section_id=5))
         assert out and out[0].startswith('Home section on the registration form') and 'Reopen the form' in out[0]
+        # a subject of the finalized form without a PUBLISHED class schedule stops the check-in
+        monkeypatch.setattr(CS, '_home_section_error', lambda form: None)
+        monkeypatch.setattr(CS, '_unscheduled_subjects', lambda form: ['CS 101', 'GE 105'])
+        out = CS.checkin_blockers(_applicant(), term, NS(status='finalized', section_id=5))
+        assert out == [m for m in out if 'No published class schedule yet for CS 101, GE 105' in m] and len(out) == 1
 
 
 def test_regform_year_level_decides_not_the_stale_application():

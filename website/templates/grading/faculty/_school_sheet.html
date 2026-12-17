@@ -12,22 +12,26 @@
     Grading sheet: <strong>{{ school.title }}</strong>. The columns and the calculations are those of the school's grading sheet;
     Excel ▾ gives you the same file, filled in.
 </p>
-<div class="bg-white dark:bg-slate-800 table-wrapper" data-school-sheet="{{ school.kind }}">
+{#- added columns (+ Quiz / + Act): rendered for every class, hidden until used or added -#}
+{% set extra_keys = school.extra_defs|map(attribute=0)|list %}
+<div class="bg-white dark:bg-slate-800 table-wrapper" data-school-sheet="{{ school.kind }}"
+     data-used-extras="{{ school.used|sort|join(' ') }}">
     <table class="grade-table">
         <thead>
             {% for row in school.header %}
             {% set header_row = loop.index0 %}
             <tr>
                 {% if loop.first %}<th rowspan="4" class="sticky-col">STUDENT NAME</th>{% endif %}
-                {% for text, colspan, rowspan, css in row %}
-                <th colspan="{{ colspan }}" rowspan="{{ rowspan }}" class="{{ css }}">{% if rowspan > 1 or header_row == 3 %}<div class="vertical-text">{{ text }}</div>{% else %}{{ text }}{% endif %}</th>
+                {% for text, colspan, rowspan, css, keys in row %}
+                <th colspan="{{ colspan }}" rowspan="{{ rowspan }}" class="{{ css }}" data-cols="{{ keys|join(' ') }}"{% if keys|length == 1 and keys[0] in extra_keys %} data-extra-col="{{ keys[0] }}"{% endif %}>{% if rowspan > 1 or header_row == 3 %}<div class="vertical-text">{{ text }}</div>{% else %}{{ text }}{% endif %}</th>
                 {% endfor %}
             </tr>
             {% endfor %}
             <tr class="bg-yellow-50 dark:bg-slate-900" data-perfect-row>
                 <td class="sticky-col">PERFECT SCORE</td>
                 {% for what, name, value in school.perfect %}
-                {% if what == 'input' %}<td><input type="number" name="{{ name }}" value="{{ value }}" min="0" max="1000"></td>
+                {% set col = school.cols[loop.index0] %}
+                {% if what == 'input' %}<td{% if col.extra %} data-extra-col="{{ col.key }}"{% endif %}><input type="number" name="{{ name }}" value="{{ value }}" min="0" max="1000"></td>
                 {% elif what == 'total' %}<td class="bg-gray-100 dark:bg-slate-700">{{ value }}</td>
                 {% else %}<td class="bg-gray-200 dark:bg-slate-600">{{ value }}</td>{% endif %}
                 {% endfor %}
@@ -36,12 +40,12 @@
         <tbody>
             {% for student in students %}
             {% set v = school.rows.get(student.id, {}) %}
-            {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="{{ 1 + school.cols|length }}" class="text-left"><span>IRREGULAR</span></td></tr>{% endif %}
+            {% if students.label_before(student) %}<tr class="irregular-label" data-irregular-label><td colspan="{{ 1 + school.cols|length }}" class="text-left" data-full-row><span>IRREGULAR</span></td></tr>{% endif %}
             <tr class="hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors">
                 <input type="hidden" name="student_id" value="{{ student.id }}">
                 <td class="sticky-col">{{ student.name }}</td>
                 {% for c in school.cols %}
-                {% if c.kind == 'score' %}<td><input type="number" step="any" name="{{ c.field }}_{{ student.id }}" value="{{ v.get(c.key, '') }}"></td>
+                {% if c.kind == 'score' %}<td{% if c.extra %} data-extra-col="{{ c.key }}"{% endif %}><input type="number" step="any" name="{{ c.field }}_{{ student.id }}" value="{{ v.get(c.key, '') }}"></td>
                 {% elif c.key == 'rank' %}<td>{{ rank.get(student.id, '') }}</td>
                 {% elif c.key == 'final_point' %}<td class="col-green font-bold {{ 'grade-fail' if v.get(c.key) and v[c.key]|float > 3.0 else 'grade-pass' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
                 {% elif c.group == 'result' %}<td class="{{ 'col-lab' if c.key.endswith(('lab_grade', 'lec_grade')) else 'col-blue' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
@@ -52,3 +56,65 @@
         </tbody>
     </table>
 </div>
+
+<script>
+// + Quiz / + Act of the school sheet, per term. The added columns (Q4-Q5; ACT4-ACT5 of the Lab sheet) are rendered for every
+// class; the ones the class uses are shown. A heading is as wide as the columns under it that are shown (data-cols).
+(function () {
+    var wrap = document.querySelector('[data-school-sheet]');
+    if (!wrap) return;
+    var DEFS = {{ school.extra_defs|tojson }};          // [field, period, group, label], in the order they are added
+    var GROUP = { q: 'quiz', a: 'activity' };
+    var shown = new Set((wrap.dataset.usedExtras || '').split(' ').filter(Boolean));
+    var isExtra = {};
+    DEFS.forEach(function (d) { isExtra[d[0]] = true; });
+    var visible = function (key) { return !isExtra[key] || shown.has(key); };
+
+    function apply() {
+        wrap.querySelectorAll('[data-extra-col]').forEach(function (el) {
+            el.style.display = shown.has(el.dataset.extraCol) ? '' : 'none';
+        });
+        wrap.querySelectorAll('th[data-cols]').forEach(function (th) {
+            var n = th.dataset.cols.split(' ').filter(visible).length;
+            if (n) th.setAttribute('colspan', n);
+        });
+        var all = wrap.querySelectorAll('thead tr:first-child th[data-cols]');
+        var width = 0;
+        all.forEach(function (th) { width += parseInt(th.getAttribute('colspan'), 10) || 1; });
+        wrap.querySelectorAll('[data-full-row]').forEach(function (td) { td.setAttribute('colspan', 1 + width); });
+        Object.keys(GROUP).forEach(function (type) {
+            ['p', 'm', 'f'].forEach(function (term) {
+                var mine = DEFS.filter(function (d) { return d[1] === term && d[2] === GROUP[type]; });
+                var add = document.querySelector('[data-extra-add="' + term + '-' + type + '"]');
+                var rm = document.querySelector('[data-extra-remove="' + term + '-' + type + '"]');
+                var n = mine.filter(function (d) { return shown.has(d[0]); }).length;
+                if (add) add.disabled = !mine.length || n >= mine.length;
+                if (rm) rm.disabled = n === 0;
+            });
+        });
+    }
+
+    window.sheetAddColumn = function (term, type) {
+        var next = DEFS.find(function (d) { return d[1] === term && d[2] === GROUP[type] && !shown.has(d[0]); });
+        if (next) { shown.add(next[0]); apply(); }
+    };
+
+    window.sheetRemoveColumn = function (term, type) {
+        var mine = DEFS.filter(function (d) { return d[1] === term && d[2] === GROUP[type] && shown.has(d[0]); });
+        var last = mine[mine.length - 1];
+        if (!last) return;
+        var key = last[0];
+        var inputs = Array.prototype.slice.call(wrap.querySelectorAll('[data-extra-col="' + key + '"] input'));
+        var filled = inputs.filter(function (inp) {
+            return inp.closest('[data-perfect-row]') === null && inp.value !== '' && inp.value !== '0';
+        });
+        var name = { p: 'Prelim', m: 'Midterm', f: 'Finals' }[term] + ' ' + last[3] + ' (' + key.split('_')[1].toUpperCase() + ')';
+        if (filled.length && !confirm('Remove ' + name + '? Its ' + filled.length + ' recorded score(s) will be cleared when you save.')) return;
+        inputs.forEach(function (inp) { inp.value = ''; });     // saved as empty; the perfect score as 0
+        shown.delete(key);
+        apply();
+    };
+
+    apply();
+})();
+</script>

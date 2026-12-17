@@ -607,6 +607,7 @@
                     </div>
                 </div>
 
+                {% if session.user_role not in ['guidance', 'osa'] %}{# OSA / Guidance: no grades #}
                 <!-- Grades Pane -->
                 <div id="grades" class="tab-pane">
                     <div class="flex justify-between items-center mb-4 pb-2 border-b">
@@ -616,6 +617,7 @@
                     </div>
                     <!-- (Grades Display Logic remains the same) -->
                 </div>
+                {% endif %}
 
             </div>
         </div>

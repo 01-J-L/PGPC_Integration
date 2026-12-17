@@ -104,17 +104,24 @@
         </div>
         
         <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
-            {% if selected_assignment and not school %}{# the school grading sheet has its own fixed columns #}
-                <div class="flex flex-wrap items-center gap-2">
-                    <div class="inline-flex rounded-md shadow-sm" role="group">
-                        <button type="button" onclick="addNextColumn('col-q')" class="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-3 py-2 text-xs font-bold hover:bg-indigo-100 rounded-l-md transition">+ Quiz</button>
-                        <button type="button" onclick="removeLastColumn('col-q')" class="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border-t border-b border-r border-red-200 dark:border-red-800 px-3 py-2 text-xs font-bold hover:bg-red-100 rounded-r-md transition">-</button>
+            {% if selected_assignment %}
+                {#- + / - per term: Q4-Q5 and ACT4-ACT5 are added to Prelim, Midterm or Finals on their own. The school sheet
+                    (Lecture) already uses every activity column, so it adds quizzes only. -#}
+                {% set add_fn = 'sheetAddColumn' if school else 'addNextColumn' %}
+                {% set rm_fn = 'sheetRemoveColumn' if school else 'removeLastColumn' %}
+                {% set groups = [('q', '+ Quiz', 'quiz')] + ([('a', '+ Act', 'activity')] if (not school or school.lab) else []) %}
+                <div class="flex flex-col gap-1.5" id="extra-col-controls">
+                    {% for code, label in [('p', 'Prelim'), ('m', 'Midterm'), ('f', 'Finals')] %}
+                    <div class="flex items-center gap-2" data-term-controls="{{ code }}">
+                        <span class="w-16 text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase">{{ label }}</span>
+                        {% for typ, lab_text, long in groups %}
+                        <div class="inline-flex rounded-md shadow-sm" role="group">
+                            <button type="button" data-extra-add="{{ code }}-{{ typ }}" onclick="{{ add_fn }}('{{ code }}', '{{ typ }}')" title="Add a {{ long }} column to {{ label }}" class="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1.5 text-xs font-bold hover:bg-indigo-100 rounded-l-md transition disabled:opacity-40 disabled:cursor-not-allowed">{{ lab_text }}</button>
+                            <button type="button" data-extra-remove="{{ code }}-{{ typ }}" onclick="{{ rm_fn }}('{{ code }}', '{{ typ }}')" title="Remove the last added {{ long }} column of {{ label }}" aria-label="Remove a {{ long }} column from {{ label }}" class="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border-t border-b border-r border-red-200 dark:border-red-800 px-2.5 py-1.5 text-xs font-bold hover:bg-red-100 rounded-r-md transition disabled:opacity-40 disabled:cursor-not-allowed">-</button>
+                        </div>
+                        {% endfor %}
                     </div>
-
-                    <div class="inline-flex rounded-md shadow-sm" role="group">
-                        <button type="button" onclick="addNextColumn('col-a')" class="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-3 py-2 text-xs font-bold hover:bg-indigo-100 rounded-l-md transition">+ Act</button>
-                        <button type="button" onclick="removeLastColumn('col-a')" class="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border-t border-b border-r border-red-200 dark:border-red-800 px-3 py-2 text-xs font-bold hover:bg-red-100 rounded-r-md transition">-</button>
-                    </div>
+                    {% endfor %}
                 </div>
             {% endif %}
 
@@ -204,7 +211,7 @@
         {% include 'grading/faculty/_school_sheet.html' %}
         {% else %}
         <div class="bg-white dark:bg-slate-800 table-wrapper">
-            <table class="grade-table">
+            <table class="grade-table" data-no-pagination>
                 <thead>
                     <!-- ROW 1: MAIN HEADERS -->
                     <tr>
@@ -243,15 +250,15 @@
                     <tr>
                         <!-- PRELIM -->
                         <th>Q1</th> <th>Q2</th> <th>Q3</th> 
-                        <th class="col-q4 hidden-col">Q4</th> <th class="col-q5 hidden-col">Q5</th> 
+                        <th class="col-q4 col-p-q4 hidden-col">Q4</th> <th class="col-q5 col-p-q5 hidden-col">Q5</th> 
                         <th>TOT</th> 
                         <th><div class="vertical-text">AVE_Q</div></th>
                         <th><div class="vertical-text">RECIT</div></th>
                         <th><div class="vertical-text">SW/ACT1</div></th> 
                         <th><div class="vertical-text">ACT2</div></th> 
                         <th><div class="vertical-text">ACT3</div></th> 
-                        <th class="col-a4 hidden-col"><div class="vertical-text">ACT4</div></th> 
-                        <th class="col-a5 hidden-col"><div class="vertical-text">ACT5</div></th> 
+                        <th class="col-a4 col-p-a4 hidden-col"><div class="vertical-text">ACT4</div></th> 
+                        <th class="col-a5 col-p-a5 hidden-col"><div class="vertical-text">ACT5</div></th> 
                         <th><div class="vertical-text">TOT_ACT</div></th> 
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM</div></th> 
@@ -260,15 +267,15 @@
 
                         <!-- MIDTERM -->
                         <th>Q1</th> <th>Q2</th> <th>Q3</th> 
-                        <th class="col-q4 hidden-col">Q4</th> <th class="col-q5 hidden-col">Q5</th>
+                        <th class="col-q4 col-m-q4 hidden-col">Q4</th> <th class="col-q5 col-m-q5 hidden-col">Q5</th>
                         <th>TOT</th> 
                         <th><div class="vertical-text">AVE_QUIZZES</div></th>
                         <th><div class="vertical-text">RECITATION</div></th>
                         <th><div class="vertical-text">BOOK REVIEW</div></th> 
                         <th><div class="vertical-text">ACTIVITY</div></th> 
                         <th><div class="vertical-text">ACTIVITY</div></th> 
-                        <th class="col-a4 hidden-col"><div class="vertical-text">ACT 4</div></th> 
-                        <th class="col-a5 hidden-col"><div class="vertical-text">ACT 5</div></th>
+                        <th class="col-a4 col-m-a4 hidden-col"><div class="vertical-text">ACT 4</div></th> 
+                        <th class="col-a5 col-m-a5 hidden-col"><div class="vertical-text">ACT 5</div></th>
                         <th><div class="vertical-text">TOT_ACT/ASS</div></th> 
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM SCORE</div></th> 
@@ -277,15 +284,15 @@
 
                         <!-- FINAL -->
                         <th>Q1</th> <th>Q2</th> <th>Q3</th> 
-                        <th class="col-q4 hidden-col">Q4</th> <th class="col-q5 hidden-col">Q5</th>
+                        <th class="col-q4 col-f-q4 hidden-col">Q4</th> <th class="col-q5 col-f-q5 hidden-col">Q5</th>
                         <th>TOT</th> 
                         <th><div class="vertical-text">AVE_QUIZZES</div></th>
                         <th><div class="vertical-text">RECITATION</div></th>
                         <th><div class="vertical-text">BOOK REVIEW</div></th> 
                         <th><div class="vertical-text">ACTIVITY</div></th> 
                         <th><div class="vertical-text">ACTIVITY</div></th> 
-                        <th class="col-a4 hidden-col"><div class="vertical-text">ACT 4</div></th> 
-                        <th class="col-a5 hidden-col"><div class="vertical-text">ACT 5</div></th>
+                        <th class="col-a4 col-f-a4 hidden-col"><div class="vertical-text">ACT 4</div></th> 
+                        <th class="col-a5 col-f-a5 hidden-col"><div class="vertical-text">ACT 5</div></th>
                         <th><div class="vertical-text">TOT_ACT/ASS</div></th> 
                         <th><div class="vertical-text">AVE</div></th>
                         <th><div class="vertical-text">EXAM SCORE</div></th> 
@@ -301,8 +308,8 @@
                         <td><input type="number" name="p_max_q1" value="{{ selected_assignment.p_max_q1 or 0 }}"></td>
                         <td><input type="number" name="p_max_q2" value="{{ selected_assignment.p_max_q2 or 0 }}"></td>
                         <td><input type="number" name="p_max_q3" value="{{ selected_assignment.p_max_q3 or 0 }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="p_max_q4" value="{{ selected_assignment.p_max_q4 or 0 }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="p_max_q5" value="{{ selected_assignment.p_max_q5 or 0 }}"></td>
+                        <td class="col-q4 col-p-q4 hidden-col"><input type="number" name="p_max_q4" value="{{ selected_assignment.p_max_q4 or 0 }}"></td>
+                        <td class="col-q5 col-p-q5 hidden-col"><input type="number" name="p_max_q5" value="{{ selected_assignment.p_max_q5 or 0 }}"></td>
                         
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.p_total_max_q }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -311,8 +318,8 @@
                         <td><input type="number" name="p_max_act1" value="{{ selected_assignment.p_max_act1 or 0 }}"></td>
                         <td><input type="number" name="p_max_act2" value="{{ selected_assignment.p_max_act2 or 0 }}"></td>
                         <td><input type="number" name="p_max_act3" value="{{ selected_assignment.p_max_act3 or 0 }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="p_max_act4" value="{{ selected_assignment.p_max_act4 or 0 }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="p_max_act5" value="{{ selected_assignment.p_max_act5 or 0 }}"></td>
+                        <td class="col-a4 col-p-a4 hidden-col"><input type="number" name="p_max_act4" value="{{ selected_assignment.p_max_act4 or 0 }}"></td>
+                        <td class="col-a5 col-p-a5 hidden-col"><input type="number" name="p_max_act5" value="{{ selected_assignment.p_max_act5 or 0 }}"></td>
 
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.p_total_max_a }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -325,8 +332,8 @@
                         <td><input type="number" name="m_max_q1" value="{{ selected_assignment.m_max_q1 or 0 }}"></td>
                         <td><input type="number" name="m_max_q2" value="{{ selected_assignment.m_max_q2 or 0 }}"></td>
                         <td><input type="number" name="m_max_q3" value="{{ selected_assignment.m_max_q3 or 0 }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="m_max_q4" value="{{ selected_assignment.m_max_q4 or 0 }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="m_max_q5" value="{{ selected_assignment.m_max_q5 or 0 }}"></td>
+                        <td class="col-q4 col-m-q4 hidden-col"><input type="number" name="m_max_q4" value="{{ selected_assignment.m_max_q4 or 0 }}"></td>
+                        <td class="col-q5 col-m-q5 hidden-col"><input type="number" name="m_max_q5" value="{{ selected_assignment.m_max_q5 or 0 }}"></td>
                         
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.m_total_max_q }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -335,8 +342,8 @@
                         <td><input type="number" name="m_max_act1" value="{{ selected_assignment.m_max_act1 or 0 }}"></td>
                         <td><input type="number" name="m_max_act2" value="{{ selected_assignment.m_max_act2 or 0 }}"></td>
                         <td><input type="number" name="m_max_act3" value="{{ selected_assignment.m_max_act3 or 0 }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="m_max_act4" value="{{ selected_assignment.m_max_act4 or 0 }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="m_max_act5" value="{{ selected_assignment.m_max_act5 or 0 }}"></td>
+                        <td class="col-a4 col-m-a4 hidden-col"><input type="number" name="m_max_act4" value="{{ selected_assignment.m_max_act4 or 0 }}"></td>
+                        <td class="col-a5 col-m-a5 hidden-col"><input type="number" name="m_max_act5" value="{{ selected_assignment.m_max_act5 or 0 }}"></td>
 
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.m_total_max_a }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -349,8 +356,8 @@
                         <td><input type="number" name="f_max_q1" value="{{ selected_assignment.f_max_q1 or 0 }}"></td>
                         <td><input type="number" name="f_max_q2" value="{{ selected_assignment.f_max_q2 or 0 }}"></td>
                         <td><input type="number" name="f_max_q3" value="{{ selected_assignment.f_max_q3 or 0 }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="f_max_q4" value="{{ selected_assignment.f_max_q4 or 0 }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="f_max_q5" value="{{ selected_assignment.f_max_q5 or 0 }}"></td>
+                        <td class="col-q4 col-f-q4 hidden-col"><input type="number" name="f_max_q4" value="{{ selected_assignment.f_max_q4 or 0 }}"></td>
+                        <td class="col-q5 col-f-q5 hidden-col"><input type="number" name="f_max_q5" value="{{ selected_assignment.f_max_q5 or 0 }}"></td>
                         
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.f_total_max_q }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -359,8 +366,8 @@
                         <td><input type="number" name="f_max_act1" value="{{ selected_assignment.f_max_act1 or 0 }}"></td>
                         <td><input type="number" name="f_max_act2" value="{{ selected_assignment.f_max_act2 or 0 }}"></td>
                         <td><input type="number" name="f_max_act3" value="{{ selected_assignment.f_max_act3 or 0 }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="f_max_act4" value="{{ selected_assignment.f_max_act4 or 0 }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="f_max_act5" value="{{ selected_assignment.f_max_act5 or 0 }}"></td>
+                        <td class="col-a4 col-f-a4 hidden-col"><input type="number" name="f_max_act4" value="{{ selected_assignment.f_max_act4 or 0 }}"></td>
+                        <td class="col-a5 col-f-a5 hidden-col"><input type="number" name="f_max_act5" value="{{ selected_assignment.f_max_act5 or 0 }}"></td>
 
                         <td class="bg-gray-100 dark:bg-slate-700">{{ selected_assignment.f_total_max_a }}</td>
                         <td class="bg-gray-100 dark:bg-slate-700">100</td>
@@ -402,16 +409,16 @@
                         <td><input type="number" name="p_q1_{{student.id}}" value="{{ score(g, 'p_q1') }}"></td>
                         <td><input type="number" name="p_q2_{{student.id}}" value="{{ score(g, 'p_q2') }}"></td>
                         <td><input type="number" name="p_q3_{{student.id}}" value="{{ score(g, 'p_q3') }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="p_q4_{{student.id}}" value="{{ score(g, 'p_q4') }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="p_q5_{{student.id}}" value="{{ score(g, 'p_q5') }}"></td>
+                        <td class="col-q4 col-p-q4 hidden-col"><input type="number" name="p_q4_{{student.id}}" value="{{ score(g, 'p_q4') }}"></td>
+                        <td class="col-q5 col-p-q5 hidden-col"><input type="number" name="p_q5_{{student.id}}" value="{{ score(g, 'p_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_q }}</td>
                         <td><input type="number" name="p_recit_{{student.id}}" value="{{ score(g, 'p_recit') }}"></td>
                         <td><input type="number" name="p_act1_{{student.id}}" value="{{ score(g, 'p_act1') }}"></td>
                         <td><input type="number" name="p_act2_{{student.id}}" value="{{ score(g, 'p_act2') }}"></td>
                         <td><input type="number" name="p_act3_{{student.id}}" value="{{ score(g, 'p_act3') }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="p_act4_{{student.id}}" value="{{ score(g, 'p_act4') }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="p_act5_{{student.id}}" value="{{ score(g, 'p_act5') }}"></td>
+                        <td class="col-a4 col-p-a4 hidden-col"><input type="number" name="p_act4_{{student.id}}" value="{{ score(g, 'p_act4') }}"></td>
+                        <td class="col-a5 col-p-a5 hidden-col"><input type="number" name="p_act5_{{student.id}}" value="{{ score(g, 'p_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.p_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ p_ave_a }}</td>
                         <td><input type="number" name="p_exam_{{student.id}}" value="{{ score(g, 'p_exam') }}"></td>
@@ -424,16 +431,16 @@
                         <td><input type="number" name="m_q1_{{student.id}}" value="{{ score(g, 'm_q1') }}"></td>
                         <td><input type="number" name="m_q2_{{student.id}}" value="{{ score(g, 'm_q2') }}"></td>
                         <td><input type="number" name="m_q3_{{student.id}}" value="{{ score(g, 'm_q3') }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="m_q4_{{student.id}}" value="{{ score(g, 'm_q4') }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="m_q5_{{student.id}}" value="{{ score(g, 'm_q5') }}"></td>
+                        <td class="col-q4 col-m-q4 hidden-col"><input type="number" name="m_q4_{{student.id}}" value="{{ score(g, 'm_q4') }}"></td>
+                        <td class="col-q5 col-m-q5 hidden-col"><input type="number" name="m_q5_{{student.id}}" value="{{ score(g, 'm_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_q }}</td>
                         <td><input type="number" name="m_recit_{{student.id}}" value="{{ score(g, 'm_recit') }}"></td>
                         <td><input type="number" name="m_act1_{{student.id}}" value="{{ score(g, 'm_act1') }}"></td>
                         <td><input type="number" name="m_act2_{{student.id}}" value="{{ score(g, 'm_act2') }}"></td>
                         <td><input type="number" name="m_act3_{{student.id}}" value="{{ score(g, 'm_act3') }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="m_act4_{{student.id}}" value="{{ score(g, 'm_act4') }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="m_act5_{{student.id}}" value="{{ score(g, 'm_act5') }}"></td>
+                        <td class="col-a4 col-m-a4 hidden-col"><input type="number" name="m_act4_{{student.id}}" value="{{ score(g, 'm_act4') }}"></td>
+                        <td class="col-a5 col-m-a5 hidden-col"><input type="number" name="m_act5_{{student.id}}" value="{{ score(g, 'm_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.m_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ m_ave_a }}</td>
                         <td><input type="number" name="m_exam_{{student.id}}" value="{{ score(g, 'm_exam') }}"></td>
@@ -448,16 +455,16 @@
                         <td><input type="number" name="f_q1_{{student.id}}" value="{{ score(g, 'f_q1') }}"></td>
                         <td><input type="number" name="f_q2_{{student.id}}" value="{{ score(g, 'f_q2') }}"></td>
                         <td><input type="number" name="f_q3_{{student.id}}" value="{{ score(g, 'f_q3') }}"></td>
-                        <td class="col-q4 hidden-col"><input type="number" name="f_q4_{{student.id}}" value="{{ score(g, 'f_q4') }}"></td>
-                        <td class="col-q5 hidden-col"><input type="number" name="f_q5_{{student.id}}" value="{{ score(g, 'f_q5') }}"></td>
+                        <td class="col-q4 col-f-q4 hidden-col"><input type="number" name="f_q4_{{student.id}}" value="{{ score(g, 'f_q4') }}"></td>
+                        <td class="col-q5 col-f-q5 hidden-col"><input type="number" name="f_q5_{{student.id}}" value="{{ score(g, 'f_q5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_quiz_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_q }}</td>
                         <td><input type="number" name="f_recit_{{student.id}}" value="{{ score(g, 'f_recit') }}"></td>
                         <td><input type="number" name="f_act1_{{student.id}}" value="{{ score(g, 'f_act1') }}"></td>
                         <td><input type="number" name="f_act2_{{student.id}}" value="{{ score(g, 'f_act2') }}"></td>
                         <td><input type="number" name="f_act3_{{student.id}}" value="{{ score(g, 'f_act3') }}"></td>
-                        <td class="col-a4 hidden-col"><input type="number" name="f_act4_{{student.id}}" value="{{ score(g, 'f_act4') }}"></td>
-                        <td class="col-a5 hidden-col"><input type="number" name="f_act5_{{student.id}}" value="{{ score(g, 'f_act5') }}"></td>
+                        <td class="col-a4 col-f-a4 hidden-col"><input type="number" name="f_act4_{{student.id}}" value="{{ score(g, 'f_act4') }}"></td>
+                        <td class="col-a5 col-f-a5 hidden-col"><input type="number" name="f_act5_{{student.id}}" value="{{ score(g, 'f_act5') }}"></td>
                         <td class="bg-gray-50 dark:bg-slate-700 font-medium">{{ g.f_act_total|int if g else 0 }}</td>
                         <td class="bg-gray-50 dark:bg-slate-700 text-gray-600 dark:text-slate-400">{{ f_ave_a }}</td>
                         <td><input type="number" name="f_exam_{{student.id}}" value="{{ score(g, 'f_exam') }}"></td>
@@ -479,9 +486,10 @@
         {% endif %}
         </fieldset>
         {% if not locked %}
-        <div class="fixed bottom-6 right-6 flex flex-wrap justify-end gap-3 no-print">
-            <button type="submit" name="action" value="draft" class="min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-2xl focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">{{ 'SAVE DRAFT' if use_window else 'SAVE & CALCULATE' }}</button>
-            {% if use_window %}<button type="submit" name="action" value="review" {{ 'disabled' if not may.ok }} title="{{ may.reason or 'Save, check the summary, then submit' }}" class="min-h-[44px] bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3 px-6 rounded-full shadow-2xl">SUBMIT GRADES</button>{% endif %}
+        <div class="mt-4 flex flex-wrap justify-end gap-3 no-print" id="gradeActions">{# under the table #}
+            <button type="button" id="clearGradesBtn" onclick="clearEnteredGrades()" title="Clear every student's entered scores of this class (the perfect scores stay)" class="min-h-[44px] bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 border border-red-300 dark:border-red-800 font-bold py-3 px-6 rounded-full shadow-sm focus:ring-2 focus:ring-offset-2 focus:ring-red-500"><i class="ri-eraser-line mr-1" aria-hidden="true"></i>CLEAR GRADES</button>
+            <button type="submit" name="action" value="draft" id="saveDraftBtn" class="min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-sm focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">{{ 'SAVE DRAFT' if use_window else 'SAVE & CALCULATE' }}</button>
+            {% if use_window %}<button type="submit" name="action" value="review" {{ 'disabled' if not may.ok }} title="{{ may.reason or 'Save, check the summary, then submit' }}" class="min-h-[44px] bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold py-3 px-6 rounded-full shadow-sm">SUBMIT GRADES</button>{% endif %}
         </div>
         {% endif %}
     </form>
@@ -527,93 +535,69 @@
 </div>
 {% endif %}
 
-<!-- JAVASCRIPT FOR SEQUENTIAL COLUMN ADDITION -->
+<!-- JAVASCRIPT: + / - quiz and activity columns, per term (Prelim, Midterm, Finals) -->
 <script>
-    function addNextColumn(type) {
-        if (type === 'col-q') {
-            // Check Q4
-            var q4 = document.getElementsByClassName('col-q4');
-            if (window.getComputedStyle(q4[0]).display === 'none') {
-                showElements('col-q4', 1);
-            } else {
-                // If Q4 visible, show Q5
-                showElements('col-q5', 1);
-            }
-        } else if (type === 'col-a') {
-             var a4 = document.getElementsByClassName('col-a4');
-            if (window.getComputedStyle(a4[0]).display === 'none') {
-                showElements('col-a4', 1);
-            } else {
-                showElements('col-a5', 1);
-            }
-        }
+    // Q4-Q5 and ACT4-ACT5 of each term. Every cell carries col-<term>-<q4|q5|a4|a5>.
+    var EXTRA_COLS = { q: ['q4', 'q5'], a: ['a4', 'a5'] };
+    var TERM_HEADS = {
+        p: { all: 'th-prelim', cs: 'th-prelim-cs', q: 'th-prelim-q', a: 'th-prelim-a' },
+        m: { all: 'th-midterm', cs: 'th-mid-cs', q: 'th-mid-q', a: 'th-mid-a' },
+        f: { all: 'th-final', cs: 'th-fin-cs', q: 'th-fin-q', a: 'th-fin-a' }
+    };
+
+    function extraCells(term, col) { return document.querySelectorAll('.col-' + term + '-' + col); }
+    function isShown(term, col) {
+        var cells = extraCells(term, col);
+        return cells.length > 0 && cells[0].style.display === 'table-cell';
+    }
+    function shownCount(term, type) { return EXTRA_COLS[type].filter(function (c) { return isShown(term, c); }).length; }
+
+    function changeColspan(term, type, change) {
+        var heads = TERM_HEADS[term];
+        [heads.all, heads.cs, heads[type]].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.setAttribute('colspan', parseInt(el.getAttribute('colspan'), 10) + change);
+        });
     }
 
-    function removeLastColumn(type) {
-        if (type === 'col-q') {
-            // Check Q5
-            var q5 = document.getElementsByClassName('col-q5');
-            if (window.getComputedStyle(q5[0]).display !== 'none') {
-                hideElements('col-q5', -1);
-            } else {
-                var q4 = document.getElementsByClassName('col-q4');
-                if (window.getComputedStyle(q4[0]).display !== 'none') {
-                    hideElements('col-q4', -1);
-                }
-            }
-        } else if (type === 'col-a') {
-             var a5 = document.getElementsByClassName('col-a5');
-            if (window.getComputedStyle(a5[0]).display !== 'none') {
-                hideElements('col-a5', -1);
-            } else {
-                var a4 = document.getElementsByClassName('col-a4');
-                if (window.getComputedStyle(a4[0]).display !== 'none') {
-                    hideElements('col-a4', -1);
-                }
-            }
-        }
+    function setShown(term, col, shown) {
+        var cells = extraCells(term, col);
+        if (!cells.length || isShown(term, col) === shown) return;          // never counted twice
+        cells.forEach(function (cell) { cell.style.display = shown ? 'table-cell' : 'none'; });
+        changeColspan(term, col.charAt(0), shown ? 1 : -1);
     }
 
-    function showElements(className, change) {
-        var elements = document.getElementsByClassName(className);
-        for (var i = 0; i < elements.length; i++) {
-            elements[i].style.display = "table-cell";
-        }
-        updateColspans(className, change);
+    function refreshExtraButtons() {
+        Object.keys(TERM_HEADS).forEach(function (term) {
+            Object.keys(EXTRA_COLS).forEach(function (type) {
+                var n = shownCount(term, type);
+                var add = document.querySelector('[data-extra-add="' + term + '-' + type + '"]');
+                var rm = document.querySelector('[data-extra-remove="' + term + '-' + type + '"]');
+                if (add) add.disabled = n >= EXTRA_COLS[type].length;
+                if (rm) rm.disabled = n === 0;
+            });
+        });
     }
 
-    function hideElements(className, change) {
-        var elements = document.getElementsByClassName(className);
-        for (var i = 0; i < elements.length; i++) {
-            elements[i].style.display = "none";
-            // Clear inputs when hiding to ensure 0 is sent to backend
-            var inputs = elements[i].getElementsByTagName('input');
-            for(var j=0; j<inputs.length; j++) { inputs[j].value = ""; }
-        }
-        updateColspans(className, change);
+    function addNextColumn(term, type) {
+        var next = EXTRA_COLS[type].find(function (c) { return !isShown(term, c); });
+        if (next) setShown(term, next, true);
+        refreshExtraButtons();
     }
 
-    function updateColspans(className, change) {
-        var isQuiz = className.includes('col-q');
-        updateHeaderColspan('th-prelim', change);
-        updateHeaderColspan('th-midterm', change);
-        updateHeaderColspan('th-final', change);
-
-        updateHeaderColspan(isQuiz ? 'th-prelim-q' : 'th-prelim-a', change);
-        updateHeaderColspan(isQuiz ? 'th-mid-q' : 'th-mid-a', change);
-        updateHeaderColspan(isQuiz ? 'th-fin-q' : 'th-fin-a', change);
-        
-        updateHeaderColspan('th-prelim-cs', change);
-        updateHeaderColspan('th-mid-cs', change);
-        updateHeaderColspan('th-fin-cs', change);
-    }
-
-    function updateHeaderColspan(id, change) {
-        var el = document.getElementById(id);
-        if(el) {
-            var current = parseInt(el.getAttribute('colspan'));
-            el.setAttribute('colspan', current + change);
-        }
+    function removeLastColumn(term, type) {
+        var last = EXTRA_COLS[type].slice().reverse().find(function (c) { return isShown(term, c); });
+        if (!last) return;
+        var inputs = Array.prototype.slice.call(document.querySelectorAll('.col-' + term + '-' + last + ' input'));
+        var filled = inputs.filter(function (inp) { return inp.value !== '' && inp.value !== '0' && !/_max_/.test(inp.name); });
+        var label = { q4: 'Q4', q5: 'Q5', a4: 'ACT4', a5: 'ACT5' }[last];
+        var termName = { p: 'Prelim', m: 'Midterm', f: 'Finals' }[term];
+        if (filled.length && !confirm('Remove ' + termName + ' ' + label + '? Its ' + filled.length +
+                ' recorded score(s) will be cleared when you save.')) return;
+        // cleared so the hidden column is saved as empty
+        inputs.forEach(function (inp) { inp.value = ''; });
+        setShown(term, last, false);
+        refreshExtraButtons();
     }
 </script>
 
@@ -655,16 +639,47 @@
     document.addEventListener('DOMContentLoaded', function() {
         syncScoreLimits();
         // 2026-12-I (3.2): an added quiz / activity that is in use is shown when the page opens, as in the Excel file
-        ['col-q4', 'col-q5', 'col-a4', 'col-a5'].forEach(function(name, i, all) {
-            var used = function(n) {
-                return Array.prototype.some.call(document.querySelectorAll('td.' + n + ' input'), function(inp) { return inp.value !== '' && inp.value !== '0'; });
+        // shown per term: Q4 when Q4 or Q5 of that term has a score or a perfect score (Q5 needs Q4 before it)
+        if (typeof setShown === 'function' && !document.querySelector('[data-school-sheet]')) {   // the school sheet has its own
+            var used = function (term, col) {
+                return Array.prototype.some.call(document.querySelectorAll('td.col-' + term + '-' + col + ' input'),
+                    function (inp) { return inp.value !== '' && inp.value !== '0'; });
             };
-            if (document.querySelector('.' + name) && (used(name) || (i % 2 === 0 && used(all[i + 1])))) showElements(name, 1);
-        });
+            Object.keys(TERM_HEADS).forEach(function (term) {
+                Object.keys(EXTRA_COLS).forEach(function (type) {
+                    var cols = EXTRA_COLS[type];
+                    if (used(term, cols[1])) { setShown(term, cols[0], true); setShown(term, cols[1], true); }
+                    else if (used(term, cols[0])) setShown(term, cols[0], true);
+                });
+            });
+            refreshExtraButtons();
+        }
         document.querySelectorAll('input[name^="p_max_"], input[name^="m_max_"], input[name^="f_max_"]').forEach(function(inp) {
             inp.addEventListener('input', syncScoreLimits);
         });
     });
+</script>
+
+<!-- CLEAR GRADES: every student's score of the class, after a confirmation; saved at once as a draft -->
+<script>
+    function clearEnteredGrades() {
+        var form = document.getElementById('gradeForm');
+        if (!form) return;
+        // the students' score boxes are named <field>_<student id>; the perfect scores (p_max_...) are kept
+        var boxes = Array.prototype.filter.call(form.querySelectorAll('input[type="number"]'), function (inp) {
+            return /_\d+$/.test(inp.name) && inp.name.indexOf('_max_') === -1;
+        });
+        var filled = boxes.filter(function (inp) { return inp.value !== ''; });
+        if (!filled.length) { alert('There are no entered grades to clear in this class.'); return; }
+        var students = new Set(filled.map(function (inp) { return inp.name.split('_').pop(); })).size;
+        var className = (document.querySelector('select[name="assignment_id"] option:checked') || {}).textContent || 'this class';
+        if (!confirm('WARNING: Clear all entered grades of ' + className.trim() + '?\n\n' +
+                     filled.length + ' score(s) of ' + students + ' student(s) will be deleted and saved at once. ' +
+                     'The perfect scores stay.\n\nThis cannot be undone.')) return;
+        boxes.forEach(function (inp) { inp.value = ''; });
+        var save = document.getElementById('saveDraftBtn');
+        if (form.requestSubmit && save) form.requestSubmit(save); else { save && save.click(); }
+    }
 </script>
 
 <!-- IMPORT MODAL SCRIPT -->

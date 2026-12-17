@@ -173,6 +173,15 @@ def _home_section_error(form):
     return check_section_for_student(db.session.get(Section, form.section_id), form.year_level, form.program_id)
 
 
+def _unscheduled_subjects(form):
+    """Subject codes of the finalized form that have no PUBLISHED class in their section (drafts do not count)."""
+    from types import SimpleNamespace
+    from website.registration.service import offerings_for
+    offerings = offerings_for(SimpleNamespace(term=form.term, semester=form.semester))
+    return [ln.subject_code for ln in form.lines
+            if not ln.section_id or not offerings.loads(ln.code_key, ln.section_id)]
+
+
 def checkin_blockers(applicant, term, form):
     """Reasons the check-in would fail although every checklist line is met.
 
@@ -197,6 +206,10 @@ def checkin_blockers(applicant, term, form):
         if err:
             out.append('Home section on the registration form: %s Reopen the form and choose a valid section'
                        % err.rstrip('.') + '.')
+        missing = _unscheduled_subjects(form)
+        if missing:
+            out.append('No published class schedule yet for %s. The student can be enrolled once the schedule '
+                       'is complete (or after the form is reopened and another section chosen)' % ', '.join(missing))
     elif year_number(applicant.enrollment_year_level) is None:
         out.append("The student's year level is not set")
     return out

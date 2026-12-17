@@ -95,7 +95,7 @@
         <div class="text-sm text-gray-500 mt-1">{{ s.title }}{{ ' — irregular students' if s.irregular }}</div>
     </div>
     <div class="overflow-x-auto">
-    <table class="gwa-table">
+    <table class="gwa-table" data-no-pagination>
         <thead><tr><th>No.</th><th>Name</th><th>Section</th>{% for sub in s.subjects %}<th>{{ sub.code }}</th>{% endfor %}<th>GWA</th><th>STATUS</th></tr></thead>
         <tbody>
             <tr class="gwa-units"><td></td><td></td><td>units</td>{% for sub in s.subjects %}<td>{{ '%g'|format(sub.units) }}</td>{% endfor %}<td></td><td></td></tr>

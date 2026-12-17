@@ -30,6 +30,7 @@ from website.finance.service import CREDIT_METHODS, money, payment_rows
 
 ZERO = Decimal('0.00')
 PAYMENT_STATUSES = ('Paid', 'Partially Paid', 'Unpaid', 'No Charges', 'Credit Balance')
+CLASSIFICATION_CHOICES = (('', 'All'), ('regular', 'Regular'), ('irregular', 'Irregular'))
 
 
 def _d(value):
@@ -158,7 +159,7 @@ def student_statement(applicant_ids, date_from=None, date_to=None):
 def search_students(filters):
     """Latest application of every student account (or stand-alone application) that
     matches the filters. filters: q, academic_year, semester, course, year_level, residency
-    ('' | 'garciano' | 'non_garciano')."""
+    ('' | 'garciano' | 'non_garciano'), classification ('' | 'regular' | 'irregular')."""
     sql = """
         SELECT a.applicant_id, a.student_user_id, a.first_name, a.last_name, a.middle_name, a.old_student_id,
                a.control_number, a.program_choice, a.enrollment_year_level, a.enrollment_semester,
@@ -177,6 +178,18 @@ def search_students(filters):
     # 2026-12-D (F12): Garciano / Non-Garciano - the single rule of website/garciano.py
     from website.garciano import garciano_filter_sql
     sql += garciano_filter_sql(filters.get('residency') or '', 'a')
+    # Regular / Irregular: the classification of the student's latest registration form that is
+    # not cancelled (the same column the Irregular Students Masterlist reads). A student with no
+    # registration form yet is neither, so they show only under "All".
+    cls = {'regular': 'Regular', 'irregular': 'Irregular'}.get(filters.get('classification') or '')
+    if cls:
+        sql += """ AND (SELECT f.classification FROM registration_forms f
+                        JOIN academic_terms t ON t.id = f.academic_term_id
+                        WHERE f.status <> 'cancelled'
+                          AND (f.applicant_id = a.applicant_id
+                               OR (a.student_user_id IS NOT NULL AND f.student_user_id = a.student_user_id))
+                        ORDER BY t.year_name DESC, t.semester DESC, f.id DESC LIMIT 1) = :classification"""
+        params['classification'] = cls
     q = (filters.get('q') or '').strip()
     if q:
         sql += """ AND (a.old_student_id LIKE :q OR a.control_number LIKE :q OR CONCAT(a.last_name, ', ', a.first_name) LIKE :q

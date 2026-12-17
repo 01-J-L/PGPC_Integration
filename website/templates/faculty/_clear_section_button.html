@@ -9,7 +9,7 @@
     <button type="button" @click="open = true; sure = false" {% if term_ended %}disabled title="Scheduling is locked until the academic term is updated."{% endif %}
             class="border border-red-300 dark:border-red-700 text-red-600 dark:text-red-300 px-4 py-2 rounded-lg flex items-center text-sm font-medium hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
         <i class="ri-delete-bin-6-line w-4 h-4 mr-2"></i>
-        Clear section
+        Clear subjects
     </button>
     <template x-teleport="body">
         <div x-show="open" @keydown.escape.window="open = false" x-transition style="display: none;"
@@ -18,7 +18,7 @@
                 <form method="POST" action="{{ url_for('faculty_main.clear_section_schedule', program_id=program.id, section_name=section_name, semester=semester) }}">
                     <div class="p-4 border-b dark:border-gray-700 flex justify-between items-center">
                         <h2 class="text-lg font-semibold text-gray-800 dark:text-white flex items-center">
-                            <i class="ri-delete-bin-6-line mr-2 text-red-500"></i>Clear {{ program.program_code }} {{ section_name }}
+                            <i class="ri-delete-bin-6-line mr-2 text-red-500"></i>Clear subjects of {{ program.program_code }} {{ section_name }}
                         </h2>
                         <button type="button" @click="open = false" class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white text-2xl">&times;</button>
                     </div>

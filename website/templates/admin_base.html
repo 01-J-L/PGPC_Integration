@@ -1318,6 +1318,7 @@
             const genderFilters = document.querySelectorAll('input[name="genderFilter"]');
             const programFilter = document.getElementById('programFilter');
             const locationFilters = document.querySelectorAll('input[name="locationFilter"]');
+            const municipalityFilter = document.getElementById('municipalityFilter');
             const yearLevelFilter = document.getElementById('yearLevelFilter');
             const semesterFilter = document.getElementById('semesterFilter');
             const clearFiltersBtn = document.getElementById('clearFiltersBtn');
@@ -1345,6 +1346,7 @@
                 const gender = document.querySelector('input[name="genderFilter"]:checked')?.value;
                 const program = programFilter?.value;
                 const location = document.querySelector('input[name="locationFilter"]:checked')?.value;
+                const municipality = municipalityFilter?.value;
                 const yearLevel = yearLevelFilter?.value;
                 const semester = semesterFilter?.value;
                 let visibleCount = 0;
@@ -1394,6 +1396,11 @@
                         }
                     }
 
+                    let municipalityMatch = true;
+                    if (municipality && municipality !== 'all') {
+                        if ((row.dataset.address || '').trim() !== municipality) { municipalityMatch = false; }
+                    }
+
                     let yearLevelMatch = true;
                     if (yearLevelFilter && yearLevel && yearLevel !== 'all') {
                         if (row.dataset.yearLevel !== yearLevel) { yearLevelMatch = false; }
@@ -1404,7 +1411,7 @@
                         if (row.dataset.semester !== semester) { semesterMatch = false; }
                     }
 
-                    if (searchMatch && dateMatch && genderMatch && programMatch && locationMatch && yearLevelMatch && semesterMatch) {
+                    if (searchMatch && dateMatch && genderMatch && programMatch && locationMatch && municipalityMatch && yearLevelMatch && semesterMatch) {
                         row.style.display = '';
                         visibleCount++;
                     } else {
@@ -1428,6 +1435,7 @@
             if (programFilter) programFilter.addEventListener('change', applyAllFilters);
             genderFilters.forEach(radio => radio.addEventListener('change', applyAllFilters));
             locationFilters.forEach(radio => radio.addEventListener('change', applyAllFilters));
+            if (municipalityFilter) municipalityFilter.addEventListener('change', applyAllFilters);
             if (yearLevelFilter) yearLevelFilter.addEventListener('change', applyAllFilters);
             if (semesterFilter) semesterFilter.addEventListener('change', applyAllFilters);
 
@@ -1439,6 +1447,7 @@
                     if (document.getElementById('genderFilterAll')) document.getElementById('genderFilterAll').checked = true;
                     if (programFilter) programFilter.value = 'all';
                     if (document.getElementById('locationFilterAll')) document.getElementById('locationFilterAll').checked = true;
+                    if (municipalityFilter) municipalityFilter.value = 'all';
                     if (yearLevelFilter) yearLevelFilter.value = 'all';
                     if (semesterFilter) semesterFilter.value = 'all';
                     applyAllFilters();
@@ -1485,6 +1494,8 @@
                 if (gender && gender !== 'All') bits.push(`Gender: ${gender}`);
                 const location = document.querySelector('input[name="locationFilter"]:checked')?.value;
                 if (location && location !== 'All') bits.push(`Location: ${location}`);
+                const municipalityText = selectedText(municipalityFilter);
+                if (municipalityText) bits.push(`Municipality: ${municipalityText}`);
                 const schoolYearText = selectedText(schoolYearFilter);
                 if (schoolYearText) bits.push(`School Year: ${schoolYearText}`);
                 const sortText = selectedText(document.getElementById('sortBy'));

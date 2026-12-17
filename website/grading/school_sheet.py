@@ -39,10 +39,11 @@ PERIOD_NAME = {'p': 'prelim', 'm': 'midterm', 'f': 'finals'}
 
 
 class Col:
-    __slots__ = ('key', 'letter', 'index', 'kind', 'period', 'label', 'title', 'group', 'field', 'perfect')
+    __slots__ = ('key', 'letter', 'index', 'kind', 'period', 'label', 'title', 'group', 'field', 'perfect', 'extra')
 
-    def __init__(self, key, kind, period, label, title=None, group=None, field=None):
+    def __init__(self, key, kind, period, label, title=None, group=None, field=None, extra=False):
         self.key, self.kind, self.period, self.label, self.title, self.group, self.field = key, kind, period, label, title, group, field
+        self.extra = extra
         self.letter = self.index = self.perfect = None
 
 
@@ -54,19 +55,54 @@ def _activities(kind, t):
     return [('%s_act%d' % (t, i), 'ACTIVITY') for i in range(1, 6)]
 
 
-def _plan(kind):
+# ---------------------------------------------------------------------------
+# added columns (+ Quiz / + Act of the screen): the file has none of them; a class that uses one gets it in its
+# screen and in its Excel file, right after the last column of its group (Q4-Q5 after Q3, ACT4-ACT5 of the Lab sheet
+# after its 3rd activity). They are kept in the existing `grades` columns, so no migration is needed. The Lecture
+# sheet already uses every activity column there is (ACT1-5, Finals ACT1-6): it gets added quizzes only.
+# ---------------------------------------------------------------------------
+
+def extra_defs(kind):
+    """[(field, period, group, label)] of every column a class of this sheet may add, in the order they are added."""
+    out = []
+    for t in ('p', 'm', 'f'):
+        out += [('%s_q%d' % (t, i), t, 'quiz', 'Q%d' % i) for i in (4, 5)]
+        if kind == LAB:
+            out += [('%s_act%d' % (t, i), t, 'activity', 'ACTIVITY' if t == 'f' else 'SEATWORK') for i in (4, 5)]
+    return out
+
+
+def all_extras(kind):
+    return frozenset(f for f, _, _, _ in extra_defs(kind))
+
+
+def normalize_extras(kind, fields):
+    """The valid added columns of `fields`; Q5 brings Q4 (ACT5 brings ACT4): columns are added one after the other."""
+    fields = set(fields or ()) & all_extras(kind)
+    for f in list(fields):
+        if f.endswith('5'):
+            fields.add(f[:-1] + '4')
+    return frozenset(fields)
+
+
+def _plan(kind, extras=frozenset()):
     cols = []
     add = lambda *a, **k: cols.append(Col(*a, **k)) or cols[-1]
+    more = lambda t, group: [(f, label) for f, p, g, label in extra_defs(kind) if p == t and g == group and f in extras]
     quiz_eq = {LECTURE: {'p': 'AVE_ QUIZZES', 'm': 'A_QUIZZES', 'f': 'A_QUIZZES'}, LAB: {'p': 'Equiv', 'm': 'Equiv', 'f': 'Equiv'}}[kind]
     titles = {LECTURE: {'p': 'PG', 'm': 'MG', 'f': 'FG'}, LAB: {'p': 'PRELIM GRADE', 'm': 'Midterm Grade', 'f': 'FINAL GRADE'}}[kind]
     for t in ('p', 'm', 'f'):
         for i in (1, 2, 3):
             add('%s_q%d' % (t, i), 'score', t, 'Q%d' % i, group='quiz', field='%s_q%d' % (t, i))
+        for field, label in more(t, 'quiz'):
+            add(field, 'score', t, label, group='quiz', field=field, extra=True)
         add(t + '_quiz_total', 'calc', t, 'TOTAL', group='quiz')
         add(t + '_quiz_eq', 'calc', t, quiz_eq[t], group='quiz')
         add(t + '_recit', 'score', t, 'RECITATION', group='recitation', field=t + '_recit')
         for field, label in _activities(kind, t):
             add(field, 'score', t, label, group='activity', field=field)
+        for field, label in more(t, 'activity'):
+            add(field, 'score', t, label, group='activity', field=field, extra=True)
         add(t + '_act_total', 'calc', t, 'TOTAL ACTIVITIES/ASS', group='activity')
         add(t + '_act_eq', 'calc', t, 'Equiv' if kind == LAB else 'AVE S_T', group='activity')
         add(t + '_exam', 'score', t, 'SCORE', group='exam', field=t + '_exam')
@@ -99,16 +135,50 @@ def _plan(kind):
     return cols
 
 
-LAYOUTS = {k: _plan(k) for k in (LECTURE, LAB)}
+LAYOUTS = {k: _plan(k) for k in (LECTURE, LAB)}               # the columns of the file itself
 BY_KEY = {k: {c.key: c for c in v} for k, v in LAYOUTS.items()}
+_PLANS = {}
 
 
-def score_cols(kind):
-    return [c for c in LAYOUTS[kind] if c.kind == 'score']
+def layout(kind, extras=()):
+    """The columns of the sheet with these added columns (see extra_defs); () = the file as it is."""
+    extras = normalize_extras(kind, extras)
+    if not extras:
+        return LAYOUTS[kind]
+    if (kind, extras) not in _PLANS:
+        _PLANS[(kind, extras)] = _plan(kind, extras)
+    return _PLANS[(kind, extras)]
+
+
+def by_key(kind, extras=()):
+    return {c.key: c for c in layout(kind, extras)}
+
+
+def full_layout(kind):
+    """Every column a class may have: the screen, the save and the calculation (an unused added column has perfect
+    score 0 and no scores, so it changes no total)."""
+    return layout(kind, all_extras(kind))
+
+
+def score_cols(kind, extras=()):
+    return [c for c in layout(kind, extras) if c.kind == 'score']
 
 
 def score_fields(kind):
-    return [c.field for c in score_cols(kind)]
+    """Every score field of the sheet, added columns included."""
+    return [c.field for c in full_layout(kind) if c.kind == 'score']
+
+
+def used_extras(kind, cls, recs):
+    """The added columns this class uses: a perfect score above 0 or a score in any row."""
+    used = set()
+    for f in all_extras(kind):
+        if _max(cls, f):
+            used.add(f)
+            continue
+        if any((getattr(g, f, None) or 0) for g in (recs or {}).values()):
+            used.add(f)
+    return normalize_extras(kind, used)
 
 
 def kind_of(lab):
@@ -149,7 +219,7 @@ def parts(cls, grade, lab):
     out = {}
     for t in ('p', 'm', 'f'):
         groups = {}
-        for c in score_cols(kind):
+        for c in score_cols(kind, all_extras(kind)):
             if c.period == t:
                 groups.setdefault(c.group, []).append(c.field)
         q = F.equivalent(*_sum(grade, cls, groups['quiz'], extra))
@@ -173,7 +243,7 @@ def row_values(definition, cls, grade, lab):
     for t in ('p', 'm', 'f'):
         period = PERIOD_NAME[t]
         groups = {}
-        for c in score_cols(kind):
+        for c in score_cols(kind, all_extras(kind)):
             if c.period == t:
                 groups.setdefault(c.group, []).append(c.field)
         out[t + '_quiz_total'] = _sum(grade, cls, groups['quiz'], extra)[0]
@@ -234,9 +304,10 @@ def _weighted(terms):
     return '+'.join(('((%s*%s))' if double else '(%s*%s)') % (ref, _pct(w)) for ref, w, double in terms)
 
 
-def formulas(definition, kind, r, rank_end):
-    """{column key: formula} of student row r, in the words of the file."""
-    by = BY_KEY[kind]
+def formulas(definition, kind, r, rank_end, extras=()):
+    """{column key: formula} of student row r, in the words of the file (with the class's added columns)."""
+    cols = layout(kind, extras)
+    by = {c.key: c for c in cols}
     at = lambda key: '%s%d' % (by[key].letter, r)
     absolute = lambda key: '$%s$%d' % (by[key].letter, ROW_MAX)
     lab = kind == LAB
@@ -244,7 +315,7 @@ def formulas(definition, kind, r, rank_end):
     for t in ('p', 'm', 'f'):
         period = PERIOD_NAME[t]
         w = definition['components'][period]
-        first = lambda g: [c for c in LAYOUTS[kind] if c.period == t and c.group == g and c.kind == 'score']
+        first = lambda g: [c for c in cols if c.period == t and c.group == g and c.kind == 'score']
         qs, acts = first('quiz'), first('activity')
         out[t + '_quiz_total'] = 'SUM(%s%d:%s%d)' % (qs[0].letter, r, qs[-1].letter, r)
         out[t + '_quiz_eq'] = _equiv(definition, 'quiz', period, lab, at(t + '_quiz_total'), absolute(t + '_quiz_total'))
@@ -258,7 +329,7 @@ def formulas(definition, kind, r, rank_end):
             out[t + '_grade'] = _round(definition, _weighted(order))
         else:
             lw, mix = definition['lab']['components'][period], definition['lab']['mix']
-            labs = [c for c in LAYOUTS[kind] if c.period == t and c.group == 'lab' and c.kind == 'score']
+            labs = [c for c in cols if c.period == t and c.group == 'lab' and c.kind == 'score']
             out[t + '_lab_total'] = 'SUM(%s%d:%s%d)' % (labs[0].letter, r, labs[2].letter, r)
             out[t + '_lab_eq'] = _equiv(definition, 'labex', period, True, at(t + '_lab_total'), absolute(t + '_lab_total'))
             out[t + '_prac_eq'] = _equiv(definition, 'practical', period, True, at(t + '_prac'), absolute(t + '_prac'))
@@ -280,14 +351,15 @@ def formulas(definition, kind, r, rank_end):
     return {k: '=' + v for k, v in out.items()}
 
 
-def fixed_cells(definition, kind, last, rank_end):
+def fixed_cells(definition, kind, last, rank_end, extras=()):
     """{cell: formula} outside the student rows: the perfect-score totals of row 8, the Lecture exam's row 8 (= its points cell)
     and the count of 5.00 grades in row 4."""
-    by = BY_KEY[kind]
+    plan = layout(kind, extras)
+    by = {c.key: c for c in plan}
     out = {}
     for t in ('p', 'm', 'f'):
         for group, total in (('quiz', '_quiz_total'), ('activity', '_act_total'), ('lab', '_lab_total')):
-            cols = [c for c in LAYOUTS[kind] if c.period == t and c.group == group and c.kind == 'score' and c.field[2:5] != 'pra']
+            cols = [c for c in plan if c.period == t and c.group == group and c.kind == 'score' and c.field[2:5] != 'pra']
             if cols:
                 out['%s%d' % (by[t + total].letter, ROW_MAX)] = '=SUM(%s%d:%s%d)' % (cols[0].letter, ROW_MAX, cols[-1].letter, ROW_MAX)
         if kind == LECTURE:
@@ -312,6 +384,96 @@ def _semester_word(semester):
     return 'First' if s.startswith('1') else 'Second' if s.startswith('2') else 'Summer' if 'summer' in s else (semester or '')
 
 
+def _col_shift(index_from, count=1):
+    """A function shifting column letters at or right of `index_from` by `count`, for the refs of a formula string."""
+    import re
+    from openpyxl.utils import column_index_from_string, get_column_letter
+
+    def letter(m):
+        dollar, col = m.group(1), m.group(2)
+        i = column_index_from_string(col)
+        return dollar + (get_column_letter(i + count) if i >= index_from else col)
+    ref = re.compile(r'(\$?)([A-Z]{1,3})(?=\$?\d)')
+    return lambda text: ref.sub(letter, text)
+
+
+def insert_extra_columns(wb, kind, extras):
+    """Insert the class's added columns into the template's GRADING SHEET where its layout has them.
+
+    openpyxl moves only the cells, so the rest is moved here: merged cells (a heading over the group grows), conditional
+    formats, column widths, the freeze pane and the report tabs' references to the GRADING SHEET. The new column takes the
+    look of the column on its left and its row-7 heading. The GRADING SHEET formulas are written afterwards from the
+    layout, so they need no moving."""
+    import re
+    from openpyxl.formatting.formatting import ConditionalFormattingList
+    from openpyxl.utils import column_index_from_string, get_column_letter
+    from openpyxl.worksheet.cell_range import CellRange
+    from openpyxl.worksheet.dimensions import DimensionHolder
+    new_cols = [c for c in layout(kind, extras) if c.extra]
+    if not new_cols:
+        return
+    ws = wb[SHEET_NAME]
+    merged = [CellRange(str(r)) for r in ws.merged_cells.ranges]
+    for r in merged:
+        ws.unmerge_cells(str(r))
+    cf = [(str(c.sqref), list(c.rules)) for c in ws.conditional_formatting]
+    widths = {}                                         # {column index: (width or None, hidden)}; the file keeps ranges
+    for d in list(ws.column_dimensions.values()):
+        lo, hi = d.min or column_index_from_string(d.index), d.max or column_index_from_string(d.index)
+        for i in range(lo, hi + 1):
+            widths[i] = (d.width if d.customWidth else None, bool(d.hidden))
+    others = [w for w in wb.worksheets if w.title != SHEET_NAME]
+    sheet_ref = re.compile(r"('?GRADING SHEET'?!)([^,)+\-*/&=<>^ ]+)", re.I)
+    for c in new_cols:                                   # left to right: each index is already its final place
+        idx = c.index
+        shift = _col_shift(idx)
+        ws.insert_cols(idx)
+        top = max(ws.max_row, LAST_ROW[kind])
+        for r in range(1, top + 1):
+            src = ws.cell(row=r, column=idx - 1)
+            if src.has_style:
+                ws.cell(row=r, column=idx)._style = copy(src._style)
+        ws.cell(row=ROW_LABEL, column=idx, value=c.label)
+        for r in merged:
+            if r.min_col >= idx:
+                r.shift(col_shift=1)
+            elif r.min_col < idx <= r.max_col:
+                r.expand(right=1)
+        cf = [(' '.join(str(_shift_range(CellRange(x), idx)) for x in sq.split()), rules) for sq, rules in cf]
+        widths = {(i + 1 if i >= idx else i): w for i, w in widths.items()}
+        widths[idx] = widths.get(idx - 1, (None, False))
+        if ws.freeze_panes:
+            ws.freeze_panes = shift(ws.freeze_panes)
+        for other in others:
+            for row in other.iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str) and cell.value.startswith('=') and 'GRADING' in cell.value.upper():
+                        cell.value = sheet_ref.sub(lambda m: m.group(1) + shift(m.group(2)), cell.value)
+    for r in merged:
+        ws.merge_cells(str(r))
+    ws.conditional_formatting = ConditionalFormattingList()
+    for sq, rules in cf:
+        for rule in rules:
+            ws.conditional_formatting.add(sq, rule)
+    ws.column_dimensions = DimensionHolder(worksheet=ws, default_factory=ws._add_column)
+    for i, (width, hidden) in sorted(widths.items()):
+        if width is None and not hidden:
+            continue
+        d = ws.column_dimensions[get_column_letter(i)]
+        d.min = d.max = i
+        if width is not None:
+            d.width = width
+        d.hidden = hidden
+
+
+def _shift_range(r, idx):
+    if r.min_col >= idx:
+        r.shift(col_shift=1)
+    elif r.min_col < idx <= r.max_col:
+        r.expand(right=1)
+    return r
+
+
 def plan_rows(students):
     """[[row, student id]]: one row a student, in the order of the class list (no IRREGULAR heading: the report tabs
     number every row as a student)."""
@@ -329,13 +491,15 @@ def write(cls, students, recs, version, include_scores, teacher_name=''):
     lab = bool(F.has_lab(definition) and cls.is_lab)
     kind = kind_of(lab)
     labs.load(recs.values())
+    extras = used_extras(kind, cls, recs)
     wb = load_workbook(os.path.join(DIR, FILES[kind]))
+    insert_extra_columns(wb, kind, extras)
     ws = wb[SHEET_NAME]
     rows = plan_rows(students)
     last_student = rows[-1][0] if rows else FIRST - 1
     last = max(LAST_ROW[kind], last_student)
     rank_end = max(RANK_END[kind], last_student)
-    cols, by = LAYOUTS[kind], BY_KEY[kind]
+    cols, by = layout(kind, extras), by_key(kind, extras)
 
     subject = cls.subject
     section = '%s %s' % (cls.section.program.program_code if cls.section.program else '', cls.section.name)
@@ -352,15 +516,15 @@ def write(cls, students, recs, version, include_scores, teacher_name=''):
 
     expected = {}
     for r in range(FIRST, last + 1):
-        for key, f in formulas(definition, kind, r, rank_end).items():
+        for key, f in formulas(definition, kind, r, rank_end, extras).items():
             expected['%s%d' % (by[key].letter, r)] = f
-    expected.update(fixed_cells(definition, kind, last, rank_end))
+    expected.update(fixed_cells(definition, kind, last, rank_end, extras))
     for cell, f in expected.items():
         ws[cell] = f
 
     unlocked = Protection(locked=False)
     perfect_cells = []
-    for c in score_cols(kind):
+    for c in score_cols(kind, extras):
         ws[c.perfect] = int(_max(cls, c.field))
         ws[c.perfect].protection = unlocked
         perfect_cells.append(c.perfect)
@@ -372,13 +536,13 @@ def write(cls, students, recs, version, include_scores, teacher_name=''):
         name_cell = ws.cell(row=r, column=2, value=_clean(s.name) if s is not None else None)
         name_cell.data_type = 's'
         extra = labs.scores_of(g) if g is not None else {}
-        for c in score_cols(kind):
+        for c in score_cols(kind, extras):
             value = None
             if include_scores and g is not None:
                 value = extra.get(c.field) if c.field in extra_fields() else getattr(g, c.field, None)
             cell = ws.cell(row=r, column=c.index, value=value)
             cell.protection = unlocked
-    for c in score_cols(kind):
+    for c in score_cols(kind, extras):
         dv = DataValidation(type='decimal', operator='between', formula1='0', formula2='$%s$%s' % tuple(_split(c.perfect)),
                             allow_blank=True)
         dv.errorTitle, dv.error = 'Score', 'Enter a number from 0 to the perfect score.'
@@ -402,8 +566,10 @@ def write(cls, students, recs, version, include_scores, teacher_name=''):
             'term': getattr(term, 'id', None), 'class': cls.label,
             'term_label': '%s %s' % (term.semester, term.year_name) if term is not None else '',
             'formula': version.label, 'definition': F.normalized(definition), 'definition_hash': definition_hash(definition),
-            'cells_hash': cells_hash(expected), 'maxes': {c.field: int(_max(cls, c.field)) for c in score_cols(kind)},
+            'cells_hash': cells_hash(expected), 'maxes': {c.field: int(_max(cls, c.field)) for c in score_cols(kind, extras)},
             'plan': {'rows': rows, 'last': last, 'rank_end': rank_end}}
+    if extras:              # a file without added columns keeps the meta of before (older files stay valid)
+        meta['extras'] = sorted(extras)
     m = wb.create_sheet(META)
     m.sheet_state = 'veryHidden'
     raw = _signer().sign(json.dumps(meta, sort_keys=True).encode()).decode()
@@ -476,11 +642,13 @@ def inspect(ws, wb, cls, version):
         return out(S.STALE, 'This file was downloaded for another term: %s.' % meta['term_label'], block=True)
     if meta['kind'] != want:
         return out(S.STALE, _wrong_kind(meta['kind'], want), block=True, kind=meta['kind'])
+    extras = meta.get('extras') or ()
+    by = by_key(meta['kind'], extras)
     expected = {}
     for r in range(FIRST, meta['plan']['last'] + 1):
-        for key, f in formulas(meta['definition'], meta['kind'], r, meta['plan']['rank_end']).items():
-            expected['%s%d' % (BY_KEY[meta['kind']][key].letter, r)] = f
-    expected.update(fixed_cells(meta['definition'], meta['kind'], meta['plan']['last'], meta['plan']['rank_end']))
+        for key, f in formulas(meta['definition'], meta['kind'], r, meta['plan']['rank_end'], extras).items():
+            expected['%s%d' % (by[key].letter, r)] = f
+    expected.update(fixed_cells(meta['definition'], meta['kind'], meta['plan']['last'], meta['plan']['rank_end'], extras))
     if meta['cells_hash'] != S.cells_hash(expected):
         return out(S.STALE, 'This file was made by an earlier version of the system.')
     changed = [cell for cell, f in expected.items() if S._plain(ws[cell].value) != S._plain(f)]
@@ -501,12 +669,13 @@ def _wrong_kind(have, want):
 
 def read(ws_values, kind, meta):
     """(perfect scores {field: raw}, [(row, name, {field: raw})]) of a filled-in sheet (cached values)."""
-    perfect = {c.field: ws_values[c.perfect].value for c in score_cols(kind)}
+    cols = score_cols(kind, (meta or {}).get('extras') or ())
+    perfect = {c.field: ws_values[c.perfect].value for c in cols}
     last = (meta or {}).get('plan', {}).get('last') or max(LAST_ROW[kind], ws_values.max_row)
     rows = []
     for r in range(FIRST, last + 1):
         name = ws_values.cell(row=r, column=2).value
-        scores = {c.field: ws_values.cell(row=r, column=c.index).value for c in score_cols(kind)}
+        scores = {c.field: ws_values.cell(row=r, column=c.index).value for c in cols}
         if (name is None or not str(name).strip()) and all(v in (None, '') for v in scores.values()):
             continue
         rows.append((r, '' if name is None else str(name).strip(), scores))
@@ -521,9 +690,10 @@ PERIOD_CSS = {'p': 'bg-prelim-head', 'm': 'bg-mid-head', 'f': 'bg-fin-head'}
 PERIOD_TITLE = {'p': 'PRELIM', 'm': 'MIDTERM', 'f': 'FINALS'}
 
 
-def screen_header(definition, kind):
-    """Four heading rows [(text, colspan, rowspan, css)] over the columns of LAYOUTS[kind] (the name column apart)."""
-    cols = LAYOUTS[kind]
+def screen_header(definition, kind, extras=()):
+    """Four heading rows [(text, colspan, rowspan, css, keys)] over the columns of the layout (the name column apart);
+    `keys` = the columns a heading is over, so the screen can resize it when an added column is shown or hidden."""
+    cols = layout(kind, extras)
     rows = [[], [], [], []]
     lab = kind == LAB
     for t in ('p', 'm', 'f'):
@@ -531,13 +701,15 @@ def screen_header(definition, kind):
         w = definition['components'][period]
         pc = [c for c in cols if c.period == t]
         rows[0].append(('%s (%s Q, %s R, %s A, %s E)' % (PERIOD_TITLE[t], F.percent_label(w['quiz']), F.percent_label(w['recitation']),
-                                                         F.percent_label(w['activity']), F.percent_label(w['exam'])), len(pc), 1, PERIOD_CSS[t]))
+                                                         F.percent_label(w['activity']), F.percent_label(w['exam'])), len(pc), 1, PERIOD_CSS[t],
+                        [c.key for c in pc]))
         bucket = lambda c: 'result' if c.group == 'result' else 'lab' if c.group == 'lab' else 'exam' if c.group == 'exam' else 'standing'
         i = 0
         while i < len(pc):
             b = bucket(pc[i])
             if b == 'result':
-                rows[1].append((pc[i].title, 1, 3, 'col-lab' if pc[i].key.endswith(('lab_grade', 'lec_grade')) else 'col-blue'))
+                rows[1].append((pc[i].title, 1, 3, 'col-lab' if pc[i].key.endswith(('lab_grade', 'lec_grade')) else 'col-blue',
+                                [pc[i].key]))
                 i += 1
                 continue
             j = i
@@ -545,19 +717,19 @@ def screen_header(definition, kind):
                 j += 1
             text = {'standing': 'LECTURE CLASSES' if lab else 'CLASS STANDING', 'exam': '%s EXAM' % PERIOD_TITLE[t],
                     'lab': 'LABORATORY CLASSES'}[b]
-            rows[1].append((text, j - i, 1, 'bg-lab-head' if b == 'lab' else ''))
-            for c_group, label in _percent_groups(definition, period, pc[i:j], lab):
-                rows[2].append((label, c_group, 1, 'bg-lab-sub' if b == 'lab' else 'bg-orange-sub'))
-            rows[3] += [(c.label, 1, 1, 'bg-lab-sub' if b == 'lab' else '') for c in pc[i:j]]
+            rows[1].append((text, j - i, 1, 'bg-lab-head' if b == 'lab' else '', [c.key for c in pc[i:j]]))
+            for keys, label in _percent_groups(definition, period, pc[i:j], lab):
+                rows[2].append((label, len(keys), 1, 'bg-lab-sub' if b == 'lab' else 'bg-orange-sub', keys))
+            rows[3] += [(c.label, 1, 1, 'bg-lab-sub' if b == 'lab' else '', [c.key]) for c in pc[i:j]]
             i = j
     for c in cols:
         if c.period is None:
-            rows[0].append((c.title, 1, 4, 'col-green' if c.key == 'final_point' else 'col-blue'))
+            rows[0].append((c.title, 1, 4, 'col-green' if c.key == 'final_point' else 'col-blue', [c.key]))
     return rows
 
 
 def _percent_groups(definition, period, cols, lab):
-    """[(colspan, label)] of the percentage row over a run of columns."""
+    """[(column keys, label)] of the percentage row over a run of columns."""
     w = definition['components'][period]
     lw = (definition.get('lab') or {}).get('components', {}).get(period, {})
     out, i = [], 0
@@ -571,7 +743,7 @@ def _percent_groups(definition, period, cols, lab):
         else:
             label = {'quiz': F.percent_label(w['quiz']), 'recitation': F.percent_label(w['recitation']),
                      'activity': F.percent_label(w['activity']), 'exam': F.percent_label(w['exam'])}[g]
-        out.append((j - i, label))
+        out.append(([c.key for c in cols[i:j]], label))
         i = j
     return out
 
@@ -601,7 +773,8 @@ def screen(definition, cls, students, recs):
     lab = bool(F.has_lab(definition) and cls.is_lab)
     kind = kind_of(lab)
     labs.load(recs.values())
-    cols = LAYOUTS[kind]
+    extras = all_extras(kind)                    # every column; the added ones the class does not use start hidden
+    cols = layout(kind, extras)
     perfect = []
     for c in cols:
         if c.kind == 'score':
@@ -632,5 +805,7 @@ def screen(definition, cls, students, recs):
                 v = values[c.key]
                 out[c.key] = '%.2f' % v if c.key.endswith('_point') else shown(v)
         rows[s.applicant_id] = out
-    return {'kind': kind, 'lab': lab, 'cols': cols, 'header': screen_header(definition, kind), 'perfect': perfect, 'rows': rows,
+    return {'kind': kind, 'lab': lab, 'cols': cols, 'header': screen_header(definition, kind, extras), 'perfect': perfect, 'rows': rows,
+            'used': used_extras(kind, cls, recs),
+            'extra_defs': [(f, p, g, label) for f, p, g, label in extra_defs(kind)],
             'title': 'Lecture only' if kind == LECTURE else 'with Laboratory'}

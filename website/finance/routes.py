@@ -270,10 +270,13 @@ def receipt(payment_id):
 
 
 def _statement_filters():
-    keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q', 'residency')
+    keys = ('date_from', 'date_to', 'academic_year', 'semester', 'course', 'year_level', 'payment_status', 'q', 'residency',
+            'classification')
     f = {k: (request.args.get(k) or '').strip() for k in keys}
     if f['residency'] not in ('', 'garciano', 'non_garciano'):       # 2026-12-D (F12)
         f['residency'] = ''
+    if f['classification'] not in ('', 'regular', 'irregular'):
+        f['classification'] = ''
     return f
 
 
@@ -283,7 +286,7 @@ def _filter_options():
             'programs': [r['title'] for r in _get_program_list()],
             'semesters': ['1st Semester', '2nd Semester', 'Summer'],
             'year_levels': list(YEAR_LABELS.values()), 'statuses': statement_service.PAYMENT_STATUSES,
-            'residencies': GARCIANO_CHOICES}
+            'residencies': GARCIANO_CHOICES, 'classifications': statement_service.CLASSIFICATION_CHOICES}
 
 
 @finance.route('/statements')

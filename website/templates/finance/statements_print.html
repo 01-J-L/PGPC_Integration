@@ -23,7 +23,7 @@
 {% set doc_subtitle = 'As of ' ~ (f.date_to or 'today') %}
 {% include '_print_header.html' %}
 <div class="meta">
-    Filters: {% for k, v in f.items() if v %}{{ k.replace('_', ' ')|title }}: <strong>{{ {'garciano': 'Garciano', 'non_garciano': 'Non-Garciano'}.get(v, v) if k == 'residency' else v }}</strong>{% if not loop.last %} &middot; {% endif %}{% else %}none{% endfor %}
+    Filters: {% for k, v in f.items() if v %}{{ k.replace('_', ' ')|title }}: <strong>{{ {'garciano': 'Garciano', 'non_garciano': 'Non-Garciano'}.get(v, v) if k == 'residency' else (v | title if k == 'classification' else v) }}</strong>{% if not loop.last %} &middot; {% endif %}{% else %}none{% endfor %}
     &middot; {{ rows|length }} student(s) &middot; Printed by {{ session.user_name }}
 </div>
 <table>

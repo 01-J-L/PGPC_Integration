@@ -290,7 +290,7 @@ def admin_view_student_statement(applicant_id):
     """Statement of Account of one student (2026-11 audit, Phase 8): computed from the
     ledger (finance.statement), with an optional date range, verified/unverified
     payments apart and reversed entries excluded from the payment total."""
-    allowed_roles = ['admin', 'registrar', 'cashier', 'accounting', 'guidance', 'osa']
+    allowed_roles = ['admin', 'registrar', 'cashier', 'accounting']   # OSA / Guidance: no balances
     if session.get('user_role') not in allowed_roles:
         return redirect(url_for('auth.admin'))
     from website.finance import statement as _st
@@ -2462,7 +2462,7 @@ def _render_applications_page(template_name, active_page, applications, stats, p
 @auth.route('/admin/grades/<int:student_user_id>/print-card')
 def admin_print_grade_card(student_user_id):
     # Check permissions
-    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa']:
+    if session.get('user_role') not in ['admin', 'registrar']:   # OSA / Guidance: no grades
         return redirect(url_for('auth.admin'))
         
     student, transcript = _prepare_print_transcript(student_user_id)
@@ -5979,7 +5979,7 @@ def admin_update_application_ids(applicant_id):
 # ----------------- NEW: ADMIN GRADES MANAGEMENT SECTION -----------------
 @auth.route('/admin/grades/<int:student_user_id>')
 def admin_manage_grades_page(student_user_id):
-    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa']:
+    if session.get('user_role') not in ['admin', 'registrar']:   # OSA / Guidance: no grades
         return redirect(url_for('auth.admin'))
 
     conn = None
@@ -6568,7 +6568,7 @@ def admin_generate_grade_sheet():
 @auth.route('/admin/grades/<int:student_user_id>/export')
 def admin_export_grades(student_user_id):
     import pandas as pd  # perf phase 2: loaded only when this export/import runs
-    if session.get('user_role') not in ['admin', 'registrar', 'guidance', 'osa']:
+    if session.get('user_role') not in ['admin', 'registrar']:   # OSA / Guidance: no grades
         return redirect(url_for('auth.admin'))
 
     year_filter = request.args.get('year')

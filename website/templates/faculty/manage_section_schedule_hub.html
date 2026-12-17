@@ -52,29 +52,40 @@
     </div>
 
     <!-- Display Existing Sections -->
-    <h2 class="text-xl font-semibold text-slate-800 dark:text-slate-100 mb-4">Existing Sections</h2>
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <h2 class="text-xl font-semibold text-slate-800 dark:text-slate-100">Existing Sections</h2>
+        {% if programs_with_sections %}
+        <div class="relative w-full sm:w-80">
+            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true"></i>
+            <input id="sectionSearch" type="search" autocomplete="off" aria-label="Search sections"
+                   placeholder="Search section or program (e.g. BSIT 1A)"
+                   class="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        {% endif %}
+    </div>
     {% if programs_with_sections %}
+        <p id="sectionSearchEmpty" class="hidden text-center py-6 text-sm text-slate-500 dark:text-slate-400">No section matches your search.</p>
         <div class="space-y-6">
         {% for item in programs_with_sections %}
-            <div class="bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg">
+            <div data-search-program="{{ item.program.program_name }} {{ item.program.program_code }}" class="bg-white/70 dark:bg-white/10 backdrop-blur-lg border border-slate-200/50 dark:border-white/10 rounded-xl shadow-lg">
                 <div class="p-4 border-b border-slate-200/80 dark:border-white/10">
                     <h3 class="text-lg font-semibold text-slate-800 dark:text-white">{{ item.program.program_name }} ({{ item.program.program_code }})</h3>
                 </div>
                 <div class="p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-8">
                     {% for sem, sem_label, sections_by_year in item.semesters %}
                     <!-- Sections of one semester -->
-                    <div>
+                    <div data-search-sem>
                         <h4 class="font-semibold text-slate-600 dark:text-slate-300 mb-3 pb-2 border-b border-slate-200/80 dark:border-white/10">{{ sem_label }}</h4>
                         {% if sections_by_year %}
                             <div class="space-y-4">
                             {% for year, sections_in_year in sections_by_year.items()|sort %}
-                                <div>
+                                <div data-search-year>
                                     <h5 class="text-sm font-bold text-slate-400 dark:text-slate-500 mb-2 uppercase tracking-wider">
                                         {% if year == 1 %}1st Year{% elif year == 2 %}2nd Year{% elif year == 3 %}3rd Year{% else %}{{ year }}th Year{% endif %}
                                     </h5>
                                     <ul class="space-y-2">
                                     {% for section, section_display in sections_in_year %}
-                                        <li class="flex justify-between items-center p-2 bg-black/5 dark:bg-white/5 rounded-lg">
+                                        <li data-search-text="{{ section.program.program_code }} {{ section_display }} {{ section.program.program_code }}{{ section_display }} {{ section.name }}" class="flex justify-between items-center p-2 bg-black/5 dark:bg-white/5 rounded-lg">
                                             <span class="font-medium text-slate-700 dark:text-slate-200">{{ section.program.program_code }} {{ section_display }}{% if section.id in archived_ids %} <span class="ml-1 px-2 py-0.5 text-xs rounded-full bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-slate-300">Archived</span>{% endif %}{% if section.id in section_curriculum_names %} <span class="ml-1 px-2 py-0.5 text-[10px] rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300" title="Curriculum used for this section">{{ section_curriculum_names[section.id] }}</span>{% endif %}</span>
                                             <div class="flex items-center space-x-3">
                                                 <a href="{{ url_for('faculty_main.section_schedule_grid', program_id=section.program.id, section_name=section.name, semester=sem) }}" class="text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:underline">Manage Schedule</a>
@@ -117,4 +128,47 @@
         </div>
     {% endif %}
 
+<script>
+// Search box of "Existing Sections": filters as you type; a program-name match keeps all its sections.
+(function () {
+    const input = document.getElementById('sectionSearch');
+    if (!input) return;
+    const empty = document.getElementById('sectionSearchEmpty');
+    const norm = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    function apply() {
+        const terms = norm(input.value).split(' ').filter(Boolean);
+        let anyShown = false;
+        document.querySelectorAll('[data-search-program]').forEach(card => {
+            const prog = norm(card.dataset.searchProgram);
+            let cardShown = false;
+            card.querySelectorAll('[data-search-sem]').forEach(sem => {
+                let semShown = false;
+                sem.querySelectorAll('[data-search-year]').forEach(year => {
+                    let yearShown = false;
+                    year.querySelectorAll('li[data-search-text]').forEach(li => {
+                        const hay = prog + ' ' + norm(li.dataset.searchText);
+                        const ok = terms.every(t => hay.includes(t));
+                        li.style.display = ok ? '' : 'none';
+                        if (ok) yearShown = true;
+                    });
+                    year.style.display = yearShown ? '' : 'none';
+                    if (yearShown) semShown = true;
+                });
+                // a semester with no sections at all stays visible only when nothing is searched
+                sem.style.display = (semShown || (!terms.length)) ? '' : 'none';
+                if (semShown) cardShown = true;
+            });
+            card.style.display = (cardShown || !terms.length) ? '' : 'none';
+            if (cardShown || !terms.length) anyShown = true;
+        });
+        empty.classList.toggle('hidden', anyShown);
+    }
+    input.addEventListener('input', apply);
+    // keep the search after "Manage Schedule" -> back
+    const KEY = 'sectionScheduleSearch';
+    try { input.value = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+    input.addEventListener('input', () => { try { sessionStorage.setItem(KEY, input.value); } catch (e) {} });
+    if (input.value) apply();
+})();
+</script>
 {% endblock %}

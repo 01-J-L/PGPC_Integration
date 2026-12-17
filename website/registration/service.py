@@ -407,8 +407,12 @@ def academic_history(student_user_id, exclude_term=None):
 # ---------------------------------------------------------------------------
 
 def _loads_for_term(term):
+    """The term's PUBLISHED classes. A draft class (Automatic Assign / unsaved grid, is_published=False) is
+    not a schedule yet: it is not offered, not printed and does not count in the conflict checks of the
+    registration form until the scheduler clicks "Save & Notify Faculty"."""
     from sqlalchemy.orm import joinedload
-    return TeachingLoad.query.options(joinedload(TeachingLoad.teacher)).filter(TeachingLoad.school_year == term.year_name).all()
+    return TeachingLoad.query.options(joinedload(TeachingLoad.teacher)).filter(
+        TeachingLoad.school_year == term.year_name, TeachingLoad.is_published.is_(True)).all()
 
 
 def _legacy_semester_filter(loads, semester):
@@ -1094,7 +1098,9 @@ def validate_for_finalize(form, ctx=None):
         if not ln.section_id:
             errors.append(f'{ln.subject_code} has no section.')
         elif not offerings.loads(ln.code_key, ln.section_id):
-            warnings.append(f'{ln.subject_code}: no class schedule yet in {section_label(ln.section)} (prints as TBA).')
+            # the student cannot be enrolled until every subject has a published class schedule
+            errors.append(f'{ln.subject_code}: no published class schedule yet in {section_label(ln.section)}. '
+                          f'Ask the scheduler to save the class schedule, or choose a section that has one.')
     for a, b, d in find_conflicts(form.lines, offerings):
         errors.append(f'Schedule conflict: {a} and {b} on {d}.')
     if form.classification == 'Regular':
