@@ -423,6 +423,21 @@ def _legacy_semester_filter(loads, semester):
     return [l for l in loads if not sems.get(normalize_code(l.course_code)) or semester in sems[normalize_code(l.course_code)]]
 
 
+def current_schedules(form):
+    """{line id: schedule text or ''} of a form's subjects, read from the PUBLISHED classes now. The pages show this,
+    not the copy saved on the line, which may be a draft class's schedule (saved before drafts stopped counting) or an
+    older schedule. {} when the term cannot be read (the saved copy is then shown)."""
+    from types import SimpleNamespace
+    try:
+        if form.term is None:
+            return {}
+        offerings = offerings_for(SimpleNamespace(term=form.term, semester=form.semester))
+        return {ln.id: (offerings.schedule_text(ln.code_key, ln.section_id) if ln.section_id else '') for ln in form.lines}
+    except Exception as e:                    # showing a form never fails because of this
+        print('[WARN] current schedules of form %s: %s' % (getattr(form, 'id', '?'), e))
+        return {}
+
+
 def offerings_for(ctx):
     """The term's class offerings, built once per request (the form page, validation and
     the section lists used to rebuild it - all teaching loads and sections - several times)."""
@@ -1098,9 +1113,9 @@ def validate_for_finalize(form, ctx=None):
         if not ln.section_id:
             errors.append(f'{ln.subject_code} has no section.')
         elif not offerings.loads(ln.code_key, ln.section_id):
-            # the student cannot be enrolled until every subject has a published class schedule
-            errors.append(f'{ln.subject_code}: no published class schedule yet in {section_label(ln.section)}. '
-                          f'Ask the scheduler to save the class schedule, or choose a section that has one.')
+            # the student can be enrolled before the schedule is complete: the subject prints as TBA (only published
+            # classes count; a draft class is not a schedule yet)
+            warnings.append(f'{ln.subject_code}: no class schedule yet in {section_label(ln.section)} (prints as TBA).')
     for a, b, d in find_conflicts(form.lines, offerings):
         errors.append(f'Schedule conflict: {a} and {b} on {d}.')
     if form.classification == 'Regular':

@@ -2023,6 +2023,25 @@ class VoucherReturn(db.Model):
     amount = db.Column(db.Numeric(10, 2), default=0.00)
 
 
+class FacultyAvailability(db.Model):
+    """When a teacher can teach in a term (2026-12, migration 0049): one row per free window of a day. Set by the
+    administrator, a dean or a program chair (website/faculty/availability.py). A teacher with no row for the term is
+    available at any time, as before; with rows, a class may be placed only inside one of the windows."""
+    __tablename__ = 'faculty_availability'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    school_year = db.Column(db.String(20), nullable=False)
+    semester = db.Column(db.Integer, nullable=False)                 # 1, 2 or 3 (summer), as the schedule grid
+    day = db.Column(db.String(10), nullable=False)                   # 'Monday' ... 'Saturday', as teaching_loads.day
+    time_start = db.Column(db.Time, nullable=False)
+    time_end = db.Column(db.Time, nullable=False)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.Index('ix_faculty_availability_term', 'school_year', 'semester', 'user_id'), _INNODB)
+
+
 class VoucherNumber(db.Model):
     """The number of a student's printed Garciano voucher for one term (2026-12, migration 0048).
 

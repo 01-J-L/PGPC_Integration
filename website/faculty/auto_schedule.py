@@ -454,9 +454,10 @@ def teacher_history(codes, teacher_ids):
 
 def term_minutes(busy):
     """Counter({teacher id: minutes}) of the saved classes of the term."""
+    from website.faculty.availability import UNAVAILABLE_LABEL
     out = Counter()
     for b in busy:
-        if b.teacher_id:
+        if b.teacher_id and b.section != UNAVAILABLE_LABEL:      # hours outside the availability are not classes
             out[b.teacher_id] += b.end - b.start
     return out
 
@@ -604,6 +605,11 @@ def term_busy(school_year, semester, section_label=None):
             continue
         out.append(Busy(load.day, to_minutes(load.time_start), to_minutes(load.time_end), load.room, load.user_id,
                         load.section or ''))
+    # 2026-12: the hours outside a teacher's availability are busy for that teacher (website/faculty/availability.py)
+    from website.faculty import availability as AV
+    for uid, user_windows in AV.windows(school_year, semester).items():
+        for day, spans in AV.blocked_spans(user_windows).items():
+            out += [Busy(day, a, b, '', uid, AV.UNAVAILABLE_LABEL) for a, b in spans]
     return out
 
 

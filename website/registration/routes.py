@@ -221,6 +221,7 @@ def form(form_id):
     from website import feature_flags
     max_units_editable = feature_flags.enabled('cr1_regform_max_units_override')
     return render_template('registration/form.html', tuition_preview=tuition_preview, f=f,
+                           schedules=service.current_schedules(f),
                            max_units_editable=max_units_editable,
                            max_units_upper_bound=service.fmt_units(service.max_units_upper_bound()),
                            post_checkin_flag=post_checkin_flag, curricula=curricula,
@@ -448,6 +449,7 @@ def _render_print(f):
     if feature_flags.enabled('cr2_regform_accounting_block'):
         down_payment = None         # CR-2 replaces the 2026-12-D arm: shown only once the student is enrolled
     return render_template('registration/print.html', f=f, a=f.applicant, years=YEAR_LABELS, semesters=SEMESTER_LABELS,
+                           schedules=service.current_schedules(f),
                            section_label=service.section_label, printed_at=datetime.now(), official=official,
                            fees=fees, fee_total=fee_total, breakdown=breakdown, fees_provisional=provisional, copies=copies,
                            tuition_missing=tuition_missing, down_payment=down_payment, accounting_block=accounting_block, tuition_split=tuition_split,

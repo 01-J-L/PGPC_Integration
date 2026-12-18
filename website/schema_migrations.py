@@ -871,6 +871,15 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM voucher_numbers",
         'rollback': ["DROP TABLE IF EXISTS `voucher_numbers`"],
     },
+    {
+        'id': '0049_faculty_availability',
+        'description': ("Teacher availability: faculty_availability - the days and hours a teacher can teach in a term, set by "
+                        "the administrator, a dean or a program chair. New table only; a teacher without rows stays available "
+                        "at any time and no class is changed."),
+        'build': _create_model_tables(['faculty_availability']),
+        'rollback_guard': "SELECT COUNT(*) FROM faculty_availability",
+        'rollback': ["DROP TABLE IF EXISTS `faculty_availability`"],
+    },
 ]
 
 _LEDGER_DDL = """

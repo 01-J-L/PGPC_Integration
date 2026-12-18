@@ -7,7 +7,7 @@ from website.mailer import send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.models import DeanProgram
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
-from website.faculty import accounts, load_notices, permissions, term as faculty_term
+from website.faculty import accounts, availability as faculty_availability, load_notices, permissions, term as faculty_term
 
 from website.faculty.main.forms import ScheduleForm, DeleteScheduleForm, AddTimeSlotForm, SystemSettingsForm, EditProfileForm, ProgramForm, SchoolYearAnalyticsForm, SectionGridScheduleForm, EditScheduleForm, CourseForm, CreateSectionForm, DeleteSectionForm, RoomForm, UpdateRateForm, UploadProofForm, GradingSubjectForm
 
@@ -1087,8 +1087,13 @@ def section_schedule_grid(program_id, section_name, semester):
                         faculty_conflict = _overlap(TeachingLoad.user_id == faculty_member.id)
                         section_conflict = _overlap(TeachingLoad.section == full_section_name)
                         room_conflict = _overlap(TeachingLoad.room == add_form.room.data)
+                        # 2026-12: the teacher's availability (website/faculty/availability.py; nothing set = any time)
+                        not_available = not faculty_availability.is_available(faculty_member.id, add_form.day.data, time_start,
+                                                                              time_end, current_school_year, semester)
 
-                        if faculty_conflict: flash(f'Conflict: {faculty_member.full_name} is busy at that time.', 'error')
+                        if not_available: flash(f'{faculty_member.full_name} is not available at that time '
+                                                f'(Teacher Availability). Choose another time or teacher.', 'error')
+                        elif faculty_conflict: flash(f'Conflict: {faculty_member.full_name} is busy at that time.', 'error')
                         elif section_conflict: flash(f'Conflict: {full_section_name} already has a class at that time.', 'error')
                         elif room_conflict: flash(f'Conflict: {add_form.room.data} is already occupied at that time.', 'error')
                         else:
@@ -1176,8 +1181,12 @@ def section_schedule_grid(program_id, section_name, semester):
                     faculty_conflict = _overlap(TeachingLoad.user_id == faculty_member.id)
                     section_conflict = _overlap(TeachingLoad.section == full_section_name)
                     room_conflict = _overlap(TeachingLoad.room == new_room)
+                    not_available = not faculty_availability.is_available(faculty_member.id, new_day, time_start, time_end,
+                                                                          schedule_to_edit.school_year, semester)
 
-                    if faculty_conflict: flash(f'Conflict: {faculty_member.full_name} is busy at that time.', 'error')
+                    if not_available: flash(f'{faculty_member.full_name} is not available at that time '
+                                            f'(Teacher Availability). Choose another time or teacher.', 'error')
+                    elif faculty_conflict: flash(f'Conflict: {faculty_member.full_name} is busy at that time.', 'error')
                     elif section_conflict: flash(f'Conflict: {full_section_name} already has a class at that time.', 'error')
                     elif room_conflict: flash(f'Conflict: {new_room} is already occupied at that time.', 'error')
                     else:
@@ -2865,6 +2874,10 @@ def check_availability():
         # 6. Extract Data
         busy_rooms = [c.room for c in conflicts if c.room]
         busy_faculty = [str(c.user_id) for c in conflicts if c.user_id]
+        # 2026-12: a teacher outside the own availability is as busy as one with a class then
+        busy_faculty += [str(uid) for uid in faculty_availability.unavailable_ids(
+            day, time_start, time_end, active_sy, int(semester) if (semester or '').isdigit() else
+            (faculty_availability.current_term()[1]))]
         
         busy_sections = []
         for c in conflicts:
@@ -4000,3 +4013,4 @@ from website.faculty.main import grading_routes  # noqa: E402,F401
 from website.faculty.main import auto_schedule_routes  # noqa: E402,F401
 # Clear section: delete all classes of a section's term at once (the one-by-one delete above is unchanged)
 from website.faculty.main import section_clear_routes  # noqa: E402,F401
+from website.faculty.main import availability_routes  # noqa: E402,F401

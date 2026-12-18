@@ -1,0 +1,114 @@
+{% extends "faculty/base.html" %}
+{# 2026-12: Teacher Availability (website/faculty/availability.py). The administrator, a dean or a program chair sets the
+   days and hours a teacher can teach this term; the section schedule and Automatic Assign keep classes inside them. #}
+{% block content %}
+{% set box = 'bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700' %}
+{% set inp = 'min-h-[40px] px-2 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-sm' %}
+<div class="max-w-6xl mx-auto space-y-6">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-800 dark:text-white">Teacher Availability</h1>
+        <p class="text-slate-500 dark:text-slate-400 text-sm">
+            The days and hours each teacher can teach in {{ semester ~ (' semester, ' if semester else '') }}{{ school_year or 'the current term' }}.
+            A teacher with nothing set is available any time. With availability set, the section schedule and Automatic Assign
+            place the teacher's classes only inside these hours.
+        </p>
+    </div>
+
+    {% if not ready %}
+    <div class="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900" role="alert">
+        Teacher availability is not set up yet on this server: database migration <strong>0049_faculty_availability</strong> has
+        not been applied. Ask the administrator to run <code>python scripts/migrate.py apply --backup-done</code>.
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
+        <div class="lg:col-span-2 {{ box }} p-4">
+            <form method="GET" class="mb-3 flex gap-2">
+                <input type="search" name="q" value="{{ q }}" placeholder="Search teacher" aria-label="Search teacher" class="{{ inp }} flex-1">
+                <button class="px-3 rounded-lg border border-gray-300 dark:border-slate-600 text-sm">Search</button>
+            </form>
+            <p class="text-xs text-slate-500 mb-2">{{ teachers|length }} of {{ total }} teacher(s) you can set.</p>
+            <ul class="divide-y divide-slate-100 dark:divide-slate-700" id="teacherList">
+                {% for t in teachers %}
+                {% set w = windows.get(t.id) %}
+                <li>
+                    <a href="{{ url_for('faculty_main.faculty_availability', teacher_id=t.id, q=q or None) }}"
+                       class="block px-2 py-2 rounded hover:bg-slate-50 dark:hover:bg-slate-700 {{ 'bg-indigo-50 dark:bg-indigo-900/30' if editor and editor.teacher.id == t.id }}">
+                        <span class="font-medium text-slate-800 dark:text-slate-100">{{ t.full_name }}</span>
+                        <span class="block text-xs {{ 'text-indigo-700 dark:text-indigo-300' if w else 'text-slate-400' }}">{{ describe(w) }}</span>
+                    </a>
+                </li>
+                {% else %}
+                <li class="px-2 py-4 text-sm text-slate-500">No teacher found.</li>
+                {% endfor %}
+            </ul>
+        </div>
+
+        <div class="lg:col-span-3 {{ box }} p-5">
+            {% if editor %}
+            {% set t = editor.teacher %}
+            <h2 class="text-lg font-bold text-slate-800 dark:text-white">{{ t.full_name }}</h2>
+            <p class="text-xs text-slate-500 mb-4">{{ 'Availability set.' if editor.set else 'Nothing set: available any time.' }}
+                Add one or more times for each day the teacher can teach. Days left empty are days off.</p>
+
+            {% if editor.outside %}
+            <div class="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-outside>
+                <strong>{{ editor.outside|length }} saved class(es) are outside these hours</strong> (kept; move them in the section schedule):
+                <ul class="list-disc ml-5 mt-1">{% for l in editor.outside %}<li>{{ l.course_code }} {{ l.section }}: {{ l.day }} {{ l.time_start.strftime('%I:%M %p') }}-{{ l.time_end.strftime('%I:%M %p') }}</li>{% endfor %}</ul>
+            </div>
+            {% endif %}
+
+            <form method="POST" action="{{ url_for('faculty_main.save_faculty_availability', teacher_id=t.id) }}" id="availabilityForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="any_time" value="0">
+                <div class="space-y-3">
+                    {% for d in days %}
+                    <div class="flex flex-wrap items-start gap-3 border-b border-slate-100 dark:border-slate-700 pb-3" data-day="{{ d }}">
+                        <div class="w-24 pt-2 font-semibold text-sm text-slate-700 dark:text-slate-200">{{ d }}</div>
+                        <div class="flex-1 space-y-2" data-spans>
+                            {% for a, b in editor.rows[d] %}
+                            <div class="flex items-center gap-2" data-span>
+                                <input type="hidden" name="day" value="{{ d }}">
+                                <input type="time" name="start" value="{{ a }}" aria-label="{{ d }} from" class="{{ inp }}">
+                                <span class="text-slate-400">to</span>
+                                <input type="time" name="end" value="{{ b }}" aria-label="{{ d }} until" class="{{ inp }}">
+                                <button type="button" onclick="this.closest('[data-span]').remove()" class="text-red-600 text-sm px-2" title="Remove this time">✕</button>
+                            </div>
+                            {% endfor %}
+                            <button type="button" onclick="addSpan(this)" class="text-xs font-semibold text-indigo-700 dark:text-indigo-300" data-add-span>+ Add time</button>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="mt-5 flex flex-wrap gap-3 justify-end">
+                    {% if editor.set %}
+                    <button type="submit" onclick="if (!confirm('Make {{ t.full_name }} available any time again?')) return false; this.form.any_time.value = '1';"
+                            class="px-4 py-2 rounded-lg border border-gray-300 dark:border-slate-600 text-sm">Available any time</button>
+                    {% endif %}
+                    <button type="submit" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm" {{ 'disabled' if not ready }}>Save availability</button>
+                </div>
+            </form>
+            {% else %}
+            <p class="text-sm text-slate-500">Choose a teacher on the left to see or set their availability.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<script>
+    function addSpan(button) {
+        var row = button.closest('[data-day]'), day = row.dataset.day;
+        var wrap = document.createElement('div');
+        wrap.className = 'flex items-center gap-2';
+        wrap.setAttribute('data-span', '');
+        var cls = {{ inp|tojson }};
+        wrap.innerHTML = '<input type="hidden" name="day" value="' + day + '">' +
+            '<input type="time" name="start" value="08:00" aria-label="' + day + ' from" class="' + cls + '">' +
+            '<span class="text-slate-400">to</span>' +
+            '<input type="time" name="end" value="17:00" aria-label="' + day + ' until" class="' + cls + '">' +
+            '<button type="button" class="text-red-600 text-sm px-2" title="Remove this time">✕</button>';
+        wrap.querySelector('button').onclick = function () { wrap.remove(); };
+        button.parentNode.insertBefore(wrap, button);
+    }
+</script>
+{% endblock %}
