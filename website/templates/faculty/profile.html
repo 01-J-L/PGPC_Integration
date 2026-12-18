@@ -47,6 +47,12 @@
                 <i class="ri-lock-password-line w-4 h-4 mr-2"></i>
                 Reset Password
             </button>
+            <button type="button" onclick="openEmailPassword(this)" data-action="{{ url_for('faculty_main.email_new_password', user_id=faculty.id) }}"
+                    data-name="{{ faculty.full_name }}" data-email="{{ faculty.email }}"
+                    class="bg-amber-50 text-amber-800 border border-amber-300 px-4 py-2 rounded-lg flex items-center text-sm font-medium hover:bg-amber-100 transition-colors">
+                <i class="ri-mail-send-line w-4 h-4 mr-2"></i>
+                Reset &amp; Email Password
+            </button>
             {% endif %}
         </div>
     </div>
@@ -72,6 +78,33 @@
             </div>
         </form>
     </dialog>
+
+<!-- 2026-12: reset the password to a new one that is e-mailed to the account (nobody else sees it) -->
+<dialog id="emailPasswordDialog" class="rounded-xl p-0 w-[92vw] max-w-md bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+    <form method="POST" id="emailPasswordForm" class="p-6 space-y-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="profile">
+        <h3 class="text-lg font-semibold">Email a new password to <span data-ep-name></span>?</h3>
+        <p class="text-sm text-slate-500 dark:text-slate-400">A new password is made and sent to <strong data-ep-email></strong>.
+            Their old password stops working at once. You will not see the new password; if the e-mail cannot be sent, nothing changes.</p>
+        <label class="block text-sm">Reason
+            <textarea name="reason" required minlength="5" rows="2" class="mt-1 w-full px-3 py-2 border rounded-lg bg-white dark:bg-slate-900"></textarea></label>
+        <div class="flex justify-end gap-2">
+            <button type="button" onclick="this.closest('dialog').close()" class="min-h-[44px] px-4 rounded-lg border">Cancel</button>
+            <button class="min-h-[44px] px-4 rounded-lg bg-amber-600 text-white font-semibold">Reset &amp; Email</button>
+        </div>
+    </form>
+</dialog>
+<script>
+    function openEmailPassword(btn) {
+        var d = document.getElementById('emailPasswordDialog'), f = document.getElementById('emailPasswordForm');
+        f.action = btn.dataset.action;
+        d.querySelector('[data-ep-name]').textContent = btn.dataset.name;
+        d.querySelector('[data-ep-email]').textContent = btn.dataset.email || '(no e-mail)';
+        f.reason.value = '';
+        d.showModal();
+    }
+</script>
     {% endif %}
 
     <!-- Redesigned Profile Card -->

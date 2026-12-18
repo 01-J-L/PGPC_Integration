@@ -194,6 +194,41 @@ def reset_password(actor, user_id, password, confirm, reason):
     return u
 
 
+def _generated_password(length=10):
+    """A random password that is easy to read in an e-mail (no 0/O, 1/l/I) and meets passwords.password_error."""
+    import secrets
+    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
+def email_new_password(actor, user_id, reason, sign_in_url=None):
+    """2026-12: reset to a generated password and e-mail it to the account's own address. Same rule as reset_password
+    (who may do it). The password is never shown to the administrator nor audited. If the e-mail cannot be sent an
+    AccountError is raised: the caller rolls back, so the old password keeps working. The caller commits."""
+    from website.mailer import send_email
+    u = get_managed(user_id, lock=True)
+    if not may_reset_password(u):
+        raise AccountError('You cannot reset the password of %s.' % u.full_name)
+    reason = _reason(reason)
+    email = (u.email or '').strip()
+    if not email or '@' not in email:
+        raise AccountError('%s has no e-mail address. Add one in their profile first.' % u.full_name)
+    password = _generated_password()
+    u.set_password(password)
+    db.session.flush()
+    body = ('Dear %s,\n\nYour password for the PGPC Faculty System was reset by the %s.\n\n'
+            'Sign-in e-mail: %s\nNew password: %s\n\n%s'
+            'Please sign in and change this password from your profile.\n'
+            'If you did not ask for this, contact the administrator.\n'
+            % (u.full_name, 'administrator' if P.role_of() in P.ADMIN_ROLES else 'dean', email, password,
+               ('Sign in here: %s\n\n' % sign_in_url) if sign_in_url else ''))
+    if not send_email('Your new password - PGPC Faculty System', [email], text_body=body):
+        raise AccountError('The e-mail to %s could not be sent, so the password was NOT changed. Check the mail '
+                           'settings and try again.' % email)
+    _audit('faculty_password_emailed', actor, u, _snapshot(u), reason)
+    return u
+
+
 def reactivate(actor, user_id):
     u = get_managed(user_id, lock=True)
     if u.status != INACTIVE:

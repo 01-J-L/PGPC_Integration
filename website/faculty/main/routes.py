@@ -3,7 +3,7 @@
 from flask import Blueprint, render_template, flash, redirect, url_for, jsonify, request, session, current_app
 from flask_login import login_required, logout_user, current_user
 from website import db
-from website.mailer import send_message
+from website.mailer import public_url, send_message
 from website.faculty.models import User, TeachingLoad, TeachingLoadTerm, SectionCurriculum, Program, Course, TimeSlot, Notification, SystemSetting, Section, Room, ProgramCourse, Subject, FacultyAssignment, Applicant, Grade, CurriculumVersion
 from website.models import DeanProgram
 from website.faculty.auth.forms import AdminAddUserForm, UserFilterForm
@@ -554,7 +554,8 @@ def user_management():
                            programs=all_programs, role_choices=accounts.ROLE_CHOICES,
                            departments=list(permissions.DEPARTMENT_PROGRAMS),
                            held_by_user=held_by_user, held_ids_by_user=held_ids_by_user, search=search,
-                           has_history=accounts.ids_with_history([u.id for u in user_list]))
+                           has_history=accounts.ids_with_history([u.id for u in user_list]),
+                           resettable={u.id for u in user_list if accounts.may_reset_password(u)})
 
 def scheduling_faculty_list(selected_department=''):
     """The teachers the scheduling page lists for a department filter ('' = the user's own scope)."""
@@ -3242,6 +3243,24 @@ def reset_user_password(user_id):
     except accounts.AccountError as e:
         db.session.rollback()
         flash(str(e), 'error')
+    return redirect(url_for('faculty_main.faculty_profile', user_id=user_id))
+
+
+@main.route('/user/<int:user_id>/email-new-password', methods=['POST'])
+@login_required
+def email_new_password(user_id):
+    """Administrator / dean: reset to a new password that is e-mailed to the teacher (nobody else sees it)."""
+    try:
+        u = accounts.email_new_password(accounts.actor_from(current_user), user_id, request.form.get('reason'),
+                                        sign_in_url=public_url('faculty_auth.login'))
+        db.session.commit()
+        flash('A new password was sent to %s (%s). Their old password no longer works.' % (u.full_name, u.email), 'success')
+    except accounts.AccountError as e:
+        db.session.rollback()
+        flash(str(e), 'error')
+    nxt = request.form.get('next')
+    if nxt == 'users':
+        return redirect(request.referrer or url_for('faculty_main.user_management'))
     return redirect(url_for('faculty_main.faculty_profile', user_id=user_id))
 
 
