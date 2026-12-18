@@ -1111,7 +1111,9 @@ def validate_for_finalize(form, ctx=None):
             elif pstatus != 'passed':
                 errors.append(f'{ln.subject_code}: prerequisite {p.prerequisite.subject_code} is not passed.')
         if not ln.section_id:
-            errors.append(f'{ln.subject_code} has no section.')
+            # no class / section for it yet: the form can still be finalized (prints as TBA); choose the section later
+            warnings.append(f'{ln.subject_code}: no section yet (prints as TBA). Reopen the form to choose one when '
+                            f'the class is scheduled.')
         elif not offerings.loads(ln.code_key, ln.section_id):
             # the student can be enrolled before the schedule is complete: the subject prints as TBA (only published
             # classes count; a draft class is not a schedule yet)
