@@ -16,7 +16,7 @@
 {% set extra_keys = school.extra_defs|map(attribute=0)|list %}
 <div class="bg-white dark:bg-slate-800 table-wrapper" data-school-sheet="{{ school.kind }}"
      data-used-extras="{{ school.used|sort|join(' ') }}">
-    <table class="grade-table">
+    <table class="grade-table" data-no-pagination>{# every student on one page #}
         <thead>
             {% for row in school.header %}
             {% set header_row = loop.index0 %}
