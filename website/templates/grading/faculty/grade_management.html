@@ -109,7 +109,7 @@
                     (Lecture) already uses every activity column, so it adds quizzes only. -#}
                 {% set add_fn = 'sheetAddColumn' if school else 'addNextColumn' %}
                 {% set rm_fn = 'sheetRemoveColumn' if school else 'removeLastColumn' %}
-                {% set groups = [('q', '+ Quiz', 'quiz')] + ([('a', '+ Act', 'activity')] if (not school or school.lab) else []) %}
+                {% set groups = [('q', '+ Quiz', 'quiz'), ('a', '+ Act', 'activity')] %}
                 <div class="flex flex-col gap-1.5" id="extra-col-controls">
                     {% for code, label in [('p', 'Prelim'), ('m', 'Midterm'), ('f', 'Finals')] %}
                     <div class="flex items-center gap-2" data-term-controls="{{ code }}">

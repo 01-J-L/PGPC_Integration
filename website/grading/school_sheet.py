@@ -85,6 +85,48 @@ def normalize_extras(kind, fields):
     return frozenset(fields)
 
 
+# ---------------------------------------------------------------------------
+# the screen: every term starts with 3 quizzes and 3 activities; + / - shows or hides the others one by one.
+# "Optional" columns = the added ones above (inserted into the Excel file when used) + the Lecture sheet's own 4th and
+# later activities (ACT4-ACT5, Finals ACT4-ACT6: columns of the file itself, so its Excel file does not change). An
+# optional column is shown when the class uses it (a perfect score above 0 or a score); a hidden one has perfect score 0
+# and no scores, so it changes no total.
+# ---------------------------------------------------------------------------
+
+BASE_COUNT = 3
+
+
+def optional_defs(kind):
+    """[(field, period, group, label)] of every column the screen may show or hide, in the order + shows them."""
+    added = extra_defs(kind)
+    out = []
+    for t in ('p', 'm', 'f'):
+        out += [d for d in added if d[1] == t and d[2] == 'quiz']
+        own = _activities(kind, t)[BASE_COUNT:]                   # Lecture: ACT4-ACT5 (Finals ACT4-ACT6)
+        out += [(f, t, 'activity', label) for f, label in own]
+        out += [d for d in added if d[1] == t and d[2] == 'activity']
+    return out
+
+
+def used_optional(kind, cls, recs):
+    """The optional columns to show: used ones, and every one before a used one of the same term and group."""
+    defs = optional_defs(kind)
+    used = {f for f, _, _, _ in defs
+            if _max(cls, f) or any(_score(g, f, _extras_of(g)) for g in (recs or {}).values() if g is not None)}
+    out = set()
+    for t in ('p', 'm', 'f'):
+        for group in ('quiz', 'activity'):
+            seq = [f for f, p, g, _ in defs if p == t and g == group]
+            last = max([i for i, f in enumerate(seq) if f in used], default=-1)
+            out.update(seq[:last + 1])
+    return frozenset(out)
+
+
+def _extras_of(grade):
+    from website.grading import labs
+    return labs.scores_of(grade)
+
+
 def _plan(kind, extras=frozenset()):
     cols = []
     add = lambda *a, **k: cols.append(Col(*a, **k)) or cols[-1]
@@ -806,6 +848,6 @@ def screen(definition, cls, students, recs):
                 out[c.key] = '%.2f' % v if c.key.endswith('_point') else shown(v)
         rows[s.applicant_id] = out
     return {'kind': kind, 'lab': lab, 'cols': cols, 'header': screen_header(definition, kind, extras), 'perfect': perfect, 'rows': rows,
-            'used': used_extras(kind, cls, recs),
-            'extra_defs': [(f, p, g, label) for f, p, g, label in extra_defs(kind)],
+            'used': used_optional(kind, cls, recs),
+            'extra_defs': optional_defs(kind),           # every column + / - shows or hides (see optional_defs)
             'title': 'Lecture only' if kind == LECTURE else 'with Laboratory'}

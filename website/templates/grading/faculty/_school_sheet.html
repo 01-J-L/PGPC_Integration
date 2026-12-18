@@ -31,7 +31,7 @@
                 <td class="sticky-col">PERFECT SCORE</td>
                 {% for what, name, value in school.perfect %}
                 {% set col = school.cols[loop.index0] %}
-                {% if what == 'input' %}<td{% if col.extra %} data-extra-col="{{ col.key }}"{% endif %}><input type="number" name="{{ name }}" value="{{ value }}" min="0" max="1000"></td>
+                {% if what == 'input' %}<td{% if col.key in extra_keys %} data-extra-col="{{ col.key }}"{% endif %}><input type="number" name="{{ name }}" value="{{ value }}" min="0" max="1000"></td>
                 {% elif what == 'total' %}<td class="bg-gray-100 dark:bg-slate-700">{{ value }}</td>
                 {% else %}<td class="bg-gray-200 dark:bg-slate-600">{{ value }}</td>{% endif %}
                 {% endfor %}
@@ -45,7 +45,7 @@
                 <input type="hidden" name="student_id" value="{{ student.id }}">
                 <td class="sticky-col">{{ student.name }}</td>
                 {% for c in school.cols %}
-                {% if c.kind == 'score' %}<td{% if c.extra %} data-extra-col="{{ c.key }}"{% endif %}><input type="number" step="any" name="{{ c.field }}_{{ student.id }}" value="{{ v.get(c.key, '') }}"></td>
+                {% if c.kind == 'score' %}<td{% if c.key in extra_keys %} data-extra-col="{{ c.key }}"{% endif %}><input type="number" step="any" name="{{ c.field }}_{{ student.id }}" value="{{ v.get(c.key, '') }}"></td>
                 {% elif c.key == 'rank' %}<td>{{ rank.get(student.id, '') }}</td>
                 {% elif c.key == 'final_point' %}<td class="col-green font-bold {{ 'grade-fail' if v.get(c.key) and v[c.key]|float > 3.0 else 'grade-pass' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
                 {% elif c.group == 'result' %}<td class="{{ 'col-lab' if c.key.endswith(('lab_grade', 'lec_grade')) else 'col-blue' }}" data-cell="{{ c.key }}">{{ v.get(c.key, '') }}</td>
@@ -58,8 +58,8 @@
 </div>
 
 <script>
-// + Quiz / + Act of the school sheet, per term. The added columns (Q4-Q5; ACT4-ACT5 of the Lab sheet) are rendered for every
-// class; the ones the class uses are shown. A heading is as wide as the columns under it that are shown (data-cols).
+// + Quiz / + Act of the school sheet, per term: 3 quizzes and 3 activities at least; the others (Q4-Q5, ACT4 and up) are
+// rendered for every class and shown when the class uses them or the teacher adds them. A heading is as wide as the columns under it that are shown (data-cols).
 (function () {
     var wrap = document.querySelector('[data-school-sheet]');
     if (!wrap) return;
