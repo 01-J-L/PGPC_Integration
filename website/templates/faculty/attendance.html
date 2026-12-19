@@ -1,0 +1,217 @@
+{% extends "faculty/base.html" %}
+
+{% block content %}
+<style>
+    .att-wrap { overflow-x: auto; border: 1px solid #e5e7eb; border-radius: 0.5rem; }
+    .att-table { border-collapse: collapse; font-size: 13px; width: 100%; }
+    .att-table th, .att-table td { border: 1px solid #d1d5db; padding: 4px 6px; text-align: center; vertical-align: middle; }
+    .att-table thead th { background: #eff6ff; color: #1e3a8a; font-weight: 600; white-space: nowrap; }
+    .att-table th.sum, .att-table td.sum { background: #f0fdf4; }
+    .att-table .name-col { position: sticky; left: 0; background: white; text-align: left; min-width: 220px; z-index: 5; font-weight: 600; }
+    .att-table thead .name-col { background: #eff6ff; z-index: 6; }
+    .att-table tr.irregular-label td { background: #fef3c7; color: #78350f; font-weight: 800; letter-spacing: .08em; text-align: left; }
+    .att-select { border: 1px solid #d1d5db; border-radius: 4px; padding: 2px 4px; font-weight: 700; min-width: 3.25rem; background: white; }
+    .att-select[data-v="P"] { background: #dcfce7; color: #166534; }
+    .att-select[data-v="A"] { background: #fee2e2; color: #991b1b; }
+    .att-select[data-v="L"] { background: #fef9c3; color: #854d0e; }
+    .att-select[data-v="E"] { background: #e0e7ff; color: #3730a3; }
+    .att-modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; display: none; align-items: center; justify-content: center; padding: 16px; }
+    .att-modal.open { display: flex; }
+    .dark .att-wrap { border-color: #334155; }
+    .dark .att-table th, .dark .att-table td { border-color: #475569; color: #e2e8f0; }
+    .dark .att-table thead th { background: #1e3a8a; color: #dbeafe; }
+    .dark .att-table th.sum, .dark .att-table td.sum { background: #14532d; color: #dcfce7; }
+    .dark .att-table .name-col { background: #1e293b; color: #f1f5f9; }
+    .dark .att-table thead .name-col { background: #1e3a8a; }
+    .dark .att-select { background: #0f172a; color: #e2e8f0; border-color: #475569; }
+    .dark .att-select[data-v="P"] { background: #14532d; color: #dcfce7; }
+    .dark .att-select[data-v="A"] { background: #7f1d1d; color: #fee2e2; }
+    .dark .att-select[data-v="L"] { background: #713f12; color: #fef9c3; }
+    .dark .att-select[data-v="E"] { background: #312e81; color: #e0e7ff; }
+</style>
+
+<div class="space-y-6" id="attendance-page">
+    <div class="bg-white dark:bg-slate-800 p-4 rounded-lg shadow-sm border border-gray-200 dark:border-slate-700 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+        <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">Attendance</h1>
+            <p class="text-xs sm:text-sm text-gray-500 dark:text-slate-400">Select a class to record its attendance per meeting.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
+            <div class="relative w-full sm:w-64">
+                <select name="assignment_id" id="class-select" aria-label="Class"
+                        onchange="window.location.href='{{ url_for('faculty_main.attendance') }}?assignment_id='+this.value"
+                        class="block w-full pl-3 pr-10 py-2 text-base border-gray-300 dark:border-slate-600 text-gray-900 dark:text-white sm:text-sm rounded-md shadow-sm bg-gray-50 dark:bg-slate-700">
+                    <option value="">-- Select Class --</option>
+                    {% for c in classes %}
+                    <option value="{{ c.assignment.id }}" {% if selected and c.assignment.id == selected.assignment.id %}selected{% endif %}>{{ label(c) }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if selected %}
+            <a href="{{ url_for('faculty_main.attendance_template', assignment_id=selected.assignment.id) }}"
+               class="px-3 py-2 rounded-md text-sm font-medium border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">Download template</a>
+            <button type="button" onclick="document.getElementById('att-import').classList.add('open')"
+                    class="px-3 py-2 rounded-md text-sm font-medium border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">Import</button>
+            <a href="{{ url_for('faculty_main.attendance_export', assignment_id=selected.assignment.id) }}"
+               class="px-3 py-2 rounded-md text-sm font-medium border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-700 dark:text-slate-200">Export</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200 dark:border-slate-700 text-sm text-gray-700 dark:text-slate-300 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <span><strong>{{ (term.semester ~ ' ' ~ term.year_name) if term else 'No academic term' }}</strong></span>
+        {% if selected %}
+        <span>P = Present · A = Absent · L = Late · E = Excused</span>
+        <span>Attendance % = (Present + Late) ÷ (Present + Absent + Late); excused meetings do not count.</span>
+        {% endif %}
+    </div>
+
+    {% if not has_term %}
+    <div class="p-6 text-center text-gray-500 dark:text-slate-400 bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700">The academic term is not set yet. Ask the administrator to set the school year and semester.</div>
+    {% elif not classes %}
+    <div class="p-6 text-center text-gray-500 dark:text-slate-400 bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700">You have no assigned classes this term.</div>
+    {% elif not selected %}
+    <div class="p-6 text-center text-gray-500 dark:text-slate-400 bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700">Select a class above.</div>
+    {% else %}
+
+    {% if preview %}
+    <div class="bg-white dark:bg-slate-800 p-4 rounded-lg border-2 border-indigo-300 dark:border-indigo-700 space-y-3" id="import-preview">
+        <h2 class="text-lg font-bold text-gray-900 dark:text-white">Import preview — {{ preview.filename }}</h2>
+        <ul class="text-sm text-gray-700 dark:text-slate-300 list-disc pl-5">
+            <li>{{ preview.matched }} of {{ preview.rows }} student row(s) matched this class list.</li>
+            <li>{{ preview.dates|length }} meeting date(s) in the file{% if preview.new_dates %}, {{ preview.new_dates|length }} new: {{ preview.new_dates|join(', ') }}{% endif %}.</li>
+            <li data-preview-counts>{{ preview.added }} mark(s) to add, {{ preview.changed }} to change, {{ preview.same }} already saved. Empty cells change nothing.</li>
+        </ul>
+        {% if preview.errors %}
+        <div class="rounded-md bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 p-3 text-sm text-amber-900 dark:text-amber-200">
+            <p class="font-semibold">{{ preview.errors|length }} problem(s) — these are skipped when you save:</p>
+            <ul class="list-disc pl-5 max-h-48 overflow-y-auto" data-preview-errors>
+                {% for e in preview.errors[:200] %}<li>{{ e }}</li>{% endfor %}
+                {% if preview.errors|length > 200 %}<li>… and {{ preview.errors|length - 200 }} more.</li>{% endif %}
+            </ul>
+        </div>
+        {% endif %}
+        <div class="flex flex-wrap gap-2">
+            {% if preview.entries %}
+            <form method="POST" action="{{ url_for('faculty_main.attendance_import', assignment_id=selected.assignment.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="step" value="confirm">
+                <input type="hidden" name="token" value="{{ token }}">
+                <button type="submit" class="px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">Save imported attendance</button>
+            </form>
+            {% else %}
+            <p class="text-sm text-gray-600 dark:text-slate-400">Nothing in this file can be saved.</p>
+            {% endif %}
+            <a href="{{ url_for('faculty_main.attendance', assignment_id=selected.assignment.id) }}" class="px-4 py-2 rounded-md border border-gray-300 dark:border-slate-600 text-sm">Cancel</a>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="bg-white dark:bg-slate-800 p-4 rounded-lg border border-gray-200 dark:border-slate-700 flex flex-wrap items-end gap-3">
+        <form method="POST" action="{{ url_for('faculty_main.attendance_add_date', assignment_id=selected.assignment.id) }}" class="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="text-sm text-gray-700 dark:text-slate-300">Meeting date
+                <input type="date" name="meeting_date" value="{{ today }}" max="{{ today }}" required
+                       class="block mt-1 rounded-md border border-gray-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white px-2 py-1.5">
+            </label>
+            <button type="submit" class="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">Add meeting</button>
+        </form>
+        <span class="text-sm text-gray-500 dark:text-slate-400">{{ students|length }} student(s) · {{ sessions|length }} meeting(s)</span>
+    </div>
+
+    {% if not students %}
+    <div class="p-6 text-center text-gray-500 dark:text-slate-400 bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700">No students are in this class yet.</div>
+    {% else %}
+    {# delete forms live outside the table form: forms cannot be nested #}
+    {% for s in sessions %}
+    <form method="POST" id="del-{{ s.id }}" action="{{ url_for('faculty_main.attendance_delete_date', assignment_id=selected.assignment.id, session_id=s.id) }}"
+          onsubmit="return confirm('Remove the meeting of {{ s.meeting_date.strftime('%b %d, %Y') }} and all its marks?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    </form>
+    {% endfor %}
+    <form method="POST" action="{{ url_for('faculty_main.attendance_save', assignment_id=selected.assignment.id) }}" id="attendance-form" class="space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="att-wrap bg-white dark:bg-slate-800">
+            <table class="att-table" id="attendance-table">
+                <thead>
+                    <tr>
+                        <th rowspan="2">No.</th>
+                        <th rowspan="2" class="name-col">Student</th>
+                        {% for s in sessions %}
+                        <th data-date="{{ s.meeting_date.isoformat() }}">{{ s.meeting_date.strftime('%b %d') }}<br><span class="text-[11px] font-normal">{{ s.meeting_date.strftime('%a %Y') }}</span></th>
+                        {% endfor %}
+                        <th class="sum" rowspan="2">P</th><th class="sum" rowspan="2">A</th><th class="sum" rowspan="2">L</th><th class="sum" rowspan="2">E</th>
+                        <th class="sum" rowspan="2">Attendance %</th>
+                    </tr>
+                    <tr>
+                        {% for s in sessions %}
+                        <th class="whitespace-nowrap">
+                            <button type="button" onclick="markColumn({{ s.id }}, 'P')" class="text-[11px] text-emerald-700 dark:text-emerald-300 underline" title="Mark every empty cell of this date Present">All P</button>
+                            <button type="submit" form="del-{{ s.id }}" class="text-[11px] text-red-600 dark:text-red-400 ml-1" title="Remove this meeting" aria-label="Remove the meeting of {{ s.meeting_date.isoformat() }}">✕</button>
+                        </th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for st in students %}
+                    {% if students.label_before(st) %}
+                    <tr class="irregular-label"><td colspan="{{ 7 + sessions|length }}"><span>IRREGULAR</span></td></tr>
+                    {% endif %}
+                    {% set row = summary[st.applicant_id] %}
+                    <tr data-student="{{ st.applicant_id }}">
+                        <td>{{ loop.index }}</td>
+                        <td class="name-col">{{ st.name }}<div class="text-[11px] font-normal text-gray-500 dark:text-slate-400">{{ student_code(st) }}</div></td>
+                        {% for s in sessions %}
+                        {% set v = marks.get((s.id, st.applicant_id), '') %}
+                        <td>
+                            <select name="m_{{ s.id }}_{{ st.applicant_id }}" data-session="{{ s.id }}" data-v="{{ v }}" class="att-select"
+                                    aria-label="{{ st.name }}, {{ s.meeting_date.isoformat() }}" onchange="this.dataset.v = this.value">
+                                <option value="" {{ 'selected' if not v }}>–</option>
+                                {% for code, name in statuses.items() %}<option value="{{ code }}" title="{{ name }}" {{ 'selected' if v == code }}>{{ code }}</option>{% endfor %}
+                            </select>
+                        </td>
+                        {% endfor %}
+                        <td class="sum" data-sum="P">{{ row.P }}</td><td class="sum" data-sum="A">{{ row.A }}</td>
+                        <td class="sum" data-sum="L">{{ row.L }}</td><td class="sum" data-sum="E">{{ row.E }}</td>
+                        <td class="sum font-semibold" data-sum="pct">{{ pct_text(row.pct) or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if sessions %}
+        <div class="flex justify-end">
+            <button type="submit" class="px-6 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">Save attendance</button>
+        </div>
+        {% else %}
+        <p class="text-sm text-gray-500 dark:text-slate-400">Add a meeting date to start, or import a filled template.</p>
+        {% endif %}
+    </form>
+    {% endif %}
+
+    <div class="att-modal" id="att-import" role="dialog" aria-modal="true" aria-labelledby="att-import-title">
+        <div class="bg-white dark:bg-slate-800 rounded-xl w-full max-w-md shadow-xl p-5 space-y-4">
+            <h2 id="att-import-title" class="text-lg font-bold text-gray-900 dark:text-white">Import attendance — {{ label(selected) }}</h2>
+            <p class="text-sm text-gray-600 dark:text-slate-400">Upload the template of this class with P, A, L or E in the cells. You will see a preview before anything is saved.</p>
+            <form method="POST" enctype="multipart/form-data" action="{{ url_for('faculty_main.attendance_import', assignment_id=selected.assignment.id) }}" class="space-y-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="step" value="preview">
+                <input type="file" name="file" accept=".xlsx,.xlsm" required class="block w-full text-sm">
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="document.getElementById('att-import').classList.remove('open')" class="px-4 py-2 rounded-md border border-gray-300 dark:border-slate-600 text-sm">Cancel</button>
+                    <button type="submit" class="px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">Preview</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<script>
+function markColumn(sessionId, code) {
+    document.querySelectorAll('select.att-select[data-session="' + sessionId + '"]').forEach(function (sel) {
+        if (!sel.value) { sel.value = code; sel.dataset.v = code; }
+    });
+}
+</script>
+{% endblock %}

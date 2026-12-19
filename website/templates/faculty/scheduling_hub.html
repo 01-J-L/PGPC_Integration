@@ -13,6 +13,7 @@
                 </button>
             </form>
             {% endif %}
+            {% include 'faculty/_clear_all_schedules_button.html' %}
             <a href="{{ url_for('faculty_main.import_faculty_loads') }}" class="bg-indigo-600 text-white font-medium py-2 px-5 rounded-lg text-sm hover:bg-indigo-500 transition-colors flex items-center">
                 <i class="ri-upload-2-line mr-2"></i>Import Loads
             </a>
@@ -105,20 +106,22 @@
         </div>
         <div class="divide-y divide-slate-200/80 dark:divide-white/10">
             {% for faculty in faculty_list %}
-            <div class="p-4 flex justify-between items-center hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
-                <div>
-                    <div class="text-sm font-medium text-slate-800 dark:text-white">{{ faculty.full_name }}</div>
-                    <div class="text-sm text-slate-500 dark:text-slate-400">{{ faculty.email }}</div>
+            <div class="p-4 flex items-center gap-3 hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+                <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-slate-800 dark:text-white truncate">{{ faculty.full_name }}</div>
+                    <div class="text-sm text-slate-500 dark:text-slate-400 truncate">{{ faculty.email }}</div>
                 </div>
-                {% if drafts_by_teacher.get(faculty.id) %}
-                <span class="ml-auto mr-3 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 px-2 py-1 rounded">{{ drafts_by_teacher[faculty.id] }} draft{{ 's' if drafts_by_teacher[faculty.id] != 1 }}</span>
-                {% endif %}
-                <a href="{{ url_for('faculty_main.faculty_profile', user_id=faculty.id) }}" class="mr-2 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium py-2 px-4 rounded-lg text-sm hover:bg-slate-50 dark:hover:bg-white/10 transition-colors">
-                    Profile
-                </a>
-                <a href="{{ url_for('faculty_main.schedule_dispatcher', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 transition-colors">
-                    View Schedule
-                </a>
+                <div class="flex items-center gap-2 shrink-0">
+                    {% if drafts_by_teacher.get(faculty.id) %}
+                    <span class="mr-1 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 px-2 py-1 rounded">{{ drafts_by_teacher[faculty.id] }} draft{{ 's' if drafts_by_teacher[faculty.id] != 1 }}</span>
+                    {% endif %}
+                    <a href="{{ url_for('faculty_main.faculty_profile', user_id=faculty.id) }}" class="border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium py-2 px-4 rounded-lg text-sm hover:bg-slate-50 dark:hover:bg-white/10 transition-colors">
+                        Profile
+                    </a>
+                    <a href="{{ url_for('faculty_main.schedule_dispatcher', faculty_id=faculty.id) }}" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-indigo-500 transition-colors">
+                        View Schedule
+                    </a>
+                </div>
             </div>
             {% else %}
             <div class="p-6 text-center text-slate-500 dark:text-slate-400">

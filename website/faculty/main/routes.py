@@ -621,7 +621,11 @@ def scheduling():
     if school_year and semester:
         for load in _draft_query(school_year, semester).all():
             drafts_by_teacher[load.user_id] += 1
-    return render_template('faculty/scheduling_hub.html', title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, search=search, term_ended=term_ended, term_ended_message=term_ended_message,
+    from website.faculty.main.section_clear_routes import term_classes
+    term_loads = term_classes(school_year, semester, selected_department)
+    clear_counts = {'published': sum(1 for l in term_loads if l.is_published)}
+    clear_counts['drafts'] = len(term_loads) - clear_counts['published']
+    return render_template('faculty/scheduling_hub.html', clear_counts=clear_counts, active_semester=semester, active_school_year=school_year, title='Select Faculty to Schedule', faculty_list=faculty_list, filter_form=filter_form, selected_department=selected_department, search=search, term_ended=term_ended, term_ended_message=term_ended_message,
                            conflicts=_conflict_rows(clashes, semester), drafts_by_teacher=drafts_by_teacher,
                            draft_total=sum(drafts_by_teacher.values()))
 
@@ -850,6 +854,52 @@ def _teacher_grid_edit_options(schedules, semester, school_year):
     return options
 
 
+def schedule_grid_rows(schedules, first='07:00', last='21:00'):
+    """Rows of a week grid (My Schedule, a teacher's View Schedule, Room Schedule).
+
+    Each row runs from one class start to the next start on ANY day, so a class that begins inside another day's
+    longer class still gets its own row (rows used to grow to the longest class starting there and hide the others).
+    A class longer than its row covers the rows below it. Each row is {'display_time', 'start', 'end', 'days'}; a day
+    cell is None (free), 'covered' (left out: the class above spans it) or {'schedule': load, 'rowspan': n}.
+    """
+    today_date = datetime.now().date()
+    at = lambda t: datetime.combine(today_date, t)
+    by_day = defaultdict(list)
+    for s in schedules:
+        by_day[s.day].append(s)
+    starts = sorted({at(s.time_start) for s in schedules})
+    current_time = at(datetime.strptime(first, "%H:%M").time())
+    limit_time = at(datetime.strptime(last, "%H:%M").time())
+    if schedules:
+        limit_time = max(limit_time, max(at(s.time_end) for s in schedules))
+
+    rows = []
+    while current_time < limit_time:
+        row_start = current_time
+        later = [t for t in starts if t > row_start]
+        starting = {day: next((s for s in by_day[day] if at(s.time_start) == row_start), None) for day in DAYS_OF_WEEK}
+        row_end = row_start + timedelta(minutes=30)
+        if not any(starting.values()) and later and (later[0] - row_start).total_seconds() <= 120 * 60:
+            row_end = later[0]                          # a short gap is one row up to the next class
+        longest = max([row_end] + [at(s.time_end) for s in starting.values() if s])
+        row_end = min([longest] + [t for t in later if t < longest])
+        rows.append({'start': row_start, 'end': row_end, 'days': [starting[d] for d in DAYS_OF_WEEK]})
+        current_time = row_end
+
+    for index, row in enumerate(rows):
+        for col, s in enumerate(row['days']):
+            if s is None or s == 'covered':
+                continue
+            span = 1
+            while index + span < len(rows) and rows[index + span]['start'] < at(s.time_end):
+                rows[index + span]['days'][col] = 'covered'
+                span += 1
+            row['days'][col] = {'schedule': s, 'rowspan': span}
+    for row in rows:
+        row['display_time'] = '%s - %s' % (row['start'].strftime('%I:%M').lstrip('0'), row['end'].strftime('%I:%M %p').lstrip('0'))
+    return rows
+
+
 @main.route('/schedule-grid/<int:faculty_id>/sem/<int:semester>', methods=['GET'])
 @login_required
 def schedule_grid(faculty_id, semester):
@@ -867,53 +917,8 @@ def schedule_grid(faculty_id, semester):
                 TeachingLoad.school_year == active_school_year
             ).all()
 
-    schedules_by_day = defaultdict(list)
-    for s in schedules:
-        schedules_by_day[s.day].append({'schedule': s})
-
-    schedule_grid_data = []
+    schedule_grid_data = schedule_grid_rows(schedules, last='17:30')
     today_date = datetime.now().date()
-    current_time = datetime.combine(today_date, datetime.strptime("07:00", "%H:%M").time())
-    limit_time = datetime.combine(today_date, datetime.strptime("17:30", "%H:%M").time())
-    if schedules:
-        max_sched_end = max(s.time_end for s in schedules)
-        max_sched_end_dt = datetime.combine(today_date, max_sched_end)
-        if max_sched_end_dt > limit_time: limit_time = max_sched_end_dt
-
-    while current_time < limit_time:
-        row_start = current_time
-        next_hard_stop = None
-        has_class_starting_now = False
-        for day in DAYS_OF_WEEK:
-            for item in schedules_by_day[day]:
-                s_start = datetime.combine(today_date, item['schedule'].time_start)
-                if s_start == row_start: has_class_starting_now = True
-                elif s_start > row_start:
-                    if next_hard_stop is None or s_start < next_hard_stop: next_hard_stop = s_start
-        row_end = row_start + timedelta(minutes=30)
-        if not has_class_starting_now and next_hard_stop:
-            gap_minutes = (next_hard_stop - row_start).total_seconds() / 60
-            if gap_minutes <= 120: row_end = next_hard_stop
-
-        row_days = []
-        max_end_found = row_end
-        for day in DAYS_OF_WEEK:
-            found = None
-            for item in schedules_by_day[day]:
-                sched_start = datetime.combine(today_date, item['schedule'].time_start)
-                sched_end = datetime.combine(today_date, item['schedule'].time_end)
-                if sched_start == row_start:
-                    found = item
-                    if sched_end > max_end_found: max_end_found = sched_end
-                    break
-            row_days.append(found)
-        row_end = max_end_found
-
-        schedule_grid_data.append({
-            'display_time': f"{row_start.strftime('%I:%M').lstrip('0')} - {row_end.strftime('%I:%M %p').lstrip('0')}",
-            'days': row_days
-        })
-        current_time = row_end
 
     edit_options = _teacher_grid_edit_options(schedules, semester, active_school_year) if active_school_year else {}
     time_options = []
@@ -1473,61 +1478,7 @@ def my_schedule():
 
     # --- 2. Waterfall Grid (For Screen Display) ---
     def generate_waterfall_grid(schedules):
-        schedules_by_day = defaultdict(list)
-        for s in schedules: schedules_by_day[s.day].append({'schedule': s})
-
-        grid_data = []
-        today_date = datetime.now().date()
-        current_time = datetime.combine(today_date, datetime.strptime("07:00", "%H:%M").time())
-        limit_time = datetime.combine(today_date, datetime.strptime("21:00", "%H:%M").time())
-        
-        if schedules:
-            max_end = max(s.time_end for s in schedules)
-            max_end_dt = datetime.combine(today_date, max_end)
-            if max_end_dt > limit_time: limit_time = max_end_dt
-
-        while current_time < limit_time:
-            row_start = current_time
-            next_hard_stop = None
-            has_class_starting_now = False
-            
-            for day in DAYS_OF_WEEK:
-                for item in schedules_by_day[day]:
-                    s_start = datetime.combine(today_date, item['schedule'].time_start)
-                    if s_start == row_start: has_class_starting_now = True
-                    elif s_start > row_start: 
-                        if next_hard_stop is None or s_start < next_hard_stop: next_hard_stop = s_start
-
-            row_end = row_start + timedelta(minutes=30)
-            if not has_class_starting_now and next_hard_stop:
-                gap_minutes = (next_hard_stop - row_start).total_seconds() / 60
-                if gap_minutes <= 120: row_end = next_hard_stop
-
-            row_days = []
-            max_end_found = row_end
-            
-            for day in DAYS_OF_WEEK:
-                found = None
-                for item in schedules_by_day[day]:
-                    sched_start = datetime.combine(today_date, item['schedule'].time_start)
-                    sched_end = datetime.combine(today_date, item['schedule'].time_end)
-                    if sched_start == row_start:
-                        found = item
-                        if sched_end > max_end_found: max_end_found = sched_end
-                        break
-                row_days.append(found)
-            
-            row_end = max_end_found
-            start_str = row_start.strftime('%I:%M').lstrip('0')
-            end_str = row_end.strftime('%I:%M %p').lstrip('0')
-
-            grid_data.append({
-                'display_time': f"{start_str} - {end_str}",
-                'days': row_days
-            })
-            current_time = row_end
-            
-        return grid_data
+        return schedule_grid_rows(schedules)
 
     # --- 3. Compact Grid (For Printing) ---
     def generate_compact_print_grid(schedules):
@@ -2936,69 +2887,7 @@ def room_schedule(room_id):
 
     # --- 3. DYNAMIC WATERFALL GRID LOGIC ---
     # Map schedules to days
-    schedules_by_day = defaultdict(list)
-    for s in room_schedules:
-        schedules_by_day[s.day].append(s)
-
-    schedule_grid_data = []
-    today_date = datetime.now().date()
-    
-    # Standard Range: 7:00 AM to 9:00 PM
-    current_time = datetime.combine(today_date, datetime.strptime("07:00", "%H:%M").time())
-    limit_time = datetime.combine(today_date, datetime.strptime("21:00", "%H:%M").time())
-    
-    # Extend if late classes exist
-    if room_schedules:
-        max_end = max(s.time_end for s in room_schedules)
-        max_end_dt = datetime.combine(today_date, max_end)
-        if max_end_dt > limit_time: limit_time = max_end_dt
-
-    while current_time < limit_time:
-        row_start = current_time
-        
-        # Look Ahead Logic
-        next_hard_stop = None
-        has_class_starting_now = False
-        
-        for day in DAYS_OF_WEEK:
-            for sched in schedules_by_day[day]:
-                s_start = datetime.combine(today_date, sched.time_start)
-                if s_start == row_start: has_class_starting_now = True
-                elif s_start > row_start: 
-                    if next_hard_stop is None or s_start < next_hard_stop: next_hard_stop = s_start
-
-        row_end = row_start + timedelta(minutes=30)
-        
-        if not has_class_starting_now and next_hard_stop:
-            gap_minutes = (next_hard_stop - row_start).total_seconds() / 60
-            if gap_minutes <= 120: row_end = next_hard_stop
-
-        # Fill Row
-        row_days = []
-        max_end_found = row_end
-        
-        for day in DAYS_OF_WEEK:
-            found_sched = None
-            for sched in schedules_by_day[day]:
-                s_start = datetime.combine(today_date, sched.time_start)
-                s_end = datetime.combine(today_date, sched.time_end)
-                
-                if s_start == row_start:
-                    found_sched = sched
-                    if s_end > max_end_found: max_end_found = s_end
-                    break
-            row_days.append(found_sched)
-        
-        row_end = max_end_found
-        start_str = row_start.strftime('%I:%M').lstrip('0')
-        end_str = row_end.strftime('%I:%M %p').lstrip('0')
-
-        schedule_grid_data.append({
-            'display_time': f"{start_str} - {end_str}",
-            'days': row_days
-        })
-        
-        current_time = row_end
+    schedule_grid_data = schedule_grid_rows(room_schedules)
 
     return render_template('faculty/room_schedule.html', 
                            title='Room Utilization', 
@@ -4042,3 +3931,5 @@ from website.faculty.main import auto_schedule_routes  # noqa: E402,F401
 # Clear section: delete all classes of a section's term at once (the one-by-one delete above is unchanged)
 from website.faculty.main import section_clear_routes  # noqa: E402,F401
 from website.faculty.main import availability_routes  # noqa: E402,F401
+# Class attendance of a teacher's own classes (same blueprint)
+from website.faculty.main import attendance_routes  # noqa: E402,F401

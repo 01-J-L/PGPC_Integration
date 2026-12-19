@@ -1,0 +1,58 @@
+{#- "Clear all schedules" of the scheduling page: delete every class of the active term in the user's scope (and the
+    department filter) at once (website/faculty/main/section_clear_routes.py, clear_all_schedules). -#}
+{%- set ca_drafts = clear_counts.drafts if clear_counts else 0 -%}
+{%- set ca_published = clear_counts.published if clear_counts else 0 -%}
+{%- set ca_total = ca_drafts + ca_published -%}
+{%- if ca_total > 0 %}
+<div x-data="{ open: false, scope: '{{ 'drafts' if ca_drafts else 'all' }}', sure: false }">
+    <button type="button" @click="open = true; sure = false" {% if term_ended %}disabled title="Scheduling is locked until the academic term is updated."{% endif %}
+            class="border border-red-300 dark:border-red-700 text-red-600 dark:text-red-300 bg-white dark:bg-transparent font-medium py-2 px-5 rounded-lg text-sm flex items-center hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+        <i class="ri-delete-bin-6-line mr-2"></i>Clear all schedules
+    </button>
+    <template x-teleport="body">
+        <div x-show="open" @keydown.escape.window="open = false" x-transition style="display: none;"
+             class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black bg-opacity-50">
+            <div @click.away="open = false" class="bg-white dark:bg-slate-800 rounded-lg shadow-xl w-full max-w-lg">
+                <form method="POST" action="{{ url_for('faculty_main.clear_all_schedules') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="department" value="{{ selected_department }}">
+                    <div class="p-4 border-b dark:border-gray-700 flex justify-between items-center">
+                        <h2 class="text-lg font-semibold text-gray-800 dark:text-white flex items-center">
+                            <i class="ri-delete-bin-6-line mr-2 text-red-500"></i>Clear all assigned schedules
+                        </h2>
+                        <button type="button" @click="open = false" class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white text-2xl">&times;</button>
+                    </div>
+                    <div class="p-5 space-y-4 text-sm text-gray-700 dark:text-slate-300">
+                        <p>Delete every class of {{ active_semester|semester_name }}{% if active_school_year %}, A.Y. {{ active_school_year }}{% endif %}
+                            {%- if selected_department %} in {{ selected_department }}{% else %} in every section you can schedule{% endif %}, all at once.</p>
+                        <div class="space-y-2">
+                            <label class="flex items-start gap-2 p-3 rounded-md border cursor-pointer"
+                                   :class="scope === 'drafts' ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 dark:border-indigo-600' : 'border-gray-300 dark:border-gray-600'"
+                                   {% if not ca_drafts %}style="opacity: .5; pointer-events: none;"{% endif %}>
+                                <input type="radio" name="scope" value="drafts" x-model="scope" class="mt-0.5 text-indigo-600" {% if not ca_drafts %}disabled{% endif %}>
+                                <span><span class="font-semibold">Only the drafts</span> ({{ ca_drafts }} class{{ 'es' if ca_drafts != 1 }})<br>
+                                    <span class="text-xs text-gray-500 dark:text-gray-400">Classes not sent to faculty yet. Teachers are not told anything.</span></span>
+                            </label>
+                            <label class="flex items-start gap-2 p-3 rounded-md border cursor-pointer"
+                                   :class="scope === 'all' ? 'border-red-400 bg-red-50 dark:bg-red-900/30 dark:border-red-600' : 'border-gray-300 dark:border-gray-600'">
+                                <input type="radio" name="scope" value="all" x-model="scope" class="mt-0.5 text-red-600">
+                                <span><span class="font-semibold">Every class</span> ({{ ca_total }} class{{ 'es' if ca_total != 1 }}{% if ca_published %}, {{ ca_published }} already sent to faculty{% endif %})<br>
+                                    <span class="text-xs text-gray-500 dark:text-gray-400">{% if ca_published %}Their teachers are told the classes were removed, as when you delete one by hand.{% else %}All of them are drafts.{% endif %}</span></span>
+                            </label>
+                        </div>
+                        <label class="flex items-start gap-2">
+                            <input type="checkbox" name="confirm" value="yes" x-model="sure" class="mt-0.5 rounded text-red-600">
+                            <span>I understand the deleted classes cannot be brought back.</span>
+                        </label>
+                    </div>
+                    <div class="px-5 py-3 bg-gray-50 dark:bg-slate-800 border-t dark:border-gray-700 flex justify-end gap-2 rounded-b-lg">
+                        <button type="button" @click="open = false" class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-slate-700">Cancel</button>
+                        <button type="submit" :disabled="!sure" class="bg-red-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                x-text="scope === 'drafts' ? 'Delete {{ ca_drafts }} draft{{ 's' if ca_drafts != 1 }}' : 'Delete {{ ca_total }} class{{ 'es' if ca_total != 1 }}'"></button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </template>
+</div>
+{%- endif %}

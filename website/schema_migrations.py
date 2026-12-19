@@ -880,6 +880,15 @@ MIGRATIONS = [
         'rollback_guard': "SELECT COUNT(*) FROM faculty_availability",
         'rollback': ["DROP TABLE IF EXISTS `faculty_availability`"],
     },
+    {
+        'id': '0050_class_attendance',
+        'description': ("Class attendance: attendance_sessions (a meeting date of a teacher's class in a term) and attendance_marks "
+                        "(Present, Absent, Late or Excused of each student at a meeting). New tables only; grades and the "
+                        "schedule are not changed."),
+        'build': _create_model_tables(['attendance_sessions', 'attendance_marks']),
+        'rollback_guard': "SELECT COUNT(*) FROM attendance_marks",
+        'rollback': ["DROP TABLE IF EXISTS `attendance_marks`", "DROP TABLE IF EXISTS `attendance_sessions`"],
+    },
 ]
 
 _LEDGER_DDL = """

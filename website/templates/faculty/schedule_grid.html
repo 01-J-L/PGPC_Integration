@@ -58,8 +58,8 @@
                         <td class="px-2 py-2 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white align-top h-28 flex items-center justify-between">
                               <span>{{ row.display_time }}</span>
                         </td>
-                        {% for item in row.days %}
-                        <td class="p-1 align-top text-center relative group h-28">
+                        {% for item in row.days %}{% if item != 'covered' %}
+                        <td class="p-1 align-top text-center relative group h-28"{% if item and item.rowspan > 1 %} rowspan="{{ item.rowspan }}"{% endif %}>
                             {% if item %}
                                 {% set s = item.schedule %}
                                 {% set editable = edit_options.get((s.section or '').strip()) and not term_ended %}
@@ -83,7 +83,7 @@
                                 </{{ 'button' if editable else 'div' }}>
                             {% endif %}
                         </td>
-                        {% endfor %}
+                        {% endif %}{% endfor %}
                     </tr>
                     {% endfor %}
                 </tbody>

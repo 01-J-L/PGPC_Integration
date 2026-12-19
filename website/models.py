@@ -2780,3 +2780,34 @@ class SubmissionFormulaOverride(db.Model):
     override_id = db.Column(db.Integer, db.ForeignKey('grading_formula_overrides.id', ondelete='RESTRICT'), nullable=False)
 
     __table_args__ = (_INNODB,)
+
+
+class AttendanceSession(db.Model):
+    """One meeting of a class on a date (2026-12, migration 0050): a column of the Attendance page. The class is the
+    FacultyAssignment Grade Management uses (teacher, subject, section); the term is school_year + semester (1, 2, 3)."""
+    __tablename__ = 'attendance_sessions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    faculty_assignment_id = db.Column(db.Integer, db.ForeignKey('faculty_assignments.id', ondelete='CASCADE'), nullable=False)
+    school_year = db.Column(db.String(20), nullable=False)
+    semester = db.Column(db.Integer, nullable=False)
+    meeting_date = db.Column(db.Date, nullable=False)
+    created_by = db.Column(db.String(150))
+    created_at = db.Column(db.DateTime)
+
+    __table_args__ = (db.UniqueConstraint('faculty_assignment_id', 'school_year', 'semester', 'meeting_date',
+                                          name='uq_attendance_sessions_class_date'), _INNODB)
+
+
+class AttendanceMark(db.Model):
+    """A student's attendance at one meeting: P(resent), A(bsent), L(ate) or E(xcused). No row = not recorded."""
+    __tablename__ = 'attendance_marks'
+
+    session_id = db.Column(db.Integer, db.ForeignKey('attendance_sessions.id', ondelete='CASCADE'), primary_key=True, autoincrement=False)
+    student_id = db.Column(db.Integer, db.ForeignKey('applicants.applicant_id', ondelete='CASCADE'), primary_key=True,
+                           autoincrement=False, index=True)
+    status = db.Column(db.String(1), nullable=False)
+    updated_by = db.Column(db.String(150))
+    updated_at = db.Column(db.DateTime)
+
+    __table_args__ = (_INNODB,)

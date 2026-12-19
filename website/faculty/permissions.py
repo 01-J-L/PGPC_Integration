@@ -54,6 +54,7 @@ CAN = {
     'records.view': MANAGER_ROLES,                 # grade records and submission status, + program scope
     'grades.encode': TEACHING_ROLES,               # own classes only; never the admin
     'grades.admin_edit': ADMIN_ROLES,              # correct a record from Student Records: reason and history (2026-12-I)
+    'attendance.own': TEACHING_ROLES,              # attendance of the own classes only (like grades.encode)
 }
 
 _BY_CAPABILITY = {
@@ -76,7 +77,7 @@ _BY_CAPABILITY = {
                         'grading_remove_faculty_load', 'grading_admin_add_irregular_student',
                         'import_faculty_loads', 'export_faculty_loads', 'export_faculty_loads_page',
                         'auto_schedule_setup', 'auto_schedule_preview', 'auto_schedule_apply',
-                        'auto_schedule_undo', 'clear_section_schedule', 'save_scheduling_drafts',
+                        'auto_schedule_undo', 'clear_section_schedule', 'clear_all_schedules', 'save_scheduling_drafts',
                         'faculty_availability', 'save_faculty_availability'),
     'rooms.manage': ('delete_room',),
     'programs.view': ('manage_programs', 'view_program_curriculum', 'grading_manage_programs', 'grading_add_program',
@@ -96,6 +97,8 @@ _BY_CAPABILITY = {
     'grades.encode': ('grading_faculty_dashboard', 'grading_manage_classes', 'grading_remove_assignment',
                       'grading_grade_management', 'grading_export_grades', 'grading_grades_template',
                       'grading_import_grades', 'grading_print_faculty_report', 'grading_submit_class'),
+    'attendance.own': ('attendance', 'attendance_add_date', 'attendance_delete_date', 'attendance_save',
+                       'attendance_template', 'attendance_export', 'attendance_import'),
 }
 ENDPOINTS = {e: cap for cap, names in _BY_CAPABILITY.items() for e in names}
 PUBLIC_ENDPOINTS = ('grading_logout',)

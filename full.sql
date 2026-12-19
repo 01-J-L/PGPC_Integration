@@ -2296,6 +2296,32 @@ CREATE TABLE IF NOT EXISTS `auto_schedule_run_loads` (
   CONSTRAINT `auto_schedule_run_loads_ibfk_2` FOREIGN KEY (`teaching_load_id`) REFERENCES `teaching_loads` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Class attendance (0050): the meeting dates of a class in a term and each student's mark (P / A / L / E)
+CREATE TABLE IF NOT EXISTS `attendance_sessions` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `faculty_assignment_id` int NOT NULL,
+  `school_year` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `semester` int NOT NULL,
+  `meeting_date` date NOT NULL,
+  `created_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_attendance_sessions_class_date` (`faculty_assignment_id`,`school_year`,`semester`,`meeting_date`),
+  CONSTRAINT `attendance_sessions_ibfk_1` FOREIGN KEY (`faculty_assignment_id`) REFERENCES `faculty_assignments` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `attendance_marks` (
+  `session_id` int NOT NULL,
+  `student_id` int NOT NULL,
+  `status` varchar(1) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `updated_by` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`session_id`,`student_id`),
+  KEY `ix_attendance_marks_student_id` (`student_id`),
+  CONSTRAINT `attendance_marks_ibfk_1` FOREIGN KEY (`session_id`) REFERENCES `attendance_sessions` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `attendance_marks_ibfk_2` FOREIGN KEY (`student_id`) REFERENCES `applicants` (`applicant_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------
 --  Schema migration ledger (website/schema_migrations.py).
 --  A database built from THIS file already contains every change below, so
@@ -2352,7 +2378,8 @@ INSERT IGNORE INTO schema_migrations (id, description, applied_at) VALUES
   ('0044_lab_grading', 'built into full.sql', NOW()),
   ('0045_grade_extra_scores', 'built into full.sql', NOW()),
   ('0046_auto_schedule_fixed_days', 'built into full.sql', NOW()),
-  ('0047_auto_schedule_runs', 'built into full.sql', NOW());
+  ('0047_auto_schedule_runs', 'built into full.sql', NOW()),
+  ('0050_class_attendance', 'built into full.sql', NOW());
 
 SET FOREIGN_KEY_CHECKS = 1;
 

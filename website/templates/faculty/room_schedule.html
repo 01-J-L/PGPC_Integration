@@ -64,9 +64,9 @@
                         </td>
                         
                         <!-- Days Columns -->
-                        {% for sched in row.days %}
-                        <td class="p-1 align-top text-center h-24">
-                            {% if sched %}
+                        {% for cell in row.days %}{% if cell != 'covered' %}
+                        <td class="p-1 align-top text-center h-24"{% if cell and cell.rowspan > 1 %} rowspan="{{ cell.rowspan }}"{% endif %}>
+                            {% if cell %}{% set sched = cell.schedule %}
                                 <div class="p-2 rounded-lg text-left bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 h-full w-full flex flex-col justify-between">
                                     <div>
                                         <p class="font-bold text-indigo-600 dark:text-indigo-300 text-xs break-words">{{ sched.section }}</p>
@@ -89,7 +89,7 @@
                                 </div>
                             {% endif %}
                         </td>
-                        {% endfor %}
+                        {% endif %}{% endfor %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -126,20 +126,20 @@
             {% for row in schedule_grid %}
                 <!-- Only print row if it has data -->
                 {% set ns = namespace(has_data=false) %}
-                {% for sched in row.days %}{% if sched %}{% set ns.has_data = true %}{% endif %}{% endfor %}
+                {% for cell in row.days %}{% if cell %}{% set ns.has_data = true %}{% endif %}{% endfor %}
                 
                 {% if ns.has_data %}
                 <tr>
                     <td style="font-weight: bold;">{{ row.display_time }}</td>
-                    {% for sched in row.days %}
-                    <td style="vertical-align: middle; padding: 4px;">
-                        {% if sched %}
+                    {% for cell in row.days %}{% if cell != 'covered' %}
+                    <td style="vertical-align: middle; padding: 4px;"{% if cell and cell.rowspan > 1 %} rowspan="{{ cell.rowspan }}"{% endif %}>
+                        {% if cell %}{% set sched = cell.schedule %}
                             <strong>{{ sched.section }}</strong><br>
                             <span style="font-size: 8pt;">{{ sched.course_code }}</span><br>
                             <span style="font-style: italic; font-size: 7pt;">{{ sched.teacher.full_name }}</span>
                         {% endif %}
                     </td>
-                    {% endfor %}
+                    {% endif %}{% endfor %}
                 </tr>
                 {% else %}
                 <!-- Condensed Gap Row -->
