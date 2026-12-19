@@ -2801,7 +2801,9 @@ def delete_room(room_id):
     return redirect(url_for('faculty_main.manage_rooms'))
 
 
-@main.route('/reset-slots')
+# Pentest 2026-12-19 (N-3): it deletes every time slot, so it is POST only (CSRF-protected);
+# a link or an <img> can no longer trigger it.
+@main.route('/reset-slots', methods=['POST'])
 @login_required
 def reset_time_slots():
     
@@ -3246,13 +3248,20 @@ def reset_user_password(user_id):
     return redirect(url_for('faculty_main.faculty_profile', user_id=user_id))
 
 
+def _sign_in_url():
+    try:
+        return public_url('faculty_auth.login')
+    except RuntimeError:                           # N-2: no SITE_URL, public host: send without the link
+        return None
+
+
 @main.route('/user/<int:user_id>/email-new-password', methods=['POST'])
 @login_required
 def email_new_password(user_id):
     """Administrator / dean: reset to a new password that is e-mailed to the teacher (nobody else sees it)."""
     try:
         u = accounts.email_new_password(accounts.actor_from(current_user), user_id, request.form.get('reason'),
-                                        sign_in_url=public_url('faculty_auth.login'))
+                                        sign_in_url=_sign_in_url())
         db.session.commit()
         flash('A new password was sent to %s (%s). Their old password no longer works.' % (u.full_name, u.email), 'success')
     except accounts.AccountError as e:

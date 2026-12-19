@@ -1354,6 +1354,12 @@ class User(UserMixin, db.Model):
             return True
         return False
 
+    def get_id(self):
+        # Security review 2026-12-18 (L-2): the id Flask-Login keeps in the session and in the
+        # 14-day "remember me" cookie carries a password fingerprint, so changing or resetting
+        # the password signs out every copy of an old cookie.
+        return '%s:%s' % (self.id, self._password_fingerprint())
+
     def _password_fingerprint(self):
         # Changes whenever the password changes, so a reset link works only once.
         return hashlib.sha256((self.password_hash or '').encode('utf-8')).hexdigest()[:16]
@@ -1382,7 +1388,17 @@ class User(UserMixin, db.Model):
 def load_user(user_id):
     # Single identity table: no more "users first, then system_users" fallback,
     # which used to resolve system_users.id=1 to users.id=1 (the wrong person).
-    user = User.query.get(int(user_id))
+    # Security review 2026-12-18 (L-2): "<id>:<password fingerprint>". A bare "<id>" can only come from
+    # a session issued before this change (at most 12 h old): remember-me cookies of that time are
+    # no longer read at all, because the cookie was renamed (security.REMEMBER_COOKIE_NAME).
+    raw = str(user_id or '')
+    uid, _, fingerprint = raw.partition(':')
+    try:
+        user = User.query.get(int(uid))
+    except (TypeError, ValueError):
+        return None
+    if user is not None and fingerprint and not hmac.compare_digest(fingerprint, user._password_fingerprint()):
+        return None          # the password changed since this session / cookie was issued
     # Round 4: an account that is not (or no longer) approved is signed out on its next request
     if user is not None and not user.may_sign_in:
         return None

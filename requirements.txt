@@ -20,7 +20,8 @@ pandas==2.3.3
 numpy==2.3.5; python_version >= "3.11"
 numpy==2.2.6; python_version < "3.11"
 openpyxl==3.1.5
-Pillow==11.3.0                  # openpyxl keeps the logos of the school grading sheets only with Pillow (11.3.0 = first release with Python 3.14 wheels)
+Pillow==13.0.0; python_version >= "3.11"   # security review 2026-12-18: 76 advisories fixed in 13.0 (needs Python 3.11+)
+Pillow==11.3.0; python_version < "3.11"    # Python 3.10 servers: no patched release; Pillow only opens the bundled logo files
 python-docx==1.2.0
 python-dateutil==2.9.0.post0
 pytz==2025.2

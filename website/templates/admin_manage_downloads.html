@@ -133,7 +133,7 @@
                             </div>
 
                             <div class="flex items-center gap-2 pl-2">
-                                <a href="{{ url_for('static', filename='uploads/downloads/' + file.filename) }}" target="_blank" class="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View">
+                                <a href="{{ url_for('views.student_download_file', file_id=file.id, view=1) }}" target="_blank" rel="noopener" class="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View">
                                     <i class="ri-eye-line text-lg"></i>
                                 </a>
                                 

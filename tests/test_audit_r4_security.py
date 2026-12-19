@@ -98,7 +98,8 @@ def test_r4_02_faculty_login_drops_an_admission_session(client, dbx):
     login_as(client, 'cashier')
     client.post('/teachers-load/login', data={'email': f['email'], 'password': f['password']})
     s = _session(client)
-    assert 'user_role' not in s and s.get('_user_id') == str(f['id'])
+    # security review 2026-12-18 (L-2): the stored id is "<id>:<password fingerprint>"
+    assert 'user_role' not in s and str(s.get('_user_id')).split(':')[0] == str(f['id'])
 
 
 # ---------------------------------------------------------------------------

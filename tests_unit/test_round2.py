@@ -241,7 +241,9 @@ def test_apply_without_resolution_changes_nothing():
 def test_password_rule():
     assert RULE_TEXT == 'Password must contain at least 8 characters.'
     assert password_error('1234567') == RULE_TEXT and password_error(None) == RULE_TEXT
-    assert password_error('12345678') is None
+    assert password_error('Kxv81234') is None
+    # security review 2026-12-18 (L-7): digit-only passwords are refused
+    assert password_error('12345678') is not None
     assert password_error(' ' * 8)
 
 

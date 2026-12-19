@@ -31,6 +31,10 @@ IP_LIMIT, IP_WINDOW, IP_LOCK = 30, 15 * 60, 15 * 60                # per client 
 OTP_LIMIT, OTP_WINDOW = 5, 10 * 60                                 # wrong codes per issued OTP
 SEND_LIMIT, SEND_WINDOW, SEND_LOCK = 5, 60 * 60, 60 * 60           # OTP / reset e-mails per address
 SEND_COOLDOWN = 60                                                 # seconds between two e-mails to one address
+LOOKUP_LIMIT, LOOKUP_WINDOW, LOOKUP_LOCK = 120, 15 * 60, 15 * 60   # student-number checks per client address
+                                                                   # (a computer lab shares one address)
+CONTACT_LIMIT, CONTACT_WINDOW = 5, 60 * 60                         # contact-form messages per client address
+CONTACT_ALL_LIMIT, CONTACT_ALL_WINDOW = 50, 24 * 60 * 60           # contact-form messages per day, all visitors
 
 LOCKED_MESSAGE = 'Too many attempts. Please wait 15 minutes and try again.'
 SEND_LOCKED_MESSAGE = 'Too many requests for this address. Please wait an hour and try again.'
@@ -200,6 +204,22 @@ def login_succeeded(kind, identifier):
     Throttle.reset(throttle_key('login-cool-' + kind, identifier))
 
 
+def contact_allowed():
+    """Pentest 2026-12-19 (N-1): the public contact form e-mails the admin, so it is limited
+    per client address (when the real address is known, see ip_limit_applies) and overall,
+    which protects the mail quota that OTP and reset e-mails depend on."""
+    limits = []
+    if ip_limit_applies():
+        limits.append((throttle_key('contact-ip', client_ip()), CONTACT_LIMIT, CONTACT_WINDOW))
+    limits.append(('contact-all', CONTACT_ALL_LIMIT, CONTACT_ALL_WINDOW))
+    if any(Throttle.is_locked(key) for key, _, _ in limits):
+        return False
+    for key, limit, window in limits:
+        if Throttle.hit(key, limit + 1, window, window) > limit:
+            return False
+    return True
+
+
 def send_wait(kind, address):
     """Seconds until another OTP / reset e-mail may be sent to this address (0 = now)."""
     return max(Throttle.remaining(throttle_key('send-' + kind, address)),
@@ -249,6 +269,8 @@ def start_authenticated_session():
 # app wiring
 # ---------------------------------------------------------------------------
 
+REMEMBER_COOKIE_NAME = 'pgpc_remember'
+
 CSP = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
 PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
 
@@ -265,11 +287,15 @@ def init_app(app):
     app.config['REMEMBER_COOKIE_HTTPONLY'] = True
     app.config['REMEMBER_COOKIE_SAMESITE'] = 'Lax'
     app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=14)
+    # Security review 2026-12-18 (L-2): a new name, so every remember-me cookie issued before the
+    # password-bound ids is ignored (Flask-Login's cookie has no expiry of its own on the server).
+    app.config['REMEMBER_COOKIE_NAME'] = REMEMBER_COOKIE_NAME
 
     hops = int(os.getenv('TRUST_PROXY_HOPS', '0') or 0)
     if hops > 0:
         from werkzeug.middleware.proxy_fix import ProxyFix
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
+        # Pentest 2026-12-19 (N-2): X-Forwarded-Host is not trusted (nginx passes Host itself).
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=0)
 
     @app.after_request
     def _security_headers(resp):
@@ -299,5 +325,8 @@ def _check_production_config(app):
     if (app.config.get('PREFERRED_URL_SCHEME') == 'https' or production) and not app.config.get('SESSION_COOKIE_SECURE'):
         print('[WARN] The site is configured for https but SESSION_COOKIE_SECURE is off; '
               'set SESSION_COOKIE_SECURE=True in .env once HTTPS works.')
+    if production and not (app.config.get('SITE_URL') or app.config.get('SERVER_NAME')):
+        print('[WARN] SITE_URL is not set: e-mails will not contain links (reset, verification). '
+              'Set SITE_URL=https://<your domain> in .env.')
     if production and os.getenv('ADMIN_INITIAL_PASSWORD'):
         print('[WARN] ADMIN_INITIAL_PASSWORD is still set. Remove it from .env once the first admin exists.')

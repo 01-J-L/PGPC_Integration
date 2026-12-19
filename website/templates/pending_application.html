@@ -273,18 +273,18 @@ tailwind.config = {
                                 {% endif %}
                                 <div class="bg-gray-50 rounded-lg p-4 text-sm text-gray-700 border border-gray-200 leading-relaxed mb-6">
                                     <p class="font-bold text-gray-900 mb-2">Message:</p>
-                                    {% if status == 'Pending' %}{{ global_content.status_msg_pending | safe }}
-                                    {% elif status == 'In Review' %}{{ global_content.status_msg_review | safe }}
-                                    {% elif status == 'Approved' %}{{ global_content.status_msg_approved | safe }}
-                                    {% elif status == 'Scheduled' %}{{ global_content.status_msg_scheduled | safe }}
-                                    {% elif status == 'Rejected' %}{{ global_content.status_msg_rejected | safe }}
-                                    {% elif status == 'Passed' %}{{ global_content.status_msg_passed | safe }}
-                                    {% elif status == 'Failed' %}{{ global_content.status_msg_failed | safe }}
-                                    {% elif status == 'Enrolling' %}{{ global_content.status_msg_enrolling | safe }}
-                                    {% elif status == 'Enrolled' %}{{ global_content.status_msg_enrolled | safe }}
-                                    {% elif status == 'Dropped' %}{{ global_content.status_msg_dropped | safe }}
-                                    {% elif status == 'Not Enrolled' %}{{ global_content.status_msg_not_enrolled | safe }}
-                                    {% elif status == 'Eligible for Enrollment' %}{{ global_content.status_msg_enrolling | safe }}
+                                    {% if status == 'Pending' %}{{ global_content.status_msg_pending | clean_html }}
+                                    {% elif status == 'In Review' %}{{ global_content.status_msg_review | clean_html }}
+                                    {% elif status == 'Approved' %}{{ global_content.status_msg_approved | clean_html }}
+                                    {% elif status == 'Scheduled' %}{{ global_content.status_msg_scheduled | clean_html }}
+                                    {% elif status == 'Rejected' %}{{ global_content.status_msg_rejected | clean_html }}
+                                    {% elif status == 'Passed' %}{{ global_content.status_msg_passed | clean_html }}
+                                    {% elif status == 'Failed' %}{{ global_content.status_msg_failed | clean_html }}
+                                    {% elif status == 'Enrolling' %}{{ global_content.status_msg_enrolling | clean_html }}
+                                    {% elif status == 'Enrolled' %}{{ global_content.status_msg_enrolled | clean_html }}
+                                    {% elif status == 'Dropped' %}{{ global_content.status_msg_dropped | clean_html }}
+                                    {% elif status == 'Not Enrolled' %}{{ global_content.status_msg_not_enrolled | clean_html }}
+                                    {% elif status == 'Eligible for Enrollment' %}{{ global_content.status_msg_enrolling | clean_html }}
                                     {% else %}Please check your email or contact the registrar.{% endif %}
                                 </div>
 

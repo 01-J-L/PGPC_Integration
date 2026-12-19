@@ -15,6 +15,10 @@ from sqlalchemy import text
 
 # key -> (default, label shown on the settings page)
 FLAGS = {
+    # Security review 2026-12-18 (H-4): OFF. The old student "change my section" POST has no page
+    # and bypasses the registrar's section tools; switch on only if the college wants it back.
+    'student_self_section_change': ('0', 'Security: an enrolled student may move themselves to another section '
+                                         '(old endpoint without a page)'),
     'cr1_program_max_units': ('1', "CR-1: a program's Max Units is used for new registration forms "
                                    "(override -> program -> term -> 26)"),
     'cr1_regform_max_units_override': ('1', 'CR-1: the Registrar can override Max Units on one registration form'),

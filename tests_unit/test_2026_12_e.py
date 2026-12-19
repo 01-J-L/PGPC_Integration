@@ -25,7 +25,8 @@ def flags_on(monkeypatch):
 def test_flags_default_on_when_the_database_cannot_be_read(app):
     from website import feature_flags as ff
     with app.app_context():
-        off = {'h1_student_edit_extended', 'h6_grade_submission', 'h7_automatic_term'}      # 2026-12-H, decision D9
+        off = {'h1_student_edit_extended', 'h6_grade_submission', 'h7_automatic_term',      # 2026-12-H, decision D9
+               'student_self_section_change'}                                           # security review 2026-12-18 (H-4)
         assert {k for k in ff.FLAGS if not ff.enabled(k)} == off
         assert ff.enabled_many(*ff.FLAGS) == {k: k not in off for k in ff.FLAGS}
         assert ff.setting('receipt_officer_name') == 'NICKY JANE A. SOLIS'

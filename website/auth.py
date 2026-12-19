@@ -212,7 +212,7 @@ def save_image_to_uploads(file_storage, prefix='img'):
     except Exception as e:
         print(f"Error saving file: {e}")
         traceback.print_exc()
-        return None, f"Server error while saving file: {e}"
+        return None, "Server error while saving the file. Please try again."
 
 def delete_image_from_uploads(filename):
     """Deletes an image file from the UPLOAD_FOLDER."""
@@ -501,8 +501,12 @@ def admin_manage_downloads():
             
             file = request.files.get('file')
 
+            from website.student_files import check_upload as _check_download   # review 2026-12-18 (H-3)
+            _download_error = _check_download(file) if file else None
             if not title or not category or not file:
                 flash("Title, Category, and File are required.", "danger")
+            elif _download_error:
+                flash(_download_error, "danger")
             else:
                 filename = secure_filename(file.filename)
                 timestamp = int(time.time())
@@ -591,6 +595,11 @@ def admin_edit_download(file_id):
         params = [title, category, target_program, target_year_level, target_section]
 
         if file and file.filename:
+            from website.student_files import check_upload as _check_download   # review 2026-12-18 (H-3)
+            _download_error = _check_download(file)
+            if _download_error:
+                flash(_download_error, "danger")
+                return redirect(url_for('auth.admin_manage_downloads'))
             # Get old filename to delete
             cursor.execute("SELECT filename FROM student_downloads WHERE id = %s", (file_id,))
             old_record = cursor.fetchone()
@@ -1394,8 +1403,6 @@ def send_otp_email(user_email, otp_code):
     Sends an OTP email.
     INDEPENDENT: This function DOES NOT check admin settings. It ALWAYS attempts to send.
     """
-    print(f"DEBUG: Attempting to send OTP to {user_email}...") # Debug line
-
     sender_name_from_config = current_app.config.get('MAIL_SENDER_NAME', 'Padre Garcia Polytechnic College')
     subject = f"Verify Your PGPC Account - OTP: {otp_code} - {sender_name_from_config}"
     
@@ -5377,6 +5384,9 @@ def admin_grade_reports():
 @auth.route('/api/get-program-subjects/<program_id>/<year>/<semester>')
 def api_get_program_subjects(program_id, year, semester):
     # API to populate Subject dropdown dynamically
+    # Security review 2026-12-18 (M-2): staff only (used by the grade-sheet export page)
+    if not (session.get('user_role') or session.get('is_superadmin')):
+        return jsonify({"error": "Unauthorized"}), 401
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     
@@ -7629,7 +7639,22 @@ def admin_delete_status_file(file_id):
 # --- NEW ROUTE: Download Status File ---
 @auth.route('/download/status-file/<filename>')
 def download_status_file(filename):
-    # Ideally add checks here if user is logged in or authorized to view this status
+    # Security review 2026-12-18 (M-1): signed-in users only, and only names that are
+    # registered status files (not any file that happens to be in the upload folder).
+    if not (session.get('user_role') or session.get('is_superadmin') or session.get('student_id')):
+        return redirect(url_for('auth.student_login_page'))
+    conn = get_db_connection()
+    if not conn:
+        return "Database connection error", 503
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM status_uploads WHERE file_filename = %s LIMIT 1", (filename,))
+        known = cursor.fetchone() is not None
+    finally:
+        cursor.close()
+        conn.close()
+    if not known:
+        return "Not found", 404
     return send_from_directory(current_app.config['UPLOAD_FOLDER'], filename, as_attachment=True)
 
 
@@ -9808,6 +9833,10 @@ def admin_add_user():
                 return redirect(url_for('auth.admin_manage_users'))
         # ---------------------------------
 
+        if password_error(password):              # security review 2026-12-18 (L-7): the shared rule
+            flash(password_error(password), "danger")
+            return redirect(url_for('auth.admin_manage_users'))
+
         hashed_password = generate_password_hash(password, method='pbkdf2:sha256')
 
         # users.email is NOT NULL UNIQUE, but Admission staff accounts are created
@@ -10184,9 +10213,16 @@ def admin_view_application_page(applicant_id):
 # NEW: Endpoint for checking if an old_student_id exists
 @auth.route('/check-student-id', methods=['POST'])
 def check_student_id_exists():
-    student_id = (request.json.get('student_id') or '').strip().upper()
+    student_id = ((request.get_json(silent=True) or {}).get('student_id') or '').strip().upper()
     if not student_id:
         return jsonify({"exists": False})
+    # Security review 2026-12-18 (M-2): this answer tells whether a student number has an
+    # account, so a script could list them all. Limit lookups per client address.
+    if security.ip_limit_applies():
+        _key = security.throttle_key('sid-lookup', security.client_ip())
+        if security.Throttle.is_locked(_key):
+            return jsonify({"error": "Too many checks. Please wait a few minutes and try again."}), 429
+        security.Throttle.hit(_key, security.LOOKUP_LIMIT, security.LOOKUP_WINDOW, security.LOOKUP_LOCK)
 
     conn = None
     cursor = None
@@ -10743,7 +10779,7 @@ def reset_password_page(token):
             password, confirm_pass = request.form.get('password'), request.form.get('confirm_password')
             if not all([password, confirm_pass]): flash("Fill all fields.", "warning"); return render_template('reset_password_form.html', token=token)
             if password != confirm_pass: flash("Passwords don't match.", "danger"); return render_template('reset_password_form.html', token=token)
-            if len(password) < 8: flash('Password too short.', 'danger'); return render_template('reset_password_form.html', token=token)
+            if password_error(password): flash(password_error(password), 'danger'); return render_template('reset_password_form.html', token=token)   # review 2026-12-18 (L-7)
             
             hashed_pass = generate_password_hash(password, method='pbkdf2:sha256')
             cursor.execute("UPDATE student_users SET password = %s, reset_token = NULL, reset_token_expiry = NULL, updated_at = NOW() WHERE id = %s", (hashed_pass, user['id']))
@@ -10795,8 +10831,8 @@ def change_password_page():
             flash("New passwords do not match.", "danger")
             return redirect(url_for('auth.change_password_page'))
 
-        if len(new_password) < 8:
-            flash("New password must be at least 8 characters long.", "danger")
+        if password_error(new_password):        # security review 2026-12-18 (L-7): the shared rule
+            flash(password_error(new_password), "danger")
             return redirect(url_for('auth.change_password_page'))
 
         try:
@@ -11601,6 +11637,9 @@ def download_section_masterlist(section_id):
 
 @auth.route('/api/get-sections')
 def api_get_sections():
+    # Security review 2026-12-18 (M-2): staff or a signed-in student (enrollment form)
+    if not (session.get('user_role') or session.get('is_superadmin') or session.get('student_id')):
+        return jsonify({"error": "Unauthorized"}), 401
     program_title = request.args.get('program')
     year_level = request.args.get('year')
     
@@ -12071,6 +12110,14 @@ def student_change_section():
     if 'student_id' not in session:
         flash("Please log in.", "warning")
         return redirect(url_for('auth.student_login_page'))
+
+    # Security review 2026-12-18 (H-4): no page links here, and a direct POST let an enrolled
+    # student move themselves into any open section of their program/year, around the
+    # registrar's section tools. Off unless the feature flag is switched on.
+    from website import feature_flags as _ff
+    if not _ff.enabled('student_self_section_change'):
+        flash("Section changes are handled by the Registrar's Office.", "warning")
+        return redirect(url_for('views.application_status_page'))
 
     student_user_id = session['student_id']
     new_section_id = request.form.get('new_section_id')

@@ -98,9 +98,9 @@ tailwind.config = {
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2 mt-3 ml-8">
-                                        <a href="{{ url_for('static', filename='uploads/downloads/' ~ file.filename) }}" target="_blank" class="text-xs text-gray-600 hover:text-blue-600 font-medium">View</a>
+                                        <a href="{{ url_for('views.student_download_file', file_id=file.id, view=1) }}" target="_blank" rel="noopener" class="text-xs text-gray-600 hover:text-blue-600 font-medium">View</a>
                                         <span class="text-gray-300">|</span>
-                                        <a href="{{ url_for('static', filename='uploads/downloads/' ~ file.filename) }}" download class="text-xs text-blue-600 hover:text-blue-800 font-medium">Download</a>
+                                        <a href="{{ url_for('views.student_download_file', file_id=file.id) }}" download class="text-xs text-blue-600 hover:text-blue-800 font-medium">Download</a>
                                     </div>
                                 </div>
                                 {% endfor %}
@@ -128,4 +128,4 @@ tailwind.config = {
         if (sidebarOverlay) sidebarOverlay.addEventListener('click', toggleSidebar);
     });
 </script>
-{% endblock %}
+{% endblock %}

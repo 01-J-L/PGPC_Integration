@@ -1318,8 +1318,7 @@
 
                 <h1>
                     {% if slide.highlight_text and slide.highlight_text in slide.title_text %}
-                    {{ slide.title_text | replace(slide.highlight_text, '<span class="highlight">' +
-                        slide.highlight_text + '</span>') | safe }}
+                    {{ slide.title_text | highlight(slide.highlight_text) }}
                     {% else %}
                     {{ slide.title_text }}
                     {% endif %}

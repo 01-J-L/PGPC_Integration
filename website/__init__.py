@@ -142,6 +142,12 @@ def create_app():
     # Round 4: security headers, session/cookie limits, proxy trust, config warnings
     from .security import init_app as _init_security
     _init_security(app)
+    # Security review 2026-12-18 (H-2): |clean_html and |highlight for staff-edited rich text
+    from .html_sanitize import init_app as _init_html_sanitize
+    _init_html_sanitize(app)
+    # Security review 2026-12-18 (H-3): Downloads files only through the checked route
+    from .student_files import init_app as _init_student_files
+    _init_student_files(app)
 
     # 2026-11 audit: institution branding (full name + logo) for every printed document
     from .branding import branding as _branding, INSTITUTION_NAME as _INSTITUTION_NAME

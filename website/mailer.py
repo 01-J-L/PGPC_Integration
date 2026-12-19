@@ -17,7 +17,7 @@ import urllib.request
 from datetime import datetime
 from email.utils import formataddr, parseaddr
 
-from flask import current_app, has_request_context, url_for
+from flask import current_app, has_request_context, request, url_for
 from flask_mail import Message
 
 DEFAULT_API_URL = 'https://api.mail.hostinger.com'
@@ -35,9 +35,19 @@ RESERVED_EMAIL_DOMAINS = (
 )
 
 
+_EMAIL_IN_TEXT = re.compile(r'([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})')
+
+
+def mask_emails(text):
+    """j***@gmail.com: enough to tell messages apart, without keeping the address in the log."""
+    return _EMAIL_IN_TEXT.sub(lambda m: m.group(1) + '***@' + m.group(2), str(text))
+
+
 def log_message(message):
-    """Print a line and append it to email_debug.log for local debugging."""
-    line = f"[{datetime.now().isoformat(timespec='seconds')}] {message}"
+    """Print a line and append it to email_debug.log for local debugging.
+
+    Pentest 2026-12-19 (N-6): e-mail addresses are masked, in the file and on the console."""
+    line = f"[{datetime.now().isoformat(timespec='seconds')}] {mask_emails(message)}"
     print(line)
     try:
         with open(LOG_PATH, 'a', encoding='utf-8') as handle:
@@ -51,13 +61,34 @@ def _config(name, default=None):
     return default if value in (None, '') else value
 
 
+class UnsafeLinkHost(RuntimeError):
+    """No SITE_URL / SERVER_NAME is configured and the request came in under a public host name."""
+
+
+def _is_dev_host(host):
+    """localhost, 127.0.0.1, ::1, *.localhost and *.test: names a stranger cannot point at us."""
+    name = (urllib.parse.urlsplit('//' + (host or '')).hostname or '').lower()
+    return name in ('localhost', '127.0.0.1', '::1') or name.endswith(('.localhost', '.test'))
+
+
 def public_url(endpoint, **values):
-    """Build an absolute URL for e-mails, preferring the configured SITE_URL."""
+    """Build an absolute URL for e-mails, preferring the configured SITE_URL.
+
+    Pentest 2026-12-19 (N-2): the request's Host header (or X-Forwarded-Host) is chosen by the
+    client, so a reset link built from it could point at an attacker's site. Without SITE_URL
+    (or SERVER_NAME) only a local development host is used; any other host raises
+    UnsafeLinkHost (a RuntimeError, which every caller already handles) and nothing is linked."""
     site_url = (_config('SITE_URL') or '').rstrip('/')
+    if not site_url and _config('SERVER_NAME'):
+        site_url = f"{_config('PREFERRED_URL_SCHEME', 'https')}://{_config('SERVER_NAME')}"
     if has_request_context():
         path = url_for(endpoint, **values)
         if site_url:
             return f"{site_url}{path}"
+        if not _is_dev_host(request.host):
+            log_message('E-mail link refused: SITE_URL is not set and the request host is not local. '
+                        'Set SITE_URL=https://<your domain> in .env.')
+            raise UnsafeLinkHost('SITE_URL is not configured')
         return url_for(endpoint, _external=True, **values)
     with current_app.test_request_context('/'):
         path = url_for(endpoint, **values)

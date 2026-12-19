@@ -1,5 +1,0 @@
-cd /var/www/pgpc/PGPC_Integration
-mysqldump --single-transaction -u pgpc -p'Pgpc2026Pass' pgpc_db > ~/pgpc_backup_$(date +%F_%H%M%S).sql
-mysql -u pgpc -p'Pgpc2026Pass' pgpc_db < scripts/fix_public_administration.sql
-
-

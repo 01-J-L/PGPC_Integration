@@ -27,3 +27,4 @@ backup*.sql
 scripts/backups/
 *.zip
 /text.txt
+SECURITY_REVIEW_*.md

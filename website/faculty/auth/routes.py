@@ -308,7 +308,10 @@ def reset_password_request():
             return render_template('faculty/reset_password_request.html', title='Reset Password', form=form), 429
         user = User.query.filter_by(email=form.email.data).first()
         if security.send_allowed('reset-faculty', form.email.data) and user:
-            send_password_reset_email(user)
+            try:
+                send_password_reset_email(user)
+            except RuntimeError:                   # N-2: no SITE_URL, public host: no link is sent
+                pass
         flash('Check your email for the instructions to reset your password.', 'success')
         return redirect(url_for('faculty_auth.login'))
     return render_template('faculty/reset_password_request.html', title='Reset Password', form=form)

@@ -7,7 +7,9 @@ TO_FACULTY, TO_ADMISSION = '/teachers-load/switch-to-teachers-load', '/teachers-
 
 def _faculty_signed_in(c):
     with c.session_transaction() as s:
-        return s.get('_user_id')
+        # security review 2026-12-18 (L-2): Flask-Login now stores "<id>:<password fingerprint>"
+        uid = s.get('_user_id')
+        return str(uid).split(':')[0] if uid else uid
 
 
 def test_round_trip_from_admission(app, dbx):

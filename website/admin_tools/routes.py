@@ -41,6 +41,16 @@ def _stats():
 # F1 Form Settings
 # ---------------------------------------------------------------------------
 
+def _local_path(target):
+    """Pentest 2026-12-19 (N-5): only a path on this site. Browsers read '/\\host' as '//host',
+    so a backslash is refused too, as is anything with a scheme or a host."""
+    from urllib.parse import urlsplit
+    if not target or not target.startswith('/') or '\\' in target or target.startswith('//'):
+        return False
+    parts = urlsplit(target)
+    return not parts.scheme and not parts.netloc and not any(ord(ch) < 32 for ch in target)
+
+
 @admin_tools.route('/form-settings/switch', methods=['POST'])
 def form_settings_switch():
     """2026-12-H (CR-1): one of the three switches on top of Form Settings."""
@@ -303,7 +313,7 @@ def transfer_section(applicant_id):
                 (' Subjects moved: %s.' % ', '.join(res['moved'])) if res['moved'] else '',
                 (' Kept in their sections: %s.' % ', '.join(res['kept'])) if res['kept'] else ''), 'success')
             nxt = request.form.get('next') or ''
-            if nxt.startswith('/') and not nxt.startswith('//'):
+            if _local_path(nxt):
                 return redirect(nxt)
             return redirect(url_for('admin_tools.transfer_section', applicant_id=applicant_id))
         except AdminToolError as e:

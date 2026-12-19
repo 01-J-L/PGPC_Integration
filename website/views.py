@@ -400,11 +400,17 @@ def submit_contact_form():
         if "@" not in email or "." not in email:
             flash('Please enter a valid email address.', 'danger')
             return redirect(url_for('views.contact_page'))
+        # Pentest 2026-12-19 (N-1): limited per address and per day, so the form cannot use up
+        # the mail quota that OTP and password-reset e-mails need.
+        from . import security
+        if not security.contact_allowed():
+            flash('Too many messages were sent from the contact form. Please try again later.', 'warning')
+            return redirect(url_for('views.contact_page'))
 
         # --- CHECK ADMIN EMAIL TRIGGER ---
         if not _is_email_trigger_enabled('email_trigger_admin'):
             # If admin emails are off, we just acknowledge the submission but don't send the email
-            print(f"Admin email trigger disabled. Skipping contact form email from {email}.")
+            print("Admin email trigger disabled. Skipping contact form email.")
             flash('✅ Thank you for your message! We have received your submission.', 'success')
             return redirect(url_for('views.contact_page'))
         # ---------------------------------
@@ -415,7 +421,13 @@ def submit_contact_form():
             print("CRITICAL: ADMIN_EMAIL not configured. Contact form submission failed.")
             return redirect(url_for('views.contact_page'))
 
-        email_subject = f"Contact Form Submission: {subject_user}"
+        # Pentest 2026-12-19 (N-1): every visitor value is escaped, so the admin receives text,
+        # never the visitor's links, images or markup; the subject is kept on one line.
+        from html import escape
+        subject_line = ' '.join(subject_user.split())[:150]
+        name, email = escape(name[:200]), escape(email[:254])
+        subject_user, message_user = escape(subject_line), escape(message_user[:5000])
+        email_subject = f"Contact Form Submission: {subject_line}"
         
         email_html_body = f"""
         <h3>New Contact Form Submission</h3>
@@ -430,7 +442,8 @@ def submit_contact_form():
         <p><small>This message was sent on {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}.</small></p>
         """
         
-        sender_name_override = f"{name} (via PGPC Contact Form)"
+        # A fixed sender name: the visitor's name is shown in the body only, never as the sender.
+        sender_name_override = "PGPC Website Contact Form"
 
         email_sent = _send_email(
             subject=email_subject,
@@ -446,6 +459,53 @@ def submit_contact_form():
         
         return redirect(url_for('views.contact_page'))
     return redirect(url_for('views.contact_page'))
+
+@views.route('/student/downloads/file/<int:file_id>')
+def student_download_file(file_id):
+    """Security review 2026-12-18 (H-3): one Downloads file, for the staff who manage them or
+    for a student the file is targeted at (same rule as the Resources page). Replaces the
+    public /static/uploads/downloads/ URL."""
+    import os
+    from flask import abort, send_from_directory
+    from . import student_files as SF
+    staff = session.get('user_role') in SF.STAFF_ROLES or bool(session.get('is_superadmin'))
+    student_user_id = session.get('student_id')
+    if not staff and not student_user_id:
+        flash("Please log in to access resources.", "warning")
+        return redirect(url_for('auth.student_login_page'))
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        if not conn:
+            abort(503)
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, filename, target_program, target_year_level, target_section "
+                       "FROM student_downloads WHERE id = %s", (file_id,))
+        row = cursor.fetchone()
+        if not row or not row.get('filename'):
+            abort(404)
+        if not staff:
+            cursor.execute("""
+                SELECT a.program_choice, a.enrollment_year_level, s.section_name
+                FROM applicants a LEFT JOIN sections s ON a.section_id = s.id
+                WHERE a.student_user_id = %s ORDER BY a.submitted_at DESC LIMIT 1
+            """, (student_user_id,))
+            me = cursor.fetchone()
+            if not me or not SF.student_may_see(row, me['program_choice'], me['enrollment_year_level'],
+                                                me['section_name']):
+                abort(404)            # 404, not 403: do not confirm that the file exists
+    finally:
+        if cursor: cursor.close()
+        if conn: conn.close()
+    mimetype, inline_ok = SF.send_info(row['filename'])
+    inline = inline_ok and request.args.get('view') == '1'
+    download_name = row['filename'].split('_', 1)[1] if '_' in row['filename'] else row['filename']
+    resp = send_from_directory(SF.folder(current_app.static_folder), os.path.basename(row['filename']),
+                               mimetype=mimetype, as_attachment=not inline, download_name=download_name)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
 
 @views.route('/student/resources')
 def student_resources():
