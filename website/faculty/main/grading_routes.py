@@ -137,6 +137,7 @@ def grading_grade_management():
         pct=lambda period, part: F.percent_label(version.definition['components'][period][part]),
         lab_class=bool(cls is not None and F.has_lab(version.definition) and cls.is_lab), lab_pct=_lab_pct(version.definition),
         ave=_ave(cls, version.definition), labv=_lab_view(cls, version.definition, recs), lab_score=_lab_score_text,
+        why_lecture=L.why_lecture(cls, version, submitted) if cls is not None else None,
         school=X.screen(version.definition, cls, students, recs) if cls is not None and F.is_sheet(version.definition) else None)
 
 

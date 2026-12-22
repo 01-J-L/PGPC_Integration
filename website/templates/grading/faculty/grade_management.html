@@ -186,6 +186,7 @@
             {% else %}<span data-window="closed" class="text-red-700 dark:text-red-400">{{ may.reason }}</span>{% endif %}
             {% endif %}
         {% elif submitted %}<span class="text-green-700 dark:text-green-400 font-semibold" data-state="submitted">Submitted. This class is locked.</span>{% endif %}
+        {% if why_lecture %}<span class="text-amber-700 dark:text-amber-400 font-semibold" data-why-lecture>{{ why_lecture }}</span>{% endif %}
         {% if unlinked %}<span class="text-amber-700 dark:text-amber-400">{{ unlinked }} older score row(s) of yours have no term yet, so they are not shown. Ask the administrator to assign the term (Grade Submission).</span>{% endif %}
     </div>
 

@@ -296,7 +296,9 @@ def is_irregular(section_id, home_section, form, current):
     today's section says nothing about last year."""
     if form is not None and form[0] == 'Irregular':
         return True
-    home = (home_section or (form[1] if form else None)) if current else (form[1] if form else None)
+    # this term's finalized form says where the student belongs; the section on file may still be last year's (a form
+    # sets it only when the student has none), which made every returning student look irregular (2026-12)
+    home = (form[1] if form and form[1] else home_section) if current else (form[1] if form else None)
     if home is None:
         return current and form is None                  # no section and no form: only adding by hand puts a student here
     return home != section_id

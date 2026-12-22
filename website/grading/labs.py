@@ -161,6 +161,35 @@ def type_of(assignment, term):
     return cache[key]
 
 
+def why_lecture(cls, version, submitted=False):
+    """2026-12: why a class whose subject is With Lab in a curriculum still has the Lecture sheet (None = it does not, or
+    the subject is Lecture only everywhere). Shown on Grade Management so the teacher, dean or chair sees the reason."""
+    from website.grading import formula as F
+    if cls is None or not ready():
+        return None
+    found = _candidates(cls.assignment)
+    if not any(k == LAB for _, k, _ in found):
+        return None                                                    # Lecture only in every curriculum: nothing to explain
+    if cls.is_lab:
+        if F.has_lab(version.definition):
+            return None
+        if getattr(version, 'override_id', None):
+            return ('This subject is With Lab, but your own grading formula (set by the Administrator for you) has no '
+                    'Laboratory part, so the Lecture sheet is used. Ask the Administrator to tick Laboratory in your own '
+                    'formula (Grading Formula, Teachers with an own formula), or to remove your own formula so the general one is used.')
+        return ('This subject is With Lab, but the grading formula of this term has no Laboratory part, so the Lecture '
+                'sheet is used. Ask the Administrator to tick Laboratory in Grading Formula.')
+    if submitted:
+        return ('This class was submitted with the Lecture sheet before the subject was set to With Lab. It keeps that '
+                'sheet while it is submitted; once the Registrar or the Administrator returns it, the Lab sheet is used.')
+    from website.models import CurriculumVersion
+    lecture_in = sorted({v for v, k, _ in found if k != LAB})
+    names = [cv.name for cv in CurriculumVersion.query.filter(CurriculumVersion.id.in_(lecture_in or [0])).all()]
+    return ('This subject is With Lab in one curriculum but still Lecture only in %s, which is the curriculum this '
+            "class's schedule follows. Set it to With Lab there too (Curriculum, the subject's sheet type)."
+            % (', '.join(names) or 'another curriculum'))
+
+
 def forget():
     from flask import g, has_app_context
     if has_app_context():
