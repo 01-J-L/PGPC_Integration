@@ -126,8 +126,13 @@ def assign(actor, applicant_id, school_year, semester, number):
     current = _row(applicant_id, school_year, semester, locking=True)
     if current and current['voucher_number'] == n:
         return 'unchanged'
-    if current and _returned(applicant_id, school_year, semester):
-        raise FinanceError('The voucher of %s %s was already returned to Accounting; its number can no longer be changed.'
+    # 2026-12 QA (F-02): checked whether or not a number exists yet. A voucher returned
+    # before OSA gave it a number must not get one afterwards (it could be counted again).
+    if _returned(applicant_id, school_year, semester):
+        if current:
+            raise FinanceError('The voucher of %s %s was already returned to Accounting; its number can no longer be changed.'
+                               % (school_year, semester))
+        raise FinanceError('The voucher of %s %s was already returned to Accounting; a voucher number can no longer be given.'
                            % (school_year, semester))
     now = now_ph()
     term = {'school_year': school_year, 'semester': semester}

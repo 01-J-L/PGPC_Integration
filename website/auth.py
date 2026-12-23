@@ -6029,6 +6029,10 @@ def admin_update_application_ids(applicant_id):
     
     old_student_id = (request.form.get('old_student_id') or '').strip().upper() or None
     control_number = (request.form.get('control_number') or '').strip() or None
+    # 2026-12 QA (F-03): a blank or missing field means "no change". An empty POST (stale
+    # tab, double click, script) used to wipe the student number of an enrolled student.
+    if not old_student_id and not control_number:
+        return jsonify({"success": False, "message": "Nothing to save: enter a Student ID or a Control Number."}), 400
 
     if old_student_id and not _valid_student_id(old_student_id):
         return jsonify({"success": False, "message": STUDENT_ID_RULE}), 400
@@ -6051,6 +6055,10 @@ def admin_update_application_ids(applicant_id):
             return jsonify({"success": False, "message": "Application not found."}), 404
 
         student_user_id = app_data.get('student_user_id')
+        if not old_student_id:
+            old_student_id = app_data.get('old_student_id')     # F-03: blank keeps the current value
+        if not control_number:
+            control_number = app_data.get('control_number')
 
         # Security check: If a new old_student_id is provided, check if it's already in use by
         # another student account (other applications of the same student are allowed).
@@ -7515,6 +7523,8 @@ def admin_manage_sidebar_content():
                 'requirements_header_text'
             ]
             for key in fields:
+                if key not in request.form:     # 2026-12 QA (F-05): an unsent field keeps its text
+                    continue
                 value = request.form.get(key, '')
                 cursor.execute("""
                     INSERT INTO page_content (content_key, content_value) VALUES (%s, %s)
@@ -7858,7 +7868,15 @@ def admin_manage_subjects(program_id):
 def admin_update_program_units(program_id):
     if session.get('user_role') not in ['admin', 'registrar', 'secretary']: return redirect(url_for('auth.admin'))
     
-    total_units = request.form.get('total_units')
+    # 2026-12 QA (F-04): a blank or bad value used to set total_units to NULL.
+    raw_units = (request.form.get('total_units') or '').strip()
+    try:
+        total_units = int(raw_units)
+    except ValueError:
+        total_units = None
+    if total_units is None or not (0 <= total_units <= 1000):
+        flash("Total units not changed: enter a whole number (0 or more).", "warning")
+        return redirect(url_for('auth.admin_manage_subjects', program_id=program_id))
     
     conn = None
     cursor = None
@@ -8112,6 +8130,8 @@ def admin_manage_about_content():
             ]
             
             for key in text_fields:
+                if key not in request.form:     # 2026-12 QA (F-05): an unsent field keeps its text
+                    continue
                 value = request.form.get(key, '')
                 cursor.execute("""
                     INSERT INTO page_content (content_key, content_value) VALUES (%s, %s)
@@ -8186,6 +8206,8 @@ def admin_manage_contact_content():
             ]
             
             for key in text_fields:
+                if key not in request.form:     # 2026-12 QA (F-05): an unsent field keeps its text
+                    continue
                 value = request.form.get(key, '')
                 cursor.execute("""
                     INSERT INTO page_content (content_key, content_value) VALUES (%s, %s)
@@ -12436,6 +12458,14 @@ def admin_update_exam_status(applicant_id):
         if cursor: cursor.close()
         if conn and conn.is_connected(): conn.close()
 
+# 2026-12 QA (F-01): ON DELETE CASCADE tables that hold money; any row refuses the delete.
+_DELETE_BLOCKING_MONEY_TABLES = (
+    ('payments', 'payment(s) / O.R.'),
+    ('assessments', 'assessment(s)'),
+    ('student_discounts_applied', 'applied discount(s)'),
+    ('voucher_returns', 'voucher return(s)'),
+)
+
 @auth.route('/admin/application/<int:applicant_id>/delete', methods=['POST'])
 def admin_delete_application(applicant_id):
     if session.get('user_role') not in ['admin', 'registrar']: return jsonify({"success": False, "message": "Unauthorized"}), 401
@@ -12443,11 +12473,42 @@ def admin_delete_application(applicant_id):
     try:
         conn = get_db_connection()
         if not conn: return jsonify({"success": False, "message": "DB error"}), 500
-        cursor = conn.cursor()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT applicant_id, first_name, last_name, application_status, program_choice, "
+                       "student_user_id, old_student_id, control_number FROM applicants WHERE applicant_id = %s FOR UPDATE",
+                       (applicant_id,))
+        snapshot = cursor.fetchone()
+        if not snapshot:
+            conn.rollback()
+            return jsonify({"success": False, "message": "App not found"}), 404
+        # 2026-12 QA (F-01): these tables are ON DELETE CASCADE, so deleting the applicant used
+        # to erase paid O.R.s, assessments, discounts and voucher returns without a trace.
+        # Money records are never deleted with an application.
+        kept = []
+        for table, label in _DELETE_BLOCKING_MONEY_TABLES:
+            cursor.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE student_id = %s", (applicant_id,))
+            n = (cursor.fetchone() or {}).get('n') or 0
+            if n:
+                kept.append(f"{n} {label}")
+        if kept:
+            conn.rollback()
+            return jsonify({"success": False, "message":
+                            f"Application #{applicant_id} cannot be deleted: it has {', '.join(kept)}. "
+                            "Money records are kept. Set the status to Dropped or Not Enrolled instead."}), 409
         cursor.execute("DELETE FROM applicants WHERE applicant_id = %s", (applicant_id,))
         conn.commit()
-        if cursor.rowcount > 0: return jsonify({"success": True, "message": f"Application #{applicant_id} deleted."})
-        return jsonify({"success": False, "message": "App not found"}), 404
+        _audit_enrollment_change('delete_application', applicant_id, {'deleted': snapshot})
+        return jsonify({"success": True, "message": f"Application #{applicant_id} deleted."})
+    except mysql.connector.Error as e:
+        if conn:
+            try: conn.rollback()
+            except Exception: pass
+        if getattr(e, 'errno', None) == 1451:     # F-01: a form, check-in, address... still uses it (was a 500)
+            return jsonify({"success": False, "message":
+                            f"Application #{applicant_id} cannot be deleted: the student already has enrollment records "
+                            "(registration form, check-in, control number...). Set the status to Dropped or Not Enrolled instead."}), 409
+        print(f"Error deleting {applicant_id}: {e}"); traceback.print_exc()
+        return jsonify({"success": False, "message": "Server error deleting."}), 500
     except Exception as e:
         print(f"Error deleting {applicant_id}: {e}"); traceback.print_exc()
         return jsonify({"success": False, "message": "Server error deleting."}), 500
